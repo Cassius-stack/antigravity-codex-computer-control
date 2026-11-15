@@ -16,6 +16,7 @@ import {
   buildPasteExpr,
   buildPrepareBrowserCursorForScreenshotExpr,
   buildSelectTextExpr,
+  buildSetActiveTabIndicatorExpr,
   buildSetBrowserCursorTemporarilyHiddenExpr,
   buildRemoveBrowserCursorExpr,
 } from "../src/browser-ax.mjs";
@@ -704,6 +705,10 @@ test("Browser ShadowRoot Cursor Expressions: Trusted Types CSP safety (zero inne
   assert.ok(createdSvgCount >= 2, "SVG cursor pointer must be constructed via createElementNS without innerHTML");
   const cursorHost = elementsById.get("__ag_cua_cursor_host__");
   assert.equal(cursorHost.shadowRoot.querySelector(".ag-cursor").classList.contains("instant"), true);
+  assert.equal(cursorHost.shadowRoot.querySelector(".ag-takeover-btn"), null, "In-page Take Over pill must not exist");
+  assert.ok(cursorHost.shadowRoot.querySelector(".ag-viewport-shimmer"), "Expected pill-free .ag-viewport-shimmer");
+  assert.ok(cursorHost.shadowRoot.querySelector(".ag-viewport-aura"), "Expected .ag-viewport-aura");
+  assert.equal(sandbox.window.__agCuaCursorCtrl.overlayVersion, 2, "Expected overlayVersion === 2");
 
   // 2. Subsequent glide to (200, 220) with highlight rect, ripple, scroll direction, and badge
   const showRes = vm.runInContext(
@@ -1725,6 +1730,15 @@ test("Codex Browser ShadowRoot Appearance & Physics: AgentCursor Bezier SVG, Fog
   assert.match(styleEl.textContent, /width:\s*38px;\s*height:\s*38px[\s\S]*?border:\s*1\.6px solid/, "Click ripple .ag-ripple must use daintier 38px / 1.6px border");
   assert.ok(sr.querySelector(".ag-glow"), "Must render Codex FogCursorStyle ambient glow layer");
   assert.equal(sr.querySelector(".ag-badge"), null, "Zero .ag-badge pill elements may exist in ShadowRoot");
+  assert.equal(sr.querySelector(".ag-takeover-btn"), null, "Zero .ag-takeover-btn pill elements may exist in ShadowRoot");
+  assert.ok(sr.querySelector(".ag-viewport-shimmer"), "Expected pill-free .ag-viewport-shimmer in ShadowRoot");
+  assert.ok(sr.querySelector(".ag-viewport-shimmer-sweep"), "Expected GPU-composited .ag-viewport-shimmer-sweep layer");
+  assert.ok(sr.querySelector(".ag-viewport-aura"), "Expected .ag-viewport-aura inset glow layer");
+  assert.match(styleEl.textContent, /@keyframes\s+agEdgeShimmer/, "Expected GPU @keyframes agEdgeShimmer animation");
+  assert.match(styleEl.textContent, /\*\s*\{\s*pointer-events:\s*none\s*!important;\s*user-select:\s*none\s*!important;/, "100% of ShadowRoot elements must enforce pointer-events: none");
+  assert.match(styleEl.textContent, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, "Expected prefers-reduced-motion static fallback");
+  assert.doesNotMatch(styleEl.textContent, /:not\(\.ag-takeover-btn\)|\.ag-takeover-btn|pointer-events:\s*auto/, "ShadowRoot must contain zero Take Over pill CSS or pointer-events: auto");
+  assert.equal(sandbox.window.__agCuaCursorCtrl.overlayVersion, 2);
 
   // 2. Short move <= 196px uses Scoot mode; long move > 196px uses curved Bezier mode
   const scootRes = vm.runInContext(
@@ -2138,9 +2152,11 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
   assert.ok(!scrollRes.result.isError, JSON.stringify(scrollRes.result));
   assert.deepEqual(mockDom.mouseWheels[0], { x: 800, y: 500, deltaX: 0, deltaY: 520 });
 
-  // 3. Item 2(e): Take Over button in browser cursor overlay emits __AG_CUA_TAKEOVER__ console signal & window.__agCuaControl callback
+  // 3. Item 2(e): Pill-free perimeter edge shimmer (overlayVersion 2), v1->v2 hot-upgrade preserving {x, y},
+  //    100% pointer-events: none, zero Take Over DOM button, and programmatic ctrl.requestTakeOver() signals
   const infos = [];
   const controls = [];
+  const clearedTimers = [];
   const takeoverElements = new Map();
   const makeMiniEl = (tag) => {
     const classSet = new Set();
@@ -2148,7 +2164,9 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
     const node = {
       tagName: String(tag).toUpperCase(),
       id: "",
+      textContent: "",
       style: { cssText: "", display: "", opacity: "", transform: "" },
+      parentElement: null,
       children: [],
       childNodes: [],
       shadowRoot: null,
@@ -2177,10 +2195,23 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
       },
       getAttribute: (k) => node.attributes.get(k) ?? null,
       appendChild(ch) {
-        node.children.push(ch);
-        node.childNodes.push(ch);
-        if (ch.id) takeoverElements.set(ch.id, ch);
+        if (ch && typeof ch === "object") {
+          ch.parentElement = node;
+          node.children.push(ch);
+          node.childNodes.push(ch);
+          if (ch.id) takeoverElements.set(ch.id, ch);
+        }
         return ch;
+      },
+      remove() {
+        node.isConnected = false;
+        if (node.id && takeoverElements.get(node.id) === node) {
+          takeoverElements.delete(node.id);
+        }
+        if (node.parentElement) {
+          node.parentElement.children = node.parentElement.children.filter((c) => c !== node);
+          node.parentElement.childNodes = node.parentElement.childNodes.filter((c) => c !== node);
+        }
       },
       attachShadow() {
         const sr = makeMiniEl("shadow-root");
@@ -2199,18 +2230,36 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
       querySelector(sel) {
         for (const c of node.children) {
           if (sel.startsWith(".") && c.classList.contains(sel.slice(1))) return c;
+          if (c.tagName.toLowerCase() === sel.toLowerCase()) return c;
           const nested = c.querySelector?.(sel);
           if (nested) return nested;
         }
         return null;
       },
+      querySelectorAll(sel) {
+        const out = [];
+        for (const c of node.children) {
+          if (sel.startsWith(".") && c.classList.contains(sel.slice(1))) out.push(c);
+          else if (c.tagName.toLowerCase() === sel.toLowerCase()) out.push(c);
+          if (c.querySelectorAll) out.push(...c.querySelectorAll(sel));
+        }
+        return out;
+      },
     };
     return node;
   };
+  const collectRenderedText = (node) => {
+    if (!node) return "";
+    if (node.tagName === "STYLE") return "";
+    let out = node.textContent ? `${node.textContent}\n` : "";
+    for (const c of node.children || []) out += collectRenderedText(c);
+    return out;
+  };
+  const docRoot = makeMiniEl("html");
   const overlayVm = vm.createContext({
     window: null,
     document: {
-      documentElement: makeMiniEl("html"),
+      documentElement: docRoot,
       createElement: (t) => makeMiniEl(t),
       createElementNS: (_ns, t) => makeMiniEl(t),
       getElementById: (id) => takeoverElements.get(id) ?? null,
@@ -2223,18 +2272,152 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
     requestAnimationFrame: () => 1,
     cancelAnimationFrame: () => {},
     setTimeout: () => 1,
-    clearTimeout: () => {},
+    clearTimeout: (id) => clearedTimers.push(id),
   });
   overlayVm.window = overlayVm;
-  vm.runInContext(
-    buildBrowserCursorOverlayExpr({ x: 100, y: 120, instant: true, sessionChrome: true }),
+
+  // Mount legacy v1 host with in-page .ag-takeover-btn pill and verify hot-upgrade to v2 preserves {x, y}
+  const legacyV1Host = makeMiniEl("div");
+  legacyV1Host.setAttribute("id", "__ag_cua_cursor_host__");
+  const legacySr = legacyV1Host.attachShadow({ mode: "open" });
+  const legacyPill = makeMiniEl("button");
+  legacyPill.className = "ag-takeover-btn";
+  legacyPill.textContent = "Antigravity · Take Over";
+  legacySr.appendChild(legacyPill);
+  docRoot.appendChild(legacyV1Host);
+  let cancelledV1Frame = false;
+  overlayVm.__agCuaCursorCtrl = {
+    host: legacyV1Host,
+    overlayVersion: 1,
+    x: 245,
+    y: 315,
+    takenOver: false,
+    cancelScheduledFrame: () => {
+      cancelledV1Frame = true;
+    },
+    idleTimer: 111,
+    pressTimer: 222,
+  };
+
+  const upgradedRes = vm.runInContext(
+    buildBrowserCursorOverlayExpr({ instant: true, sessionChrome: true }),
     overlayVm,
   );
-  const takeoverBtn = takeoverElements.get("__ag_cua_cursor_host__").shadowRoot.querySelector(".ag-takeover-btn");
-  assert.ok(takeoverBtn, "Expected .ag-takeover-btn in browser cursor ShadowRoot");
-  takeoverBtn.click();
-  assert.ok(infos.includes("__AG_CUA_TAKEOVER__"), "Take Over click must emit console.info('__AG_CUA_TAKEOVER__')");
+  assert.equal(cancelledV1Frame, true, "v1->v2 hot-upgrade must cancel old v1 animation frames");
+  assert.ok(clearedTimers.includes(111) && clearedTimers.includes(222), "v1->v2 hot-upgrade must clear old v1 timers");
+  assert.equal(legacyV1Host.isConnected, false, "v1->v2 hot-upgrade must remove legacy v1 host from DOM");
+  assert.equal(upgradedRes.overlayVersion, 2, "Upgraded overlay must report overlayVersion === 2");
+  assert.equal(upgradedRes.x, 245, "v1->v2 hot-upgrade must preserve previous cursor x");
+  assert.equal(upgradedRes.y, 315, "v1->v2 hot-upgrade must preserve previous cursor y");
+  assert.equal(overlayVm.__agCuaCursorCtrl.overlayVersion, 2);
+  assert.equal(overlayVm.__agCuaCursorCtrl.x, 245);
+  assert.equal(overlayVm.__agCuaCursorCtrl.y, 315);
+
+  const upgradedSr = takeoverElements.get("__ag_cua_cursor_host__").shadowRoot;
+  assert.equal(upgradedSr.querySelector(".ag-takeover-btn"), null, "Zero .ag-takeover-btn may exist in v2 ShadowRoot");
+  assert.equal(upgradedSr.querySelector(".ag-takeover-dot"), null, "Zero .ag-takeover-dot may exist in v2 ShadowRoot");
+  assert.doesNotMatch(collectRenderedText(upgradedSr), /take\s*over/i, "Zero 'Take Over' text may be rendered in DOM");
+  assert.ok(upgradedSr.querySelector(".ag-viewport-shimmer"), "Expected .ag-viewport-shimmer in v2 ShadowRoot");
+  assert.ok(upgradedSr.querySelector(".ag-viewport-shimmer-sweep"), "Expected GPU sweep layer inside .ag-viewport-shimmer");
+  assert.ok(upgradedSr.querySelector(".ag-viewport-aura"), "Expected .ag-viewport-aura in v2 ShadowRoot");
+  assert.equal(upgradedSr.querySelector(".ag-session-chrome").style.display, "block");
+  const upgradedCss = upgradedSr.querySelector("style").textContent;
+  assert.match(upgradedCss, /\*\s*\{\s*pointer-events:\s*none\s*!important;\s*user-select:\s*none\s*!important;/);
+  assert.match(upgradedCss, /@keyframes\s+agEdgeShimmer/);
+  assert.match(upgradedCss, /overflow:\s*hidden;/);
+  assert.match(upgradedCss, /-webkit-mask:\s*linear-gradient\(#000 0 0\) content-box,\s*linear-gradient\(#000 0 0\);/);
+  assert.match(upgradedCss, /(?:^|[\s;])mask:\s*linear-gradient\(#000 0 0\) content-box,\s*linear-gradient\(#000 0 0\);/);
+  assert.match(upgradedCss, /-webkit-mask-composite:\s*xor;/);
+  assert.match(upgradedCss, /mask-composite:\s*exclude;/);
+  assert.match(upgradedCss, /#38bdf8/);
+  assert.match(upgradedCss, /#818cf8/);
+  assert.match(upgradedCss, /#bae6fd/);
+  assert.match(upgradedCss, /#0ea5e9/);
+  assert.match(upgradedCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.doesNotMatch(upgradedCss, /pointer-events:\s*auto|\.ag-takeover-btn/);
+
+  // Screenshot prep hides .ag-session-chrome perimeter shimmer and restores cleanly afterward
+  vm.runInContext(buildPrepareBrowserCursorForScreenshotExpr(true, { awaitFrame: false }), overlayVm);
+  assert.equal(upgradedSr.querySelector(".ag-session-chrome").style.display, "none");
+  vm.runInContext(buildPrepareBrowserCursorForScreenshotExpr(false), overlayVm);
+  assert.equal(upgradedSr.querySelector(".ag-session-chrome").style.display, "block");
+
+  // Re-activating via buildSetActiveTabIndicatorExpr(true) on a v1 host also upgrades cleanly to v2 preserving {x, y}
+  const v1TabHost = makeMiniEl("div");
+  v1TabHost.setAttribute("id", "__ag_cua_cursor_host__");
+  v1TabHost.attachShadow({ mode: "open" }).appendChild(Object.assign(makeMiniEl("button"), { className: "ag-takeover-btn" }));
+  docRoot.appendChild(v1TabHost);
+  overlayVm.__agCuaCursorCtrl = { host: v1TabHost, overlayVersion: 1, x: 310, y: 420, takenOver: true };
+  const indUpgraded = vm.runInContext(buildSetActiveTabIndicatorExpr(true), overlayVm);
+  assert.equal(indUpgraded.active, true);
+  assert.equal(indUpgraded.overlayVersion, 2);
+  assert.equal(v1TabHost.isConnected, false);
+  assert.equal(overlayVm.__agCuaCursorCtrl.x, 310);
+  assert.equal(overlayVm.__agCuaCursorCtrl.y, 420);
+  assert.equal(overlayVm.__agCuaCursorCtrl.visible, false);
+  assert.equal(takeoverElements.get("__ag_cua_cursor_host__").shadowRoot.querySelector(".ag-takeover-btn"), null);
+  assert.equal(takeoverElements.get("__ag_cua_cursor_host__").shadowRoot.querySelector(".ag-session-chrome").style.display, "block");
+
+  const takeOverCall = overlayVm.__agCuaCursorCtrl.requestTakeOver();
+  assert.equal(takeOverCall.ok, true);
+  assert.equal(takeOverCall.takenOver, true);
+  assert.equal(overlayVm.__agCuaCursorCtrl.takenOver, true);
+  assert.equal(overlayVm.__agCuaCursorCtrl.sessionChromeActive, false);
+  assert.equal(overlayVm.__agCuaCursorCtrl.visible, false);
+  const finalSr = takeoverElements.get("__ag_cua_cursor_host__").shadowRoot;
+  assert.equal(finalSr.querySelector(".ag-session-chrome").style.display, "none");
+  assert.equal(finalSr.querySelector(".ag-layer").style.opacity, "0");
+  assert.equal(finalSr.querySelector(".ag-layer").classList.contains("visible"), false);
+  assert.ok(infos.includes("__AG_CUA_TAKEOVER__"), "ctrl.requestTakeOver() must emit console.info('__AG_CUA_TAKEOVER__')");
   assert.equal(controls[0]?.action, "take_over");
+
+  // Also ensure requestTakeOver() works safely when console is omitted (e.g., restricted sandboxes)
+  delete overlayVm.console;
+  assert.doesNotThrow(() => overlayVm.__agCuaCursorCtrl.requestTakeOver());
+  assert.equal(controls.length, 2);
+
+  // Turning indicator OFF via buildSetActiveTabIndicatorExpr(false) must clean up legacy v1 tabs (with or without ctrl)
+  const v1OffHost = makeMiniEl("div");
+  v1OffHost.setAttribute("id", "__ag_cua_cursor_host__");
+  v1OffHost.attachShadow({ mode: "open" }).appendChild(Object.assign(makeMiniEl("button"), { className: "ag-takeover-btn" }));
+  docRoot.appendChild(v1OffHost);
+  let cancelledV1Off = false;
+  overlayVm.__agCuaCursorCtrl = {
+    host: v1OffHost,
+    overlayVersion: 1,
+    cancelScheduledFrame: () => {
+      cancelledV1Off = true;
+    },
+    idleTimer: 333,
+    pressTimer: 444,
+  };
+  const offWithCtrlRes = vm.runInContext(buildSetActiveTabIndicatorExpr(false), overlayVm);
+  assert.equal(offWithCtrlRes.ok, true);
+  assert.equal(offWithCtrlRes.sessionChromeActive, false);
+  assert.equal(offWithCtrlRes.removedLegacyOverlay, true);
+  assert.equal(cancelledV1Off, true);
+  assert.ok(clearedTimers.includes(333) && clearedTimers.includes(444));
+  assert.equal(v1OffHost.isConnected, false);
+  assert.equal(takeoverElements.get("__ag_cua_cursor_host__"), undefined);
+  assert.equal(overlayVm.__agCuaCursorCtrl, undefined);
+
+  // Orphaned legacy v1 DOM host without window.__agCuaCursorCtrl is also cleaned up on indicator off
+  const orphanV1Host = makeMiniEl("div");
+  orphanV1Host.setAttribute("id", "__ag_cua_cursor_host__");
+  const orphanSr = orphanV1Host.attachShadow({ mode: "open" });
+  const orphanChrome = makeMiniEl("div");
+  orphanChrome.className = "ag-session-chrome";
+  orphanChrome.style.display = "block";
+  orphanChrome.appendChild(Object.assign(makeMiniEl("button"), { className: "ag-takeover-btn" }));
+  orphanSr.appendChild(orphanChrome);
+  docRoot.appendChild(orphanV1Host);
+  const offOrphanRes = vm.runInContext(buildSetActiveTabIndicatorExpr(false), overlayVm);
+  assert.equal(offOrphanRes.ok, true);
+  assert.equal(offOrphanRes.sessionChromeActive, false);
+  assert.equal(offOrphanRes.removedLegacyOverlay, true);
+  assert.equal(orphanChrome.style.display, "none");
+  assert.equal(orphanV1Host.isConnected, false);
+  assert.equal(takeoverElements.get("__ag_cua_cursor_host__"), undefined);
 
   // 4. Item 2(f): Active CAPTCHA blocks automated click / type_text / paste until resolved, while get_state remains allowed
   mockDom.url = "https://protected.example.test/challenge";

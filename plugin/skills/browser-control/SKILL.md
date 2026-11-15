@@ -41,7 +41,7 @@ Automate user-open Chrome/Brave/Edge tabs via the Antigravity Browser Extension,
 ## Safety Guards, Take Over & Session Cleanup
 
 - **CAPTCHA / Anti-Bot Handoff**: Active CAPTCHA challenges block automated `click`/`type`/`fill`/`press_key` (`[HANDOFF REQUIRED: Anti-bot/CAPTCHA challenge detected ...]`).
-- **Non-Destructive Take Control**: In the Side Panel, clicking **Take control** (or the in-page `[Antigravity · Take Over]` pill) detaches CDP without closing tabs; **Close agent tabs** closes only scratch tabs.
+- **Non-Destructive Take Control**: Active automated tabs show a pill-free perimeter edge shimmer (`pointer-events: none`, zero in-page pills/buttons). In the Side Panel or extension Popup, clicking **Take control** detaches CDP without closing tabs; **Close agent tabs** closes only scratch tabs.
 - **Upload & SSRF Protection**: `checkUploadPathSafety` blocks `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gcloud`, `~/.gemini/config`, `/etc`, `/private/etc`, and browser `Login Data`/`Cookies`/`Safe Storage`. URL/redirect guards block `javascript:`, `view-source:file:`, `blob:file:`, `chrome://extensions|settings`, `brave://extensions|settings`, `169.254.169.254`, `fd00:ec2::254`, and `metadata.google.internal` (`localhost`/`127.0.0.1` remain allowed).
 - **Finalize Cleanly (`browser_manage`)**:
   - Mark kept tabs with `action: "mark_tab"` (`status: "deliverable"` or `"handoff"`).

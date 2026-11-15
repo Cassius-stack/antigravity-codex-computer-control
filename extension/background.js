@@ -872,6 +872,107 @@ async function ensureDebuggerAttached(tabId) {
   return p;
 }
 
+function wipeAgCuaCursorOverlayInPage() {
+  try {
+    const ctrl = window.__agCuaCursorCtrl;
+    if (ctrl) {
+      ctrl.destroyed = true;
+      ctrl.visible = false;
+      ctrl.sessionChromeActive = false;
+      if (ctrl.idleTimer) clearTimeout(ctrl.idleTimer);
+      if (ctrl.pressTimer) clearTimeout(ctrl.pressTimer);
+      if (ctrl.rafId) {
+        if (ctrl.rafIsTimeout) clearTimeout(ctrl.rafId);
+        else if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(ctrl.rafId);
+      }
+      ctrl.idleTimer = null;
+      ctrl.pressTimer = null;
+      ctrl.rafId = null;
+      if (ctrl.sessionChrome) ctrl.sessionChrome.style.display = "none";
+      if (ctrl.layer) {
+        ctrl.layer.classList?.remove?.("visible");
+        ctrl.layer.style.opacity = "0";
+      }
+      try {
+        ctrl.host?.remove?.();
+      } catch {}
+      try {
+        delete window.__agCuaCursorCtrl;
+      } catch {
+        window.__agCuaCursorCtrl = undefined;
+      }
+    }
+    const host = document.getElementById("__ag_cua_cursor_host__");
+    if (host) {
+      if (host.shadowRoot) {
+        const sc = host.shadowRoot.querySelector?.(".ag-session-chrome");
+        if (sc) sc.style.display = "none";
+        const layer = host.shadowRoot.querySelector?.(".ag-layer");
+        if (layer) {
+          layer.classList?.remove?.("visible");
+          layer.style.opacity = "0";
+        }
+        const legacyBtn = host.shadowRoot.querySelector?.(".ag-takeover-btn");
+        if (legacyBtn) legacyBtn.remove?.();
+      }
+      host.remove();
+    }
+    return { ok: true, cleaned: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function cleanupPageCursorOverlay(tabId, { useDebuggerFirst = false } = {}) {
+  const tid = Number(tabId);
+  if (!Number.isInteger(tid) || tid <= 0) return false;
+
+  if (useDebuggerFirst && chrome.debugger?.sendCommand) {
+    let timer = null;
+    try {
+      const evalPromise = chrome.debugger.sendCommand(
+        { tabId: tid },
+        "Runtime.evaluate",
+        {
+          expression: `(${wipeAgCuaCursorOverlayInPage.toString()})()`,
+          returnByValue: true,
+        },
+      );
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("overlay cleanup eval timeout")), 600);
+      });
+      const res = await Promise.race([evalPromise, timeoutPromise]);
+      if (res && !res.exceptionDetails) {
+        return true;
+      }
+    } catch {
+      // Fall back to MAIN-world chrome.scripting.executeScript below
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  if (!chrome.scripting?.executeScript) return false;
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tid);
+  } catch {
+    return false;
+  }
+  const url = tab?.url || tab?.pendingUrl || "";
+  if (!isSafeInjectableUrl(url)) return false;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tid },
+      world: "MAIN",
+      func: wipeAgCuaCursorOverlayInPage,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function detachDebuggerSafe(tabId) {
   const tid = Number(tabId);
   if (!Number.isInteger(tid) || tid <= 0) return { detached: false };
@@ -887,6 +988,7 @@ async function detachDebuggerSafe(tabId) {
       }
     }
   }
+  await cleanupPageCursorOverlay(tid, { useDebuggerFirst: true });
   try {
     await chrome.debugger.detach({ tabId: tid });
     buildPopupStatus().then((status) => broadcastToSidePanels({ type: "sidepanel:bridgeStatus", status }));
@@ -1845,6 +1947,12 @@ async function injectRecorderIntoTab(tabId) {
         if (typeof window.__agDemoRecorderCleanup === "function") {
           window.__agDemoRecorderCleanup();
         }
+        document.getElementById("__ag-demo-recorder-shimmer")?.remove();
+        if (typeof document.querySelectorAll === "function") {
+          for (const oldNode of document.querySelectorAll('[id^="__ag-demo-recorder-"]')) {
+            oldNode.remove();
+          }
+        }
         const describeEl = (el) => {
           if (!el || !el.tagName) return { selector: "page", label: "page" };
           const tag = el.tagName.toLowerCase();
@@ -1871,17 +1979,76 @@ async function injectRecorderIntoTab(tabId) {
           if (/password|passwd|secret|token|cvv|cvc|cc-number|cc-csc/.test(`${ac} ${nm}`)) return true;
           return false;
         };
-        const badge = document.createElement("div");
-        badge.id = "__ag-demo-recorder-pill";
-        badge.style.cssText =
-          "position:fixed;top:12px;right:12px;z-index:2147483647;display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(19,19,20,0.92);backdrop-filter:blur(12px);border:1px solid rgba(242,139,130,0.45);color:#E3E3E3;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.36);pointer-events:none;";
-        const dotEl = document.createElement("span");
-        dotEl.style.cssText = "width:8px;height:8px;border-radius:50%;background:#EA4335;box-shadow:0 0 8px #EA4335;";
-        const labelEl = document.createElement("span");
-        labelEl.textContent = "Recording workflow · Antigravity";
-        badge.appendChild(dotEl);
-        badge.appendChild(labelEl);
-        document.documentElement.appendChild(badge);
+
+        const shimmerHost = document.createElement("div");
+        shimmerHost.id = "__ag-demo-recorder-shimmer";
+        shimmerHost.setAttribute("data-ag-cua-ignore", "true");
+        shimmerHost.setAttribute("aria-hidden", "true");
+        shimmerHost.style.cssText =
+          "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483647;pointer-events:none !important;user-select:none !important;overflow:hidden;margin:0;padding:0;border:0;background:transparent;";
+        const shadow = shimmerHost.attachShadow({ mode: "open" });
+
+        const styleEl = document.createElement("style");
+        styleEl.textContent = `
+          :host { pointer-events: none !important; user-select: none !important; }
+          * { pointer-events: none !important; user-select: none !important; box-sizing: border-box; }
+          @keyframes agRecorderEdgeShimmer {
+            0% { transform: translate(-50%, -50%) rotate(0deg); }
+            100% { transform: translate(-50%, -50%) rotate(360deg); }
+          }
+          .ag-recorder-aura {
+            position: fixed;
+            inset: 0;
+            box-shadow: inset 0 0 18px rgba(249, 115, 22, 0.16);
+          }
+          .ag-recorder-edge {
+            position: fixed;
+            inset: 0;
+            padding: 2.5px;
+            overflow: hidden;
+            -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+            -webkit-mask-composite: xor;
+            mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+            mask-composite: exclude;
+          }
+          .ag-recorder-sweep {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 200vmax;
+            height: 200vmax;
+            background: conic-gradient(
+              from 0deg,
+              rgba(244, 63, 94, 0.80) 0deg,
+              rgba(251, 146, 60, 0.92) 75deg,
+              rgba(253, 224, 71, 0.88) 140deg,
+              rgba(249, 115, 22, 0.86) 220deg,
+              rgba(251, 113, 133, 0.74) 300deg,
+              rgba(244, 63, 94, 0.80) 360deg
+            );
+            transform: translate(-50%, -50%) rotate(0deg);
+            animation: agRecorderEdgeShimmer 4.8s linear infinite;
+            will-change: transform;
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .ag-recorder-sweep {
+              animation: none !important;
+              background: linear-gradient(135deg, rgba(244, 63, 94, 0.72), rgba(251, 146, 60, 0.78), rgba(245, 158, 11, 0.72));
+            }
+          }
+        `;
+
+        const auraEl = document.createElement("div");
+        auraEl.className = "ag-recorder-aura";
+        const edgeEl = document.createElement("div");
+        edgeEl.className = "ag-recorder-edge";
+        const sweepEl = document.createElement("div");
+        sweepEl.className = "ag-recorder-sweep";
+        edgeEl.appendChild(sweepEl);
+        shadow.appendChild(styleEl);
+        shadow.appendChild(auraEl);
+        shadow.appendChild(edgeEl);
+        document.documentElement.appendChild(shimmerHost);
 
         const resolveEventTarget = (ev) => {
           const raw = (typeof ev.composedPath === "function" && ev.composedPath()[0]) || ev.target;
@@ -1889,6 +2056,7 @@ async function injectRecorderIntoTab(tabId) {
         };
         const onClick = (ev) => {
           const baseTarget = resolveEventTarget(ev);
+          if (baseTarget === shimmerHost) return;
           const target =
             baseTarget?.closest?.("button, a, input, select, textarea, [role='button'], [role='tab'], [role='menuitem'], label") ||
             baseTarget;
@@ -1953,7 +2121,13 @@ async function injectRecorderIntoTab(tabId) {
           document.removeEventListener("click", onClick, true);
           document.removeEventListener("change", onChange, true);
           document.removeEventListener("keydown", onKeyDown, true);
-          badge.remove();
+          shimmerHost.remove();
+          document.getElementById("__ag-demo-recorder-shimmer")?.remove();
+          if (typeof document.querySelectorAll === "function") {
+            for (const oldNode of document.querySelectorAll('[id^="__ag-demo-recorder-"]')) {
+              oldNode.remove();
+            }
+          }
           delete window.__agDemoRecorderCleanup;
         };
       },
@@ -1973,8 +2147,12 @@ async function removeRecorderFromTab(tabId) {
       func: () => {
         if (typeof window.__agDemoRecorderCleanup === "function") {
           window.__agDemoRecorderCleanup();
-        } else {
-          document.getElementById("__ag-demo-recorder-pill")?.remove();
+        }
+        document.getElementById("__ag-demo-recorder-shimmer")?.remove();
+        if (typeof document.querySelectorAll === "function") {
+          for (const oldNode of document.querySelectorAll('[id^="__ag-demo-recorder-"]')) {
+            oldNode.remove();
+          }
         }
       },
     });
@@ -2001,6 +2179,7 @@ async function injectElementPickerIntoTab(tabId) {
         if (typeof window.__agElementPickerCleanup === "function") {
           window.__agElementPickerCleanup();
         }
+        document.getElementById("__ag-element-picker-root")?.remove();
 
         const cssIdent = (s) => String(s || "").replace(/[^a-zA-Z0-9_-]/g, "");
         const buildSelector = (el) => {
@@ -2048,31 +2227,89 @@ async function injectElementPickerIntoTab(tabId) {
 
         const root = document.createElement("div");
         root.id = "__ag-element-picker-root";
+        root.setAttribute("data-ag-cua-ignore", "true");
+        root.setAttribute("aria-hidden", "true");
         root.style.cssText =
-          "position:fixed;inset:0;z-index:2147483646;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;";
+          "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483646;pointer-events:none !important;user-select:none !important;overflow:hidden;margin:0;padding:0;border:0;background:transparent;";
+        const shadow = root.attachShadow({ mode: "open" });
 
-        const banner = document.createElement("div");
-        banner.style.cssText =
-          "position:fixed;top:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:rgba(19,19,20,0.94);border:1px solid rgba(168,199,250,0.38);color:#E3E3E3;font-size:12px;font-weight:500;box-shadow:0 8px 28px rgba(0,0,0,0.38);backdrop-filter:blur(12px);pointer-events:none;";
-        const spark = document.createElement("span");
-        spark.style.cssText =
-          "width:8px;height:8px;border-radius:50%;background:#4285F4;box-shadow:0 0 8px rgba(66,133,244,0.8);";
-        const bannerText = document.createElement("span");
-        bannerText.textContent = "Click any element to attach to Antigravity · Esc to cancel";
-        banner.appendChild(spark);
-        banner.appendChild(bannerText);
+        const styleEl = document.createElement("style");
+        styleEl.textContent = `
+          :host { pointer-events: none !important; user-select: none !important; }
+          * { pointer-events: none !important; user-select: none !important; box-sizing: border-box; }
+          @keyframes agPickerEdgeShimmer {
+            0% { transform: translate(-50%, -50%) rotate(0deg); }
+            100% { transform: translate(-50%, -50%) rotate(360deg); }
+          }
+          .ag-picker-aura {
+            position: fixed;
+            inset: 0;
+            box-shadow: inset 0 0 18px rgba(66, 133, 244, 0.15);
+          }
+          .ag-picker-edge {
+            position: fixed;
+            inset: 0;
+            padding: 2.5px;
+            overflow: hidden;
+            -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+            -webkit-mask-composite: xor;
+            mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+            mask-composite: exclude;
+          }
+          .ag-picker-sweep {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 200vmax;
+            height: 200vmax;
+            background: conic-gradient(
+              from 0deg,
+              rgba(66, 133, 244, 0.86) 0deg,
+              rgba(129, 140, 248, 0.92) 90deg,
+              rgba(165, 180, 252, 0.90) 155deg,
+              rgba(96, 165, 250, 0.88) 235deg,
+              rgba(79, 70, 229, 0.80) 310deg,
+              rgba(66, 133, 244, 0.86) 360deg
+            );
+            transform: translate(-50%, -50%) rotate(0deg);
+            animation: agPickerEdgeShimmer 4.8s linear infinite;
+            will-change: transform;
+          }
+          .ag-picker-box {
+            position: fixed;
+            display: none;
+            border: 2px solid #4285F4;
+            background: rgba(66, 133, 244, 0.12);
+            box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.28), 0 0 12px rgba(66, 133, 244, 0.22);
+            border-radius: 6px;
+            transition: left 45ms ease-out, top 45ms ease-out, width 45ms ease-out, height 45ms ease-out;
+            pointer-events: none !important;
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .ag-picker-sweep {
+              animation: none !important;
+              background: linear-gradient(135deg, rgba(66, 133, 244, 0.75), rgba(129, 140, 248, 0.80), rgba(79, 70, 229, 0.74));
+            }
+          }
+        `;
+
+        const auraEl = document.createElement("div");
+        auraEl.className = "ag-picker-aura";
+        const edgeEl = document.createElement("div");
+        edgeEl.className = "ag-picker-edge";
+        const sweepEl = document.createElement("div");
+        sweepEl.className = "ag-picker-sweep";
+        edgeEl.appendChild(sweepEl);
 
         const box = document.createElement("div");
+        box.className = "ag-picker-box";
         box.style.cssText =
-          "position:fixed;display:none;border:2px solid #4285F4;background:rgba(66,133,244,0.12);border-radius:6px;box-sizing:border-box;transition:all 45ms ease-out;pointer-events:none;";
+          "position:fixed;display:none;border:2px solid #4285F4;background:rgba(66,133,244,0.12);border-radius:6px;box-sizing:border-box;transition:left 45ms ease-out,top 45ms ease-out,width 45ms ease-out,height 45ms ease-out;pointer-events:none !important;";
 
-        const tagPill = document.createElement("div");
-        tagPill.style.cssText =
-          "position:fixed;display:none;padding:3px 8px;border-radius:6px;background:#131314;border:1px solid rgba(168,199,250,0.35);color:#A8C7FA;font:600 11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;max-width:340px;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(0,0,0,0.35);pointer-events:none;";
-
-        root.appendChild(box);
-        root.appendChild(tagPill);
-        root.appendChild(banner);
+        shadow.appendChild(styleEl);
+        shadow.appendChild(auraEl);
+        shadow.appendChild(edgeEl);
+        shadow.appendChild(box);
         document.documentElement.appendChild(root);
 
         const prevCursor = document.documentElement.style.cursor;
@@ -2083,7 +2320,15 @@ async function injectElementPickerIntoTab(tabId) {
         const onMouseMove = (ev) => {
           const rawTarget = (typeof ev.composedPath === "function" && ev.composedPath()[0]) || ev.target;
           const target = rawTarget && rawTarget.nodeType === 1 ? rawTarget : ev.target;
-          if (!target || target.nodeType !== 1 || root.contains(target)) return;
+          if (
+            !target ||
+            target.nodeType !== 1 ||
+            target === root ||
+            root.contains?.(target) ||
+            target.getRootNode?.() === shadow
+          ) {
+            return;
+          }
           hoveredEl = target;
           const r = target.getBoundingClientRect();
           box.style.display = "block";
@@ -2091,14 +2336,6 @@ async function injectElementPickerIntoTab(tabId) {
           box.style.top = `${Math.round(r.top)}px`;
           box.style.width = `${Math.max(2, Math.round(r.width))}px`;
           box.style.height = `${Math.max(2, Math.round(r.height))}px`;
-
-          const sel = buildSelector(target);
-          tagPill.textContent = `${sel} · ${Math.round(r.width)}×${Math.round(r.height)}`;
-          tagPill.style.display = "block";
-          const pillTop = r.top > 30 ? r.top - 26 : Math.min(window.innerHeight - 28, r.bottom + 6);
-          const pillLeft = Math.max(8, Math.min(window.innerWidth - 260, r.left));
-          tagPill.style.top = `${Math.round(pillTop)}px`;
-          tagPill.style.left = `${Math.round(pillLeft)}px`;
         };
 
         const cleanup = () => {
@@ -2109,6 +2346,7 @@ async function injectElementPickerIntoTab(tabId) {
           document.removeEventListener("keydown", onKeyDown, true);
           document.documentElement.style.cursor = prevCursor;
           root.remove();
+          document.getElementById("__ag-element-picker-root")?.remove();
           delete window.__agElementPickerCleanup;
         };
 
@@ -3069,6 +3307,8 @@ const rpcHandlers = {
       if (attachedTabs.has(tid)) {
         await detachDebuggerSafe(tid);
         detachedTabIds.push(tid);
+      } else if (!shouldCloseScratch || !(own.createdByAgent && own.role === "scratch")) {
+        await cleanupPageCursorOverlay(tid, { useDebuggerFirst: false });
       }
       if (shouldCloseScratch && own.createdByAgent && own.role === "scratch") {
         try {
@@ -3450,6 +3690,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 chrome.debugger.onDetach.addListener((source, reason) => {
   if (source.tabId != null) {
     attachedTabs.delete(source.tabId);
+    cleanupPageCursorOverlay(source.tabId, { useDebuggerFirst: false }).catch(() => {});
     if (reason === "canceled_by_user") {
       const own = tabOwnership.get(source.tabId);
       if (own) {

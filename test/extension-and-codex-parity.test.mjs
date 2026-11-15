@@ -197,6 +197,7 @@ function launchNativeHostWithRealExtension({
     swTimers.delete(t);
     clearTimeout(t);
   };
+  const executedScripts = [];
 
   const chromeMock = {
     runtime: {
@@ -252,7 +253,8 @@ function launchNativeHostWithRealExtension({
       },
     },
     scripting: {
-      executeScript: async ({ target }) => {
+      executeScript: async ({ target, func, args, world }) => {
+        executedScripts.push({ tabId: target?.tabId, func, args, world });
         const t = tabs.get(target?.tabId);
         if (!t) throw new Error(`No tab ${target?.tabId}`);
         return [
@@ -535,6 +537,7 @@ function launchNativeHostWithRealExtension({
     cookies,
     bookmarks,
     createdAlarms,
+    executedScripts,
     alarmsOnAlarm,
     tabsOnUpdated,
     getSidePanelBehavior: () => sidePanelBehavior,
@@ -994,7 +997,7 @@ test("Full Codex Browser Parity: Two-Tier upload_files, Downloads, Non-Blocking 
     `Same-origin iframe child coordinates must accumulate iframe rect + border offset; got:\n${joinedLines}`,
   );
 
-  // 2. Verify Active-Tab 2px Glow + [Antigravity · Take Over] ShadowRoot indicator & screenshot hiding
+  // 2. Verify Active-Tab Pill-Free Perimeter Shimmer (v2 ShadowRoot indicator), Screenshot Hiding, & Programmatic Take Over
   const domById = new Map();
   const makeOverlayEl = (tag, ns = "http://www.w3.org/1999/xhtml") => {
     const classes = new Set();
@@ -1005,6 +1008,7 @@ test("Full Codex Browser Parity: Two-Tier upload_files, Downloads, Non-Blocking 
       nodeType: 1,
       namespaceURI: ns,
       tagName: ns.includes("svg") ? tag : tag.toUpperCase(),
+      parentElement: null,
       get id() {
         return idVal;
       },
@@ -1030,12 +1034,16 @@ test("Full Codex Browser Parity: Two-Tier upload_files, Downloads, Non-Blocking 
         this.children = [];
         this.childNodes = [];
       },
+      set innerHTML(_v) {
+        throw new TypeError("TrustedHTML required: .innerHTML assignment is forbidden");
+      },
       style: { cssText: "", display: "", opacity: "", transform: "", filter: "" },
       attributes: new Map(),
       children: [],
       childNodes: [],
       shadowRoot: null,
       isConnected: true,
+      offsetWidth: 1280,
       classList: {
         add: (...tks) => tks.forEach((k) => classes.add(k)),
         remove: (...tks) => tks.forEach((k) => classes.delete(k)),
@@ -1053,12 +1061,14 @@ test("Full Codex Browser Parity: Two-Tier upload_files, Downloads, Non-Blocking 
         return this.attributes.get(k) ?? null;
       },
       appendChild(c) {
+        if (c) c.parentElement = this;
         this.children.push(c);
         this.childNodes.push(c);
         if (c && c.id) domById.set(c.id, c);
         return c;
       },
-      attachShadow() {
+      attachShadow(init = {}) {
+        assert.equal(init.mode, "open");
         this.shadowRoot = makeOverlayEl("shadow-root");
         return this.shadowRoot;
       },
@@ -1068,7 +1078,15 @@ test("Full Codex Browser Parity: Two-Tier upload_files, Downloads, Non-Blocking 
       triggerClick() {
         if (clickHandler) clickHandler({ preventDefault() {}, stopPropagation() {} });
       },
-      remove() {},
+      remove() {
+        this.isConnected = false;
+        if (idVal && domById.get(idVal) === this) domById.delete(idVal);
+        if (this.parentElement) {
+          this.parentElement.children = this.parentElement.children.filter((x) => x !== this);
+          this.parentElement.childNodes = this.parentElement.childNodes.filter((x) => x !== this);
+          this.parentElement = null;
+        }
+      },
       querySelector(sel) {
         return this.querySelectorAll(sel)[0] ?? null;
       },
@@ -1085,9 +1103,14 @@ test("Full Codex Browser Parity: Two-Tier upload_files, Downloads, Non-Blocking 
     return el;
   };
   let takeOverPayloads = [];
+  let takeOverConsoleLogs = [];
   const overlayDoc = makeOverlayEl("html");
   const overlaySandbox = vm.createContext({
     window: null,
+    Date,
+    console: {
+      info: (...args) => takeOverConsoleLogs.push(args.join(" ")),
+    },
     performance: { now: () => 100 },
     document: {
       documentElement: overlayDoc,
@@ -1107,21 +1130,49 @@ test("Full Codex Browser Parity: Two-Tier upload_files, Downloads, Non-Blocking 
 
   const indOn = vm.runInContext(buildSetActiveTabIndicatorExpr(true), overlaySandbox);
   assert.equal(indOn.active, true);
-  const hostShadow = domById.get("__ag_cua_cursor_host__").shadowRoot;
-  assert.equal(hostShadow.querySelector(".ag-session-chrome").style.display, "block");
-  assert.match(hostShadow.querySelector(".ag-takeover-btn").textContent, /Antigravity · Take Over/);
+  assert.equal(overlaySandbox.window.__agCuaCursorCtrl.overlayVersion, 2);
+  const cursorHost = domById.get("__ag_cua_cursor_host__");
+  assert.equal(cursorHost.getAttribute("data-ag-cua-ignore"), "true");
+  assert.equal(cursorHost.getAttribute("aria-hidden"), "true");
+  const hostShadow = cursorHost.shadowRoot;
+  const sessionChrome = hostShadow.querySelector(".ag-session-chrome");
+  assert.equal(sessionChrome.style.display, "block");
+  assert.ok(sessionChrome.querySelector(".ag-viewport-shimmer"), "Active-tab chrome must mount .ag-viewport-shimmer");
+  assert.ok(sessionChrome.querySelector(".ag-viewport-shimmer-sweep"), "Active-tab shimmer must mount .ag-viewport-shimmer-sweep");
+  assert.ok(sessionChrome.querySelector(".ag-viewport-aura"), "Active-tab chrome must mount .ag-viewport-aura");
+  assert.equal(hostShadow.querySelector(".ag-takeover-btn"), null, "v2 overlay must NOT mount floating .ag-takeover-btn pill");
+  const nonStyleOverlayText = hostShadow.children
+    .filter((c) => c.tagName !== "STYLE")
+    .map((c) => c.textContent)
+    .join("");
+  assert.equal(nonStyleOverlayText, "", "v2 overlay must contain zero text nodes in DOM");
+  assert.ok(!/Take Over/i.test(hostShadow.textContent), "v2 overlay must contain zero 'Take Over' text anywhere");
+  const overlayStyleText = hostShadow.querySelector("style").textContent;
+  assert.ok(!/pointer-events:\s*auto/i.test(overlayStyleText), "v2 overlay must remain 100% pointer-events: none");
+  assert.match(overlayStyleText, /pointer-events:\s*none\s*!important/i);
+
+  // Toggling active-tab indicator off/on toggles .ag-session-chrome cleanly
+  const indOff = vm.runInContext(buildSetActiveTabIndicatorExpr(false), overlaySandbox);
+  assert.equal(indOff.sessionChromeActive, false);
+  assert.equal(sessionChrome.style.display, "none");
+  const indReOn = vm.runInContext(buildSetActiveTabIndicatorExpr(true), overlaySandbox);
+  assert.equal(indReOn.active, true);
+  assert.equal(sessionChrome.style.display, "block");
 
   // Automatically hidden during screenshot prep and restored afterward!
   vm.runInContext(buildPrepareBrowserCursorForScreenshotExpr(true, { awaitFrame: false }), overlaySandbox);
-  assert.equal(hostShadow.querySelector(".ag-session-chrome").style.display, "none");
+  assert.equal(sessionChrome.style.display, "none");
   vm.runInContext(buildPrepareBrowserCursorForScreenshotExpr(false), overlaySandbox);
-  assert.equal(hostShadow.querySelector(".ag-session-chrome").style.display, "block");
+  assert.equal(sessionChrome.style.display, "block");
 
-  // Clicking Take Over invokes __agCuaControl binding and hides session chrome
-  hostShadow.querySelector(".ag-takeover-btn").triggerClick();
+  // Programmatic ctrl.requestTakeOver() invokes __agCuaControl binding + console signal and hides session chrome
+  const takeOverRes = overlaySandbox.window.__agCuaCursorCtrl.requestTakeOver();
+  assert.equal(takeOverRes.ok, true);
+  assert.equal(takeOverRes.takenOver, true);
   assert.equal(takeOverPayloads.length, 1);
   assert.equal(takeOverPayloads[0].action, "take_over");
-  assert.equal(hostShadow.querySelector(".ag-session-chrome").style.display, "none");
+  assert.ok(takeOverConsoleLogs.includes("__AG_CUA_TAKEOVER__"), "requestTakeOver() must emit __AG_CUA_TAKEOVER__ console signal");
+  assert.equal(sessionChrome.style.display, "none");
 
   // 3. Full End-to-End CDP Parity Suite via Real Extension Bridge
   const sockDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-parity-e2e-"));
@@ -2225,16 +2276,275 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
     "Model selector must live in topbar-left above conversation, not inside bottom composer",
   );
 
-  // Trusted Types CSP safety: injected page functions in background.js must NEVER assign .innerHTML
+  // Trusted Types CSP safety & Pill-Free Shimmer contract in background.js:
+  // Zero .innerHTML, zero floating pills/banners, open ShadowRoot GPU perimeter shimmers
   const injectedSection = backgroundJs.slice(
     backgroundJs.indexOf("async function injectRecorderIntoTab"),
-    backgroundJs.indexOf("function summarizeRecordedWorkflow"),
+    backgroundJs.indexOf("async function startElementPicker"),
   );
   assert.ok(injectedSection.length > 500, "Could not locate injected page functions in background.js");
   assert.ok(
-    !/\.innerHTML\s*=/.test(injectedSection),
-    "Injected page scripts (Recorder & Element Picker) must be 100% Trusted-Types-safe (no .innerHTML assignment)",
+    !/\.innerHTML\s*=/.test(backgroundJs) && !/\.innerHTML\s*=/.test(injectedSection),
+    "background.js and injected page scripts must be 100% Trusted-Types-safe (zero .innerHTML assignment)",
   );
+  assert.ok(!backgroundJs.includes("__ag-demo-recorder-pill"), "Legacy #__ag-demo-recorder-pill must be removed from background.js");
+  assert.ok(
+    !backgroundJs.includes("Recording workflow · Antigravity"),
+    "Floating 'Recording workflow · Antigravity' page pill must be removed from background.js",
+  );
+  assert.ok(
+    !backgroundJs.includes("Click any element to attach to Antigravity"),
+    "Floating 'Click any element to attach to Antigravity' page banner must be removed from background.js",
+  );
+  assert.ok(!backgroundJs.includes("tagPill"), "Floating tagPill hover pill must be removed from background.js");
+  assert.ok(!/#6366f1/i.test(backgroundJs), "background.js must not use #6366f1 neon indigo");
+  assert.ok(backgroundJs.includes("__ag-demo-recorder-shimmer"), "background.js must mount #__ag-demo-recorder-shimmer");
+  assert.ok(backgroundJs.includes("__ag-element-picker-root"), "background.js must mount #__ag-element-picker-root");
+  assert.ok(backgroundJs.includes("__AG_CUA_TAKEOVER__"), "background.js must retain __AG_CUA_TAKEOVER__ takeover signal handler");
+  assert.ok(
+    backgroundJs.includes("sidepanel:finishAll") && backgroundJs.includes("sidepanel:closeAgentTabs"),
+    "background.js must retain Side Panel Take control / Close agent tabs handlers",
+  );
+
+  // Execute injected Recorder & Element Picker scripts inside a strict Trusted-Types mock DOM (throws on .innerHTML)
+  {
+    const capturedInjections = [];
+    const runtimeMessages = [];
+    const bgInjectSandbox = vm.createContext({
+      Number,
+      String,
+      Boolean,
+      Array,
+      Math,
+      RegExp,
+      isSafeInjectableUrl: () => true,
+      getSitePolicyForUrl: () => "allow",
+      chrome: {
+        tabs: { get: async (id) => ({ id, url: "https://video.example.test/watch" }) },
+        scripting: {
+          executeScript: async ({ target, func }) => {
+            capturedInjections.push({ tabId: target.tabId, func });
+          },
+        },
+      },
+    });
+    vm.runInContext(
+      `${injectedSection}\nglobalThis.injectRecorderIntoTab = injectRecorderIntoTab;\nglobalThis.removeRecorderFromTab = removeRecorderFromTab;\nglobalThis.injectElementPickerIntoTab = injectElementPickerIntoTab;\nglobalThis.removeElementPickerFromTab = removeElementPickerFromTab;`,
+      bgInjectSandbox,
+    );
+    await bgInjectSandbox.injectRecorderIntoTab(10);
+    await bgInjectSandbox.removeRecorderFromTab(10);
+    await bgInjectSandbox.injectElementPickerIntoTab(10);
+    await bgInjectSandbox.removeElementPickerFromTab(10);
+    assert.equal(capturedInjections.length, 4);
+
+    const domNodesById = new Map();
+    const docListeners = new Map();
+    const makeStrictEl = (tag) => {
+      const classes = new Set();
+      let idVal = "";
+      let ownText = "";
+      const el = {
+        nodeType: 1,
+        tagName: String(tag || "div").toUpperCase(),
+        parentElement: null,
+        children: [],
+        style: { cssText: "", cursor: "", display: "", left: "", top: "", width: "", height: "" },
+        attributes: new Map(),
+        shadowRoot: null,
+        get id() {
+          return idVal;
+        },
+        set id(v) {
+          if (idVal && domNodesById.get(idVal) === this) domNodesById.delete(idVal);
+          idVal = String(v || "");
+          if (idVal) domNodesById.set(idVal, this);
+        },
+        get className() {
+          return [...classes].join(" ");
+        },
+        set className(v) {
+          classes.clear();
+          String(v || "")
+            .split(/\s+/)
+            .filter(Boolean)
+            .forEach((c) => classes.add(c));
+        },
+        get classList() {
+          return classes;
+        },
+        get textContent() {
+          return ownText + this.children.map((c) => c.textContent || "").join("");
+        },
+        set textContent(v) {
+          ownText = String(v ?? "");
+          this.children = [];
+        },
+        set innerHTML(_v) {
+          throw new TypeError("TrustedHTML assignment blocked by CSP");
+        },
+        setAttribute(k, v) {
+          this.attributes.set(k, String(v));
+          if (k === "id") this.id = String(v);
+          if (k === "class") this.className = String(v);
+        },
+        getAttribute(k) {
+          return this.attributes.get(k) ?? null;
+        },
+        appendChild(c) {
+          c.parentElement = this;
+          this.children.push(c);
+          if (c.id) domNodesById.set(c.id, c);
+          return c;
+        },
+        contains(target) {
+          let cur = target;
+          while (cur) {
+            if (cur === this) return true;
+            cur = cur.parentElement;
+          }
+          return false;
+        },
+        getRootNode() {
+          let cur = this;
+          while (cur.parentElement) cur = cur.parentElement;
+          return cur;
+        },
+        attachShadow(opts) {
+          assert.equal(opts?.mode, "open", "Shimmer hosts must attach open ShadowRoot");
+          this.shadowRoot = makeStrictEl("shadow-root");
+          return this.shadowRoot;
+        },
+        remove() {
+          if (idVal && domNodesById.get(idVal) === this) domNodesById.delete(idVal);
+          if (this.parentElement) {
+            this.parentElement.children = this.parentElement.children.filter((x) => x !== this);
+            this.parentElement = null;
+          }
+        },
+        getBoundingClientRect: () => ({ left: 310, top: 48, width: 128, height: 36 }),
+        cloneNode: () => ({ outerHTML: '<button id="yt-create">Create</button>', querySelectorAll: () => [] }),
+        querySelector(sel) {
+          return this.querySelectorAll(sel)[0] ?? null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          for (const c of this.children) {
+            if (sel.startsWith(".") && c.classList.has(sel.slice(1))) out.push(c);
+            else if (sel === '[id^="__ag-demo-recorder-"]' && String(c.id || "").startsWith("__ag-demo-recorder-")) out.push(c);
+            else if (c.tagName.toLowerCase() === sel.toLowerCase()) out.push(c);
+            out.push(...c.querySelectorAll(sel));
+          }
+          return out;
+        },
+      };
+      return el;
+    };
+
+    const docRoot = makeStrictEl("html");
+    docRoot.style.cursor = "auto";
+    // Pre-seed legacy #__ag-demo-recorder-pill to verify cleanup removes legacy DOM too
+    const legacyPill = makeStrictEl("div");
+    legacyPill.id = "__ag-demo-recorder-pill";
+    docRoot.appendChild(legacyPill);
+
+    const pageCtx = vm.createContext({
+      window: null,
+      location: { href: "https://video.example.test/watch" },
+      Math,
+      String,
+      Boolean,
+      Array,
+      getComputedStyle: () => ({ display: "inline-flex", position: "relative" }),
+      chrome: {
+        runtime: {
+          sendMessage: (m) => runtimeMessages.push(m),
+        },
+      },
+      document: {
+        title: "Video Studio",
+        documentElement: docRoot,
+        createElement: (t) => makeStrictEl(t),
+        getElementById: (id) => domNodesById.get(id) ?? null,
+        querySelectorAll: (sel) => docRoot.querySelectorAll(sel),
+        addEventListener: (ev, fn) => {
+          if (!docListeners.has(ev)) docListeners.set(ev, new Set());
+          docListeners.get(ev).add(fn);
+        },
+        removeEventListener: (ev, fn) => {
+          docListeners.get(ev)?.delete(fn);
+        },
+      },
+    });
+    pageCtx.window = pageCtx;
+
+    // 1) Recorder shimmer mount & cleanup
+    vm.runInContext(`(${capturedInjections[0].func.toString()})()`, pageCtx);
+    assert.equal(domNodesById.get("__ag-demo-recorder-pill"), undefined, "Legacy #__ag-demo-recorder-pill must be cleaned up");
+    const recHost = domNodesById.get("__ag-demo-recorder-shimmer");
+    assert.ok(recHost, "Recorder must mount #__ag-demo-recorder-shimmer");
+    assert.equal(recHost.getAttribute("data-ag-cua-ignore"), "true");
+    assert.equal(recHost.getAttribute("aria-hidden"), "true");
+    assert.match(recHost.style.cssText, /pointer-events:\s*none\s*!important/i);
+    assert.ok(recHost.shadowRoot.querySelector(".ag-recorder-aura"));
+    assert.ok(recHost.shadowRoot.querySelector(".ag-recorder-edge"));
+    assert.ok(recHost.shadowRoot.querySelector(".ag-recorder-sweep"));
+    const recStyle = recHost.shadowRoot.querySelector("style").textContent;
+    assert.match(recStyle, /padding:\s*2\.5px/);
+    assert.match(recStyle, /mask-composite:\s*exclude/);
+    assert.match(recStyle, /prefers-reduced-motion:\s*reduce/);
+    assert.equal(
+      recHost.shadowRoot.children
+        .filter((c) => c.tagName !== "STYLE")
+        .map((c) => c.textContent)
+        .join(""),
+      "",
+      "Recorder shimmer must render zero text pills",
+    );
+
+    vm.runInContext(`(${capturedInjections[1].func.toString()})()`, pageCtx);
+    assert.equal(domNodesById.get("__ag-demo-recorder-shimmer"), undefined, "removeRecorderFromTab must remove #__ag-demo-recorder-shimmer");
+    assert.equal(pageCtx.window.__agDemoRecorderCleanup, undefined);
+
+    // 2) Element Picker shimmer + crisp highlight box (zero banner / zero tagPill)
+    vm.runInContext(`(${capturedInjections[2].func.toString()})()`, pageCtx);
+    const pickerHost = domNodesById.get("__ag-element-picker-root");
+    assert.ok(pickerHost, "Element Picker must mount #__ag-element-picker-root");
+    assert.equal(pickerHost.getAttribute("data-ag-cua-ignore"), "true");
+    assert.equal(pickerHost.getAttribute("aria-hidden"), "true");
+    assert.match(pickerHost.style.cssText, /pointer-events:\s*none\s*!important/i);
+    assert.equal(docRoot.style.cursor, "crosshair");
+    assert.ok(pickerHost.shadowRoot.querySelector(".ag-picker-aura"));
+    assert.ok(pickerHost.shadowRoot.querySelector(".ag-picker-edge"));
+    assert.ok(pickerHost.shadowRoot.querySelector(".ag-picker-sweep"));
+    const pickerBox = pickerHost.shadowRoot.querySelector(".ag-picker-box");
+    assert.ok(pickerBox, "Element Picker must mount crisp .ag-picker-box inside ShadowRoot");
+    assert.equal(
+      pickerHost.shadowRoot.children
+        .filter((c) => c.tagName !== "STYLE")
+        .map((c) => c.textContent)
+        .join(""),
+      "",
+      "Element Picker must render zero floating banner/tagPill text",
+    );
+
+    const mockBtn = makeStrictEl("button");
+    mockBtn.id = "yt-create";
+    docRoot.appendChild(mockBtn);
+    for (const fn of docListeners.get("mousemove") || []) {
+      fn({ target: mockBtn, composedPath: () => [mockBtn] });
+    }
+    assert.equal(pickerBox.style.display, "block");
+    assert.equal(pickerBox.style.left, "310px");
+    assert.equal(pickerBox.style.width, "128px");
+
+    for (const fn of [...(docListeners.get("keydown") || [])]) {
+      fn({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+    }
+    assert.equal(domNodesById.get("__ag-element-picker-root"), undefined, "Escape must remove #__ag-element-picker-root");
+    assert.equal(docRoot.style.cursor, "auto", "Escape must restore documentElement cursor");
+    assert.ok(runtimeMessages.some((m) => m.type === "picker:canceled"));
+  }
 
   // Verify sidepanel.js Markdown renderer protects inline code spans & handles unclosed streaming code fences
   {
@@ -2567,6 +2877,10 @@ rl.on("line", async (line) => {
   assert.equal(startPick.ok, true);
   assert.equal(startPick.picker.active, true);
   assert.equal(startPick.picker.tabId, 10);
+  assert.ok(
+    bridgeEnv.executedScripts.some((s) => s.tabId === 10 && String(s.func).includes("__ag-element-picker-root")),
+    "startElementPicker must inject pill-free #__ag-element-picker-root shimmer into target tab",
+  );
 
   // Element selection from wrong tab (#11) must be ignored
   const wrongTabPick = await bridgeEnv.sendRuntimeMessage(
@@ -2786,6 +3100,10 @@ rl.on("line", async (line) => {
   assert.equal(startRec.ok, true);
   assert.equal(startRec.recording.active, true);
   assert.equal(startRec.recording.stepCount, 1); // Step 1 is initial navigate
+  assert.ok(
+    bridgeEnv.executedScripts.some((s) => s.tabId === 10 && String(s.func).includes("__ag-demo-recorder-shimmer")),
+    "startRecording must inject pill-free #__ag-demo-recorder-shimmer into target tab",
+  );
 
   // Steps from a different tab (#11) must be ignored
   const wrongTabStep = await bridgeEnv.sendRuntimeMessage(
@@ -4244,6 +4562,8 @@ rl.on("line", async (line) => {
   fs.chmodSync(mockAgyPath, 0o755);
 
   let blockAttachTabId = null;
+  let failCleanupEvalTabId = null;
+  const debuggerEvaluations = [];
   const env = launchNativeHostWithRealExtension({
     sockDir,
     brand: "brave",
@@ -4253,6 +4573,19 @@ rl.on("line", async (line) => {
     onDebuggerAttach(Debuggee) {
       if (blockAttachTabId != null && Debuggee.tabId === blockAttachTabId) {
         throw new Error(`Another debugger is already attached to tab ${Debuggee.tabId}`);
+      }
+    },
+    onDebuggerCommand(Debuggee, method, params) {
+      if (method === "Runtime.evaluate") {
+        const expression = String(params?.expression || "");
+        debuggerEvaluations.push({ tabId: Debuggee.tabId, expression });
+        if (
+          failCleanupEvalTabId != null &&
+          Debuggee.tabId === failCleanupEvalTabId &&
+          expression.includes("__ag_cua_cursor_host__")
+        ) {
+          throw new Error("Target closed before cleanup eval");
+        }
       }
     },
     extraHostEnv: {
@@ -4369,12 +4702,125 @@ rl.on("line", async (line) => {
   assert.equal(info.attachedTabIds.length, 0, "Take control must detach all debuggers");
   assert.equal(env.tabs.has(scratchTabId), true, "Take control (closeScratchTabs=false) must NOT destroy scratch tabs");
 
+  // Verify Take control / detachDebuggerSafe wiped #__ag_cua_cursor_host__ via Runtime.evaluate before detaching!
+  const scratchCleanupEval = debuggerEvaluations.find(
+    (e) => e.tabId === scratchTabId && e.expression.includes("__ag_cua_cursor_host__"),
+  );
+  assert.ok(scratchCleanupEval, "Take control / detachDebuggerSafe must evaluate #__ag_cua_cursor_host__ cleanup before detach");
+  {
+    let hostRemoved = false;
+    const canceledTimers = [];
+    const canceledRafs = [];
+    const sessionChromeEl = { style: { display: "block" } };
+    const layerEl = { style: { opacity: "1" }, classList: { remove: () => {} } };
+    const legacyBtnEl = { removed: false, remove() { this.removed = true; } };
+    const hostNode = {
+      shadowRoot: {
+        querySelector(sel) {
+          if (sel === ".ag-session-chrome") return sessionChromeEl;
+          if (sel === ".ag-layer") return layerEl;
+          if (sel === ".ag-takeover-btn") return legacyBtnEl;
+          return null;
+        },
+      },
+      remove() {
+        hostRemoved = true;
+      },
+    };
+    const cleanupVm = vm.createContext({
+      window: null,
+      clearTimeout: (id) => canceledTimers.push(id),
+      cancelAnimationFrame: (id) => canceledRafs.push(id),
+      document: {
+        getElementById: (id) => (id === "__ag_cua_cursor_host__" && !hostRemoved ? hostNode : null),
+      },
+    });
+    cleanupVm.window = cleanupVm;
+    cleanupVm.__agCuaCursorCtrl = {
+      overlayVersion: 2,
+      host: hostNode,
+      sessionChrome: sessionChromeEl,
+      layer: layerEl,
+      idleTimer: 101,
+      pressTimer: 102,
+      rafId: 201,
+      rafIsTimeout: false,
+      visible: true,
+      sessionChromeActive: true,
+    };
+    const evalOut = vm.runInContext(scratchCleanupEval.expression, cleanupVm);
+    assert.equal(evalOut.ok, true);
+    assert.equal(hostRemoved, true, "Cleanup eval must remove #__ag_cua_cursor_host__ from DOM");
+    assert.equal(sessionChromeEl.style.display, "none");
+    assert.equal(layerEl.style.opacity, "0");
+    assert.deepEqual(canceledTimers, [101, 102]);
+    assert.deepEqual(canceledRafs, [201]);
+    assert.equal(cleanupVm.__agCuaCursorCtrl, undefined);
+  }
+
   await env.sendRuntimeMessage({ type: "sidepanel:closeAgentTabs" });
   assert.equal(env.tabs.has(scratchTabId), false, "sidepanel:closeAgentTabs must close released scratch tabs");
+
+  // 6. Verify MAIN-world chrome.scripting.executeScript fallback wipes #__ag_cua_cursor_host__ when debugger eval fails or onDetach fires
+  await mcpSock.request("sendCdp", { tabId: 77, method: "Runtime.evaluate", params: { expression: "1+1" } });
+  const scriptsBeforeFallback = env.executedScripts.length;
+  failCleanupEvalTabId = 77;
+  await mcpSock.request("detachDebugger", { tabId: 77 });
+  failCleanupEvalTabId = null;
+  const fallbackScript = env.executedScripts
+    .slice(scriptsBeforeFallback)
+    .find((s) => s.tabId === 77 && s.world === "MAIN" && String(s.func).includes("__ag_cua_cursor_host__"));
+  assert.ok(
+    fallbackScript,
+    "detachDebuggerSafe must fall back to chrome.scripting.executeScript({ world: 'MAIN' }) when Runtime.evaluate fails",
+  );
+
+  const scriptsBeforeOnDetach = env.executedScripts.length;
+  env.debuggerOnDetach.emit({ tabId: 77 }, "canceled_by_user");
+  await new Promise((r) => setTimeout(r, 40));
+  const onDetachScript = env.executedScripts
+    .slice(scriptsBeforeOnDetach)
+    .find((s) => s.tabId === 77 && s.world === "MAIN" && String(s.func).includes("__ag_cua_cursor_host__"));
+  assert.ok(onDetachScript, "chrome.debugger.onDetach must wipe #__ag_cua_cursor_host__ via MAIN-world executeScript");
 });
 
-test("Side Panel UI Contract (2g): renderSlashPopover filter-before-slice, restoreActiveTurnFromInit, and applyTurnEnded", () => {
+test("Side Panel UI Contract (2g): renderSlashPopover filter-before-slice, restoreActiveTurnFromInit, applyTurnEnded, and Show-Don't-Tell Text Shimmer", () => {
   const spCode = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.js"), "utf8");
+  const spCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.css"), "utf8");
+
+  // Verify grey pill removal on .thought-toggle-btn + @keyframes agTextShimmer in sidepanel.css
+  const thoughtBtnRuleMatch = spCss.match(/\.thought-toggle-btn\s*\{([^}]*)\}/);
+  assert.ok(thoughtBtnRuleMatch, "Could not locate .thought-toggle-btn rule in sidepanel.css");
+  const thoughtBtnCss = thoughtBtnRuleMatch[1];
+  assert.match(thoughtBtnCss, /background:\s*transparent/, ".thought-toggle-btn must have transparent background (no grey pill)");
+  assert.match(thoughtBtnCss, /padding:\s*2px\s+0/, ".thought-toggle-btn must use compact 2px 0 padding");
+  assert.match(thoughtBtnCss, /border-radius:\s*4px/, ".thought-toggle-btn must use 4px radius instead of 999px pill");
+  assert.ok(!/border-radius:\s*999px/.test(thoughtBtnCss), ".thought-toggle-btn must not be a 999px pill");
+  assert.ok(!/var\(--surface-1\)/.test(thoughtBtnCss), ".thought-toggle-btn must not have var(--surface-1) pill fill");
+
+  const thoughtHoverMatch = spCss.match(/\.thought-toggle-btn:hover\s*\{([^}]*)\}/);
+  assert.ok(thoughtHoverMatch, "Could not locate .thought-toggle-btn:hover rule in sidepanel.css");
+  assert.ok(!/var\(--surface-2\)/.test(thoughtHoverMatch[1]), ".thought-toggle-btn:hover must not show a pill background");
+
+  assert.match(spCss, /@keyframes\s+agTextShimmer\s*\{[\s\S]*?background-position:/, "sidepanel.css must define @keyframes agTextShimmer");
+  assert.match(
+    spCss,
+    /\.streaming-placeholder,\s*\.thought-toggle-btn\.is-streaming\s+\.thought-label,\s*\.tool-card:not\(\.completed\):not\(\.failed\)\s+\.tool-card-title\s*\{([\s\S]*?)\}/,
+    "agTextShimmer must target .streaming-placeholder, .thought-toggle-btn.is-streaming .thought-label, and running .tool-card-title",
+  );
+  assert.match(
+    spCss,
+    /linear-gradient\(90deg,\s*var\(--text-muted\)\s*0%,\s*var\(--text-strong\)\s*48%,\s*var\(--text-muted\)\s*100%\)/,
+  );
+  assert.match(spCss, /background-size:\s*220%\s+100%/);
+  assert.match(spCss, /-webkit-background-clip:\s*text/);
+  assert.match(spCss, /background-clip:\s*text/);
+  assert.match(spCss, /-webkit-text-fill-color:\s*transparent/);
+  assert.match(
+    spCss,
+    /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.thought-toggle-btn\.is-streaming\s+\.thought-label[\s\S]*?animation:\s*none\s*!important/,
+    "sidepanel.css must provide prefers-reduced-motion fallback for agTextShimmer",
+  );
   const extractFnRange = (startSig, endSig) => {
     const start = spCode.indexOf(startSig);
     const end = spCode.indexOf(endSig, start + 1);
@@ -4483,7 +4929,7 @@ test("Side Panel UI Contract (2g): renderSlashPopover filter-before-slice, resto
     syncSendButtonState: () => {},
     syncPopoverKeyboardHighlight: () => {},
     scrollToBottom: () => {},
-    finalizeAssistantTurnDOM: () => {},
+    isNearBottom: () => true,
     closeAllPopovers: () => {},
     sendPromptNow: () => {},
     sendRuntimeMessage: async () => ({ ok: true }),
@@ -4507,17 +4953,22 @@ test("Side Panel UI Contract (2g): renderSlashPopover filter-before-slice, resto
   const uiSnippet = [
     extractFnRange("function escapeHtml(", "function formatInlineMarkdown("),
     extractFnRange("function updateRunningUI(", "const MODEL_FAMILY_SUBTITLES ="),
-    extractFnRange("function createAssistantTurnDOM(", "function finalizeAssistantTurnDOM("),
+    extractFnRange("function createAssistantTurnDOM(", "function parseToolArguments("),
     extractFnRange("function renderPermissionRequestCard(", "function renderSiteAccessConfirmationCard("),
+    extractFnRange("function handleIncomingAgentEvent(", "async function stopRunningPrompt("),
     extractFnRange("function renderSlashPopover(", "function renderTabsPicker("),
     extractFnRange("function applyTurnEnded(", "function restoreActiveTurnFromInit("),
     extractFnRange("function restoreActiveTurnFromInit(", "function syncFromInitSnapshot("),
     `globalThis.__spApi = {
+      createAssistantTurnDOM: (opts) => createAssistantTurnDOM(opts),
+      finalizeAssistantTurnDOM,
+      handleIncomingAgentEvent,
       renderSlashPopover,
       restoreActiveTurnFromInit,
       applyTurnEnded,
       getState: () => state,
       getLiveRefs: () => liveAssistantRefs,
+      setLiveRefs: (r) => { liveAssistantRefs = r; },
     };`,
   ].join("\n\n");
   // Stub appendChild in createAssistantTurnDOM's container placement via wrapper
@@ -4582,4 +5033,47 @@ test("Side Panel UI Contract (2g): renderSlashPopover filter-before-slice, resto
   });
   assert.equal(spVm.__spApi.getState().running, false);
   assert.equal(spVm.__spApi.getState().activeRequestId, null);
+
+  // Verify .is-streaming class lifecycle on .thought-toggle-btn during live thought streaming & turn finalization
+  const streamingRefs = spVm.__spApi.createAssistantTurnDOM({
+    thoughts: "",
+    toolCalls: [],
+    text: "",
+    streaming: true,
+  });
+  spVm.__spApi.setLiveRefs(streamingRefs);
+  assert.equal(streamingRefs.thoughtToggleBtn.classList.contains("is-streaming"), true, "Initial streaming turn must mark thoughtToggleBtn .is-streaming");
+  assert.equal(streamingRefs.thoughtLabel.className, "thought-label");
+
+  spVm.__spApi.handleIncomingAgentEvent({
+    event: "session_update",
+    update: { sessionUpdate: "agent_thought_chunk", content: { text: "Checking layout..." } },
+  });
+  assert.equal(streamingRefs.thoughtToggleBtn.classList.contains("is-streaming"), true, "agent_thought_chunk must keep .is-streaming active");
+  assert.equal(streamingRefs.thoughtLabel.textContent, "Thinking…");
+
+  spVm.__spApi.handleIncomingAgentEvent({
+    event: "session_update",
+    update: { sessionUpdate: "agent_message_chunk", content: { text: "Layout verified." } },
+  });
+  assert.equal(
+    streamingRefs.thoughtToggleBtn.classList.contains("is-streaming"),
+    false,
+    "Transitioning to message output must stop .is-streaming on thoughtToggleBtn",
+  );
+
+  // Also verify finalizeAssistantTurnDOM removes .is-streaming when turn ends directly from thinking
+  const thoughtOnlyRefs = spVm.__spApi.createAssistantTurnDOM({
+    thoughts: "Drafting plan...",
+    toolCalls: [],
+    text: "",
+    streaming: true,
+  });
+  assert.equal(thoughtOnlyRefs.thoughtToggleBtn.classList.contains("is-streaming"), true);
+  spVm.__spApi.finalizeAssistantTurnDOM(thoughtOnlyRefs);
+  assert.equal(
+    thoughtOnlyRefs.thoughtToggleBtn.classList.contains("is-streaming"),
+    false,
+    "finalizeAssistantTurnDOM must remove .is-streaming from thoughtToggleBtn",
+  );
 });

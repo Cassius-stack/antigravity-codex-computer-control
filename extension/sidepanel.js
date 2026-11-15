@@ -1511,11 +1511,16 @@ function createAssistantTurnDOM({
 
   const thoughtToggleBtn = document.createElement("button");
   thoughtToggleBtn.type = "button";
-  thoughtToggleBtn.className = `thought-toggle-btn${thoughts ? "" : " hidden"}`;
+  const isThoughtStreaming = Boolean(streaming && !text);
+  thoughtToggleBtn.className = `thought-toggle-btn${thoughts ? "" : " hidden"}${isThoughtStreaming ? " is-streaming" : ""}`;
+  if (isThoughtStreaming) {
+    thoughtToggleBtn.classList.add("is-streaming");
+  }
   const startOpen = Boolean(streaming && thoughts && !text);
   thoughtToggleBtn.setAttribute("aria-expanded", startOpen ? "true" : "false");
 
   const thoughtLabel = document.createElement("span");
+  thoughtLabel.className = "thought-label";
   thoughtLabel.textContent = streaming && !text ? "Thinking…" : "Show thinking";
   thoughtToggleBtn.innerHTML = "";
   thoughtToggleBtn.append(thoughtLabel);
@@ -1702,6 +1707,7 @@ function finalizeAssistantTurnDOM(refs) {
   if (!refs) return;
   delete refs.container.dataset.streaming;
   refs.sparkleEl.classList.remove("streaming");
+  refs.thoughtToggleBtn.classList.remove("is-streaming");
   if (refs.rawThoughts) {
     const isExpanded = refs.thoughtToggleBtn.getAttribute("aria-expanded") === "true";
     refs.thoughtLabel.textContent = isExpanded ? "Hide thinking" : "Show thinking";
@@ -1935,6 +1941,7 @@ function handleIncomingAgentEvent(payload = {}) {
     if (update.sessionUpdate === "agent_thought_chunk" && update.content?.text) {
       liveAssistantRefs.rawThoughts += update.content.text;
       liveAssistantRefs.thoughtToggleBtn.classList.remove("hidden");
+      liveAssistantRefs.thoughtToggleBtn.classList.add("is-streaming");
       if (!liveAssistantRefs.rawText) {
         liveAssistantRefs.thoughtLabel.textContent = "Thinking…";
         liveAssistantRefs.thoughtToggleBtn.setAttribute("aria-expanded", "true");
@@ -1945,6 +1952,7 @@ function handleIncomingAgentEvent(payload = {}) {
       liveAssistantRefs.upsertToolCard(update);
     } else if (update.sessionUpdate === "agent_message_chunk" && update.content?.text) {
       liveAssistantRefs.rawText += update.content.text;
+      liveAssistantRefs.thoughtToggleBtn.classList.remove("is-streaming");
       liveAssistantRefs.thoughtToggleBtn.setAttribute("aria-expanded", "false");
       liveAssistantRefs.thoughtBody.classList.add("hidden");
       liveAssistantRefs.thoughtLabel.textContent = "Show thinking";

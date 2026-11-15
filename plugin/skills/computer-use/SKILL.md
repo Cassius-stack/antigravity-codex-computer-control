@@ -43,7 +43,7 @@ Automate macOS applications, multi-window layouts, and live browsers through the
      - `scroll` is guarded by `!isScreenLocked()`.
    - **Rich Paste**: `action: "paste"` with `format: "md"` converts Markdown (`#` headings, bold, italic, code, links, lists, blockquotes) into HTML + RTF + plain text on `NSPasteboard` and restores the user's previous clipboard afterward.
 5. **Visual Cursor (`cursor_control`)**:
-   - `get_state`, `move`, `hover`, `highlight`, `hide`, `clear_all`, `configure` across native 60fps AppKit overlays and browser ShadowRoot CSS overlays.
+   - `get_state`, `move`, `hover`, `highlight`, `hide`, `clear_all`, `configure` across native 60fps AppKit overlays and browser ShadowRoot CSS overlays (active browser tabs show a pill-free perimeter edge shimmer with `pointer-events: none`).
 
 ## Persistent JavaScript REPL (`js` / `js_reset`) & `batch_execute`
 
@@ -58,5 +58,5 @@ Automate macOS applications, multi-window layouts, and live browsers through the
 
 ## Safety & Handoff
 
-- **CAPTCHA / Anti-Bot**: Automated click/type/fill/key calls are blocked on active CAPTCHA challenges (`[HANDOFF REQUIRED: Anti-bot/CAPTCHA challenge detected ...]`) so the user can take control.
+- **CAPTCHA / Anti-Bot**: Automated click/type/fill/key calls are blocked on active CAPTCHA challenges (`[HANDOFF REQUIRED: Anti-bot/CAPTCHA challenge detected ...]`) so the user can take control from the Side Panel or extension Popup.
 - **File & Network Guards**: Sensitive paths (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gcloud`, `~/.gemini/config`, `/etc`, `/private/etc`, browser `Login Data`/`Cookies`/`Safe Storage`) and dangerous URLs (`javascript:`, `view-source:file:`, `blob:file:`, `chrome://extensions|settings`, `brave://extensions|settings`, `169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`) are blocked (`localhost`/`127.0.0.1` remain allowed).

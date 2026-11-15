@@ -1610,10 +1610,29 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
     const nowPerf = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
     const restDeg = codexNormDeg(CODEX_MOTION_CONFIG.clickAngleDegrees);
 
-    let ctrl = window.__agCuaCursorCtrl;
-    if (!ctrl || !ctrl.host || !ctrl.host.isConnected) {
+    const prevCtrl = window.__agCuaCursorCtrl;
+    let ctrl = prevCtrl;
+    let prevX = null;
+    let prevY = null;
+    let prevTakenOver = false;
+    if (!ctrl || !ctrl.host || !ctrl.host.isConnected || ctrl.overlayVersion !== 2) {
+      const oldHost = ctrl?.host;
+      if (ctrl) {
+        if (Number.isFinite(ctrl.x)) prevX = ctrl.x;
+        if (Number.isFinite(ctrl.y)) prevY = ctrl.y;
+        prevTakenOver = Boolean(ctrl.takenOver);
+        ctrl.destroyed = true;
+        if (typeof ctrl.cancelScheduledFrame === "function") {
+          try {
+            ctrl.cancelScheduledFrame();
+          } catch {}
+        }
+        if (ctrl.idleTimer) clearTimeout(ctrl.idleTimer);
+        if (ctrl.pressTimer) clearTimeout(ctrl.pressTimer);
+      }
       const existing = document.getElementById("__ag_cua_cursor_host__");
-      if (existing) existing.remove();
+      if (existing && typeof existing.remove === "function") existing.remove();
+      if (oldHost && oldHost !== existing && typeof oldHost.remove === "function") oldHost.remove();
 
       const host = document.createElement("div");
       host.id = "__ag_cua_cursor_host__";
@@ -1625,59 +1644,71 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
       const style = document.createElement("style");
       style.textContent = \`
         :host { pointer-events: none !important; user-select: none !important; }
-        *:not(.ag-takeover-btn) { pointer-events: none !important; user-select: none !important; box-sizing: border-box; }
+        * { pointer-events: none !important; user-select: none !important; box-sizing: border-box; }
         .ag-session-chrome {
           position: fixed;
           inset: 0;
           width: 100%;
           height: 100%;
+          pointer-events: none !important;
           z-index: 2147483645;
           display: none;
         }
-        .ag-viewport-glow {
+        @keyframes agEdgeShimmer {
+          0% { transform: translate(-50%, -50%) rotate(0deg); }
+          100% { transform: translate(-50%, -50%) rotate(360deg); }
+        }
+        .ag-viewport-shimmer {
           position: fixed;
           inset: 0;
-          border: 2px solid rgba(56, 189, 248, 0.50);
-          box-shadow: inset 0 0 12px rgba(14, 165, 233, 0.18);
+          padding: 2.5px;
+          pointer-events: none !important;
+          overflow: hidden;
+          opacity: 0.78;
+          -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          -webkit-mask-composite: xor;
+          mask-composite: exclude;
         }
-        .ag-takeover-btn {
-          pointer-events: auto !important;
-          cursor: pointer !important;
-          user-select: none !important;
-          box-sizing: border-box;
+        .ag-viewport-shimmer-sweep {
+          position: absolute;
+          left: 50%;
+          top: 50%;
+          width: 200vmax;
+          height: 200vmax;
+          transform: translate(-50%, -50%) rotate(0deg);
+          background: conic-gradient(
+            from 0deg,
+            #38bdf8 0deg,
+            #bae6fd 55deg,
+            #818cf8 115deg,
+            #0ea5e9 180deg,
+            #38bdf8 235deg,
+            #bae6fd 295deg,
+            #818cf8 335deg,
+            #38bdf8 360deg
+          );
+          will-change: transform;
+          animation: agEdgeShimmer 3.6s linear infinite;
+        }
+        .ag-viewport-aura {
           position: fixed;
-          top: 10px;
-          right: 12px;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          padding: 4px 10px 4px 8px;
-          border-radius: 999px;
-          border: 1px solid rgba(56, 189, 248, 0.42);
-          background: rgba(11, 15, 25, 0.86);
-          backdrop-filter: blur(8px);
-          -webkit-backdrop-filter: blur(8px);
-          box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
-          color: #f8fafc;
-          font: 600 11px/14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-          letter-spacing: 0.01em;
-          white-space: nowrap;
-          transition: background 120ms ease, border-color 120ms ease, transform 90ms ease;
+          inset: 0;
+          pointer-events: none !important;
+          box-shadow: inset 0 0 18px rgba(56, 189, 248, 0.14);
         }
-        .ag-takeover-btn:hover {
-          background: rgba(15, 23, 42, 0.96);
-          border-color: rgba(56, 189, 248, 0.82);
-        }
-        .ag-takeover-btn:active {
-          transform: scale(0.97);
-        }
-        .ag-takeover-dot {
-          width: 6px;
-          height: 6px;
-          border-radius: 50%;
-          background: #38bdf8;
-          box-shadow: 0 0 6px rgba(56, 189, 248, 0.85);
-          flex-shrink: 0;
+        @media (prefers-reduced-motion: reduce) {
+          .ag-viewport-shimmer {
+            opacity: 1;
+            padding: 0;
+            -webkit-mask: none;
+            mask: none;
+            border: 2px solid rgba(56, 189, 248, 0.45);
+          }
+          .ag-viewport-shimmer-sweep {
+            animation: none !important;
+            display: none;
+          }
         }
         .ag-layer { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; opacity: 0; transition: opacity 220ms ease; z-index: 2147483646; }
         .ag-layer.visible { opacity: 1; transition: none; }
@@ -1759,20 +1790,15 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
 
       const sessionChrome = document.createElement("div");
       sessionChrome.className = "ag-session-chrome";
-      const viewportGlow = document.createElement("div");
-      viewportGlow.className = "ag-viewport-glow";
-      const takeoverBtn = document.createElement("button");
-      takeoverBtn.type = "button";
-      takeoverBtn.className = "ag-takeover-btn";
-      takeoverBtn.setAttribute("data-ag-cua-ignore", "true");
-      const takeoverDot = document.createElement("span");
-      takeoverDot.className = "ag-takeover-dot";
-      const takeoverLabel = document.createElement("span");
-      takeoverLabel.textContent = "Antigravity · Take Over";
-      takeoverBtn.appendChild(takeoverDot);
-      takeoverBtn.appendChild(takeoverLabel);
-      sessionChrome.appendChild(viewportGlow);
-      sessionChrome.appendChild(takeoverBtn);
+      const viewportShimmer = document.createElement("div");
+      viewportShimmer.className = "ag-viewport-shimmer";
+      const shimmerSweep = document.createElement("div");
+      shimmerSweep.className = "ag-viewport-shimmer-sweep";
+      viewportShimmer.appendChild(shimmerSweep);
+      const viewportAura = document.createElement("div");
+      viewportAura.className = "ag-viewport-aura";
+      sessionChrome.appendChild(viewportShimmer);
+      sessionChrome.appendChild(viewportAura);
 
       const layer = document.createElement("div");
       layer.className = "ag-layer";
@@ -1856,11 +1882,13 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
       rootDoc.appendChild(host);
 
       ctrl = {
+        overlayVersion: 2,
         host,
         shadow,
         sessionChrome,
-        viewportGlow,
-        takeoverBtn,
+        viewportShimmer,
+        shimmerSweep,
+        viewportAura,
         layer,
         highlight,
         fxContainer,
@@ -1870,9 +1898,9 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
         geomGroup,
         baseScale: 0.72,
         sessionChromeActive: false,
-        takenOver: false,
-        x: null,
-        y: null,
+        takenOver: prevTakenOver,
+        x: prevX,
+        y: prevY,
         visible: false,
         destroyed: false,
         badgeText: null,
@@ -1889,11 +1917,7 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
         sim: null,
       };
 
-      const onTakeOverClick = (ev) => {
-        try {
-          ev?.preventDefault?.();
-          ev?.stopPropagation?.();
-        } catch {}
+      ctrl.requestTakeOver = () => {
         ctrl.takenOver = true;
         ctrl.sessionChromeActive = false;
         ctrl.visible = false;
@@ -1910,12 +1934,8 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
             console.info("__AG_CUA_TAKEOVER__");
           } catch {}
         }
+        return { ok: true, takenOver: true, sessionChromeActive: false };
       };
-      if (typeof takeoverBtn.addEventListener === "function") {
-        takeoverBtn.addEventListener("click", onTakeOverClick);
-      } else {
-        takeoverBtn.onclick = onTakeOverClick;
-      }
 
       Object.defineProperty(window, "__agCuaCursorCtrl", {
         value: ctrl,
@@ -2212,6 +2232,31 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
       return "#38bdf8";
     };
 
+    if (spec.sessionChrome !== undefined) {
+      ctrl.sessionChromeActive = Boolean(spec.sessionChrome);
+    } else if (!ctrl.takenOver) {
+      ctrl.sessionChromeActive = true;
+    }
+    if (ctrl.sessionChrome) {
+      ctrl.sessionChrome.style.display = ctrl.sessionChromeActive ? "block" : "none";
+    }
+
+    if (spec.cursorOnlyChrome) {
+      return {
+        ok: true,
+        overlayVersion: ctrl.overlayVersion ?? 2,
+        visible: Boolean(ctrl.visible),
+        active: Boolean(ctrl.sessionChromeActive),
+        sessionChromeActive: Boolean(ctrl.sessionChromeActive),
+        takenOver: Boolean(ctrl.takenOver),
+        x: ctrl.x != null ? Math.round(ctrl.x) : null,
+        y: ctrl.y != null ? Math.round(ctrl.y) : null,
+        baseScale: 0.72,
+        badge: null,
+        showBadge: false
+      };
+    }
+
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
     const tx = Number.isFinite(spec.x) ? spec.x : (ctrl.x ?? vw * 0.58);
@@ -2321,28 +2366,6 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
     ctrl.badgeText = null;
     ctrl.showBadgePill = false;
 
-    if (spec.sessionChrome !== undefined) {
-      ctrl.sessionChromeActive = Boolean(spec.sessionChrome);
-    } else if (!ctrl.takenOver) {
-      ctrl.sessionChromeActive = true;
-    }
-    if (ctrl.sessionChrome) {
-      ctrl.sessionChrome.style.display = ctrl.sessionChromeActive ? "block" : "none";
-    }
-
-    if (spec.cursorOnlyChrome) {
-      return {
-        ok: true,
-        visible: Boolean(ctrl.visible),
-        active: Boolean(ctrl.sessionChromeActive),
-        sessionChromeActive: Boolean(ctrl.sessionChromeActive),
-        takenOver: Boolean(ctrl.takenOver),
-        baseScale: 0.72,
-        badge: null,
-        showBadge: false
-      };
-    }
-
     if (spec.ripple) {
       const nowMs = Date.now();
       const count = Math.max(1, Math.min(3, Number(spec.clickCount) || 1));
@@ -2400,6 +2423,7 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
 
     return {
       ok: true,
+      overlayVersion: ctrl.overlayVersion ?? 2,
       visible: true,
       instant: isInstant,
       mode: ctrl.sim.mode,
@@ -2417,16 +2441,46 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
 }
 
 /**
- * Enable or disable the subtle active-tab sky-blue viewport border + top-right [Antigravity · Take Over] pill
+ * Enable or disable the subtle active-tab perimeter edge shimmer
  * without moving or showing the virtual pointer itself.
  */
 export function buildSetActiveTabIndicatorExpr(active = true) {
   if (!active) {
     return `(() => {
       const ctrl = window.__agCuaCursorCtrl;
+      const existingHost = document.getElementById("__ag_cua_cursor_host__");
       if (ctrl) {
         ctrl.sessionChromeActive = false;
         if (ctrl.sessionChrome) ctrl.sessionChrome.style.display = "none";
+        if (ctrl.overlayVersion !== 2) {
+          ctrl.destroyed = true;
+          ctrl.visible = false;
+          if (typeof ctrl.cancelScheduledFrame === "function") {
+            try {
+              ctrl.cancelScheduledFrame();
+            } catch {}
+          }
+          if (ctrl.idleTimer) clearTimeout(ctrl.idleTimer);
+          if (ctrl.pressTimer) clearTimeout(ctrl.pressTimer);
+          if (ctrl.host && typeof ctrl.host.remove === "function") ctrl.host.remove();
+          if (existingHost && existingHost !== ctrl.host && typeof existingHost.remove === "function") {
+            existingHost.remove();
+          }
+          delete window.__agCuaCursorCtrl;
+          return { ok: true, sessionChromeActive: false, removedLegacyOverlay: true };
+        }
+        return { ok: true, sessionChromeActive: false };
+      }
+      if (existingHost) {
+        const sr = existingHost.shadowRoot;
+        const legacyBtn = sr?.querySelector?.(".ag-takeover-btn");
+        const chrome = sr?.querySelector?.(".ag-session-chrome");
+        if (chrome) chrome.style.display = "none";
+        if (legacyBtn || !sr?.querySelector?.(".ag-viewport-shimmer")) {
+          if (legacyBtn && typeof legacyBtn.remove === "function") legacyBtn.remove();
+          if (typeof existingHost.remove === "function") existingHost.remove();
+          return { ok: true, sessionChromeActive: false, removedLegacyOverlay: true };
+        }
       }
       return { ok: true, sessionChromeActive: false };
     })()`;
@@ -2434,11 +2488,11 @@ export function buildSetActiveTabIndicatorExpr(active = true) {
   const initExpr = buildBrowserCursorOverlayExpr({ sessionChrome: true, cursorOnlyChrome: true });
   return `(() => {
     const existing = window.__agCuaCursorCtrl;
-    if (existing && existing.host && existing.host.isConnected) {
+    if (existing && existing.host && existing.host.isConnected && existing.overlayVersion === 2) {
       existing.takenOver = false;
       existing.sessionChromeActive = true;
       if (existing.sessionChrome) existing.sessionChrome.style.display = "block";
-      return { ok: true, sessionChromeActive: true };
+      return { ok: true, active: true, sessionChromeActive: true, overlayVersion: 2 };
     }
     const res = ${initExpr};
     const ctrl = window.__agCuaCursorCtrl;
@@ -2450,14 +2504,20 @@ export function buildSetActiveTabIndicatorExpr(active = true) {
       ctrl.sessionChromeActive = true;
       if (ctrl.sessionChrome) ctrl.sessionChrome.style.display = "block";
     }
-    return res;
+    return {
+      ...(res || { ok: true }),
+      active: true,
+      sessionChromeActive: true,
+      takenOver: false,
+      overlayVersion: ctrl?.overlayVersion ?? 2,
+    };
   })()`;
 }
 
 /**
  * Snap active browser cursor, highlight, and recent ripple ring to deterministic full-visibility
  * computed styles right before `Page.captureScreenshot` (while hiding `.ag-session-chrome` so screenshots
- * never show the active-tab border or Take Over button), and restore cleanly afterward.
+ * never show the active-tab perimeter shimmer), and restore cleanly afterward.
  */
 export function buildPrepareBrowserCursorForScreenshotExpr(prepare = true, { awaitFrame = false } = {}) {
   const prepBool = Boolean(prepare);
@@ -2489,7 +2549,7 @@ export function buildPrepareBrowserCursorForScreenshotExpr(prepare = true, { awa
     if (!ctrl || !ctrl.host || !ctrl.host.isConnected) {
       return { ok: true, didPrep: false };
     }
-    // Always hide active-tab viewport border & Take Over pill during screenshots!
+    // Always hide active-tab perimeter edge shimmer during screenshots!
     if (ctrl.sessionChrome) {
       ctrl.sessionChrome.style.display = "none";
     }
@@ -2634,6 +2694,7 @@ export function buildGetBrowserCursorStateExpr() {
       return { visible: false, badge: null, showBadge: false, baseScale: 0.72 };
     }
     return {
+      overlayVersion: ctrl.overlayVersion ?? 2,
       visible: Boolean(ctrl.visible),
       x: ctrl.x != null ? Math.round(ctrl.x) : null,
       y: ctrl.y != null ? Math.round(ctrl.y) : null,

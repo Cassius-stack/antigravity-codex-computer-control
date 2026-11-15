@@ -71,7 +71,7 @@ No `--remote-debugging-port` flags or browser restarts required! To enable the d
 - **Exact One-Way Session Sync + Two-Way Browser Control**:
   - **Start in Chrome → View in Desktop App**: Conversations started inside the **Antigravity in Chrome Side Panel** run via `agy acp --app-data-dir antigravity`, so they **automatically appear inside your Antigravity Desktop App** where you can view or continue them anytime (click **`↗`** in the Side Panel header to jump straight to `Antigravity.app`).
   - **Start in Desktop App → Control Browser Tabs**: Conversations started inside the **Antigravity Desktop App** control your live Brave/Chrome tabs seamlessly via the Native Messaging Unix socket bridge, and are intentionally **not** opened inside the Chrome Side Panel's chat list.
-- **Non-Destructive Take Control & Cleanup**: Click **`[Antigravity · Take Over]`** in any active tab or **"Take control"** in the Side Panel to detach `chrome.debugger` non-destructively without closing your tabs; click **"Close agent tabs"** to close scratch tabs.
+- **Non-Destructive Take Control & Cleanup**: Controlled tabs show a subtle pill-free perimeter edge shimmer (`pointer-events: none`, zero in-page pills/buttons). Click **"Take control"** in the Side Panel or extension Popup to detach `chrome.debugger` non-destructively without closing your tabs; click **"Close agent tabs"** to close scratch tabs.
 
 ---
 
@@ -218,7 +218,7 @@ computer-use-mcp/
 │   ├── mac-bridge.mjs               # Persistent JSON-lines bridge to bin/mac-cua-helper
 │   ├── extension-bridge.mjs         # Unix socket client & ExtensionCDPConnection adapter
 │   ├── cdp-client.mjs               # Extension-First + Multiplexed CDP + Safari/AppleEvents controller
-│   ├── browser-ax.mjs               # DOM/Iframe AX indexer + 0.72x ShadowRoot cursor & Take Over UI
+│   ├── browser-ax.mjs               # DOM/Iframe AX indexer + 0.72x ShadowRoot cursor & perimeter shimmer
 │   ├── safety-policy.mjs            # Sensitive URL blocker & Turnstile/reCAPTCHA/hCaptcha detector
 │   ├── cua-repl.mjs                 # Persistent node:vm runtime (cua, sky, agent, nodeRepl)
 │   ├── diff.mjs                     # Smart line-diff tracker for compact state updates

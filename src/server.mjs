@@ -30,7 +30,7 @@ const SERVER_INSTRUCTIONS = `Unified Computer Use MCP Server (17 tools: macOS De
 4. Tab Ownership, Cleanup & Safety:
    - Agent-created tabs open in a color-coded Tab Group (default "Antigravity"/cyan); user tabs are claimed in-place (never regrouped or auto-closed).
    - Call browser_manage action="finalize_session" when done to close unmarked scratch tabs and detach debuggers.
-   - If [HANDOFF REQUIRED: ...] (CAPTCHA/anti-bot) appears, stop immediately, call browser_manage(action="mark_tab", status="handoff"), and ask the user. Respect user Take Over / manual detaches.`;
+   - If [HANDOFF REQUIRED: ...] (CAPTCHA/anti-bot) appears, stop immediately, call browser_manage(action="mark_tab", status="handoff"), and ask the user. Respect user Take control (Side Panel / Popup; active-tab pill-free perimeter shimmer) or manual detaches.`;
 
 export function createComputerUseServer({
   input = process.stdin,
@@ -440,7 +440,7 @@ export function createComputerUseServer({
         const res = await ctrl.hover(target, {
           showCursor,
           dispatchMoveEvent: dispatchMove,
-          ...(args.badge != null ? { badge: String(args.badge) } : action === "move" ? { defaultBadge: "Move" } : {}),
+          ...(args.badge != null ? { badge: String(args.badge) } : {}),
           ripple: Boolean(args.ripple),
         });
         actionSummary = `Executed '${action}' on ${ctrl.id} [cursor @(${res.x},${res.y})]`;
@@ -880,7 +880,7 @@ export function createComputerUseServer({
       }
       return ctrl.hover(target, {
         rect: explicitRect,
-        ...(args.badge != null ? { badge: String(args.badge) } : action === "move" ? { defaultBadge: "Move" } : {}),
+        ...(args.badge != null ? { badge: String(args.badge) } : {}),
         ripple: Boolean(args.ripple),
         dispatchMoveEvent:
           args.dispatch_move_event != null || args.dispatchMoveEvent != null

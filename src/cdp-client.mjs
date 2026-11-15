@@ -1493,7 +1493,7 @@ export class CDPTabController {
 
   /**
    * Capture background tab screenshot via CDP Page.captureScreenshot (requires zero macOS Screen Recording TCC).
-   * Hides the virtual cursor overlay (and active-tab Take Over pill/border) by default so screenshots stay clean.
+   * Hides the virtual cursor overlay (and active-tab perimeter edge shimmer) by default so screenshots stay clean.
    */
   async getScreenshot({ markOnly = true, format = "jpeg", quality = 82, includeCursor = false } = {}) {
     if (markOnly) {
@@ -1958,16 +1958,11 @@ export class CDPTabController {
 
   async setValue(elementIndex, value, options = {}) {
     await assertControllerInteractionAllowed(this, "setValue");
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? "Set Value";
     if (elementIndex != null && options.showCursor !== false) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
-          { x: prep.x, y: prep.y, rect: prep.rect, badge, showBadge: explicitBadge },
+          { x: prep.x, y: prep.y, rect: prep.rect },
           { showCursor: options.showCursor },
         );
       }
@@ -1984,8 +1979,6 @@ export class CDPTabController {
           rect: res.rect,
           effectOnly: true,
           ripple: Boolean(options.ripple),
-          badge,
-          showBadge: explicitBadge,
         },
         { showCursor: options.showCursor },
       );
@@ -1998,30 +1991,25 @@ export class CDPTabController {
       throw new TypeError("typeText requires a string 'text'");
     }
     await assertControllerInteractionAllowed(this, "typeText");
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? "Type";
     if (elementIndex != null) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex, { focus: true }));
       if (!prep?.ok) {
         throw new Error(prep?.error || `Failed to focus element [${elementIndex}]`);
       }
       await this.glideCursorTo(
-        { x: prep.x, y: prep.y, rect: prep.rect, badge, showBadge: explicitBadge },
+        { x: prep.x, y: prep.y, rect: prep.rect },
         { showCursor: options.showCursor },
       );
     } else if (this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
-        { badge, showBadge: explicitBadge, effectOnly: true },
+        { effectOnly: true },
         { showCursor: options.showCursor },
       );
     } else if (options.showCursor !== false) {
       const anchor = await this.evaluate(buildGetActiveElementAnchorExpr()).catch(() => null);
       if (anchor?.hasActiveElement && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) {
         await this.glideCursorTo(
-          { x: anchor.x, y: anchor.y, rect: anchor.rect, badge, showBadge: explicitBadge },
+          { x: anchor.x, y: anchor.y, rect: anchor.rect },
           { showCursor: options.showCursor },
         );
       }
@@ -2038,7 +2026,7 @@ export class CDPTabController {
     }
     if (this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
-        { badge, showBadge: explicitBadge, effectOnly: true },
+        { effectOnly: true },
         { showCursor: options.showCursor },
       );
     }
@@ -2047,31 +2035,25 @@ export class CDPTabController {
 
   async pressKey(elementIndex, key, options = {}) {
     await assertControllerInteractionAllowed(this, "pressKey");
-    const clippedKey = String(key ?? "").length > 14 ? `${String(key).slice(0, 12)}..` : String(key ?? "");
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? `Key: ${clippedKey}`;
     if (elementIndex != null) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex, { focus: true }));
       if (!prep?.ok) {
         throw new Error(prep?.error || `Failed to focus element [${elementIndex}]`);
       }
       await this.glideCursorTo(
-        { x: prep.x, y: prep.y, rect: prep.rect, badge, showBadge: explicitBadge },
+        { x: prep.x, y: prep.y, rect: prep.rect },
         { showCursor: options.showCursor },
       );
     } else if (this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
-        { badge, showBadge: explicitBadge, effectOnly: true },
+        { effectOnly: true },
         { showCursor: options.showCursor },
       );
     } else if (options.showCursor !== false) {
       const anchor = await this.evaluate(buildGetActiveElementAnchorExpr()).catch(() => null);
       if (anchor?.hasActiveElement && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) {
         await this.glideCursorTo(
-          { x: anchor.x, y: anchor.y, rect: anchor.rect, badge, showBadge: explicitBadge },
+          { x: anchor.x, y: anchor.y, rect: anchor.rect },
           { showCursor: options.showCursor },
         );
       }
@@ -2105,7 +2087,7 @@ export class CDPTabController {
     });
     if (this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
-        { badge, showBadge: explicitBadge, effectOnly: true },
+        { effectOnly: true },
         { showCursor: options.showCursor },
       );
     }
@@ -2114,16 +2096,11 @@ export class CDPTabController {
 
   async paste(elementIndex, text, options = {}) {
     await assertControllerInteractionAllowed(this, "paste");
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? "Paste";
     if (elementIndex != null && options.showCursor !== false) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
-          { x: prep.x, y: prep.y, rect: prep.rect, badge, showBadge: explicitBadge },
+          { x: prep.x, y: prep.y, rect: prep.rect },
           { showCursor: options.showCursor },
         );
       }
@@ -2140,8 +2117,6 @@ export class CDPTabController {
           rect: res.rect,
           effectOnly: true,
           ripple: Boolean(options.ripple),
-          badge,
-          showBadge: explicitBadge,
         },
         { showCursor: options.showCursor },
       );
@@ -2150,16 +2125,11 @@ export class CDPTabController {
   }
 
   async selectText(elementIndex, text, options = {}) {
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? "Select";
     if (elementIndex != null && options.showCursor !== false) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
-          { x: prep.x, y: prep.y, rect: prep.rect, badge, showBadge: explicitBadge },
+          { x: prep.x, y: prep.y, rect: prep.rect },
           { showCursor: options.showCursor },
         );
       }
@@ -2176,8 +2146,6 @@ export class CDPTabController {
           rect: res.rect,
           effectOnly: true,
           ripple: Boolean(options.ripple),
-          badge,
-          showBadge: explicitBadge,
         },
         { showCursor: options.showCursor },
       );
@@ -2185,16 +2153,11 @@ export class CDPTabController {
   }
 
   async performSecondaryAction(elementIndex, action, options = {}) {
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? String(action ?? "Action");
     if (elementIndex != null && options.showCursor !== false) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
-          { x: prep.x, y: prep.y, rect: prep.rect, button: "secondary", badge, showBadge: explicitBadge },
+          { x: prep.x, y: prep.y, rect: prep.rect, button: "secondary" },
           { showCursor: options.showCursor },
         );
       }
@@ -2212,8 +2175,6 @@ export class CDPTabController {
           button: "secondary",
           ripple: options.ripple !== false,
           effectOnly: true,
-          badge,
-          showBadge: explicitBadge,
         },
         { showCursor: options.showCursor },
       );
@@ -2249,32 +2210,22 @@ export class CDPTabController {
     const d = String(direction).toLowerCase();
     let deltaX = 0;
     let deltaY = 0;
-    let arrow = "↓";
     if (d === "down" || d === "d") {
       deltaY = amt;
-      arrow = "↓";
     } else if (d === "up" || d === "u") {
       deltaY = -amt;
-      arrow = "↑";
     } else if (d === "right" || d === "r") {
       deltaX = amt;
-      arrow = "→";
     } else if (d === "left" || d === "l") {
       deltaX = -amt;
-      arrow = "←";
     } else {
       throw new TypeError(`Invalid scroll direction "${direction}"`);
     }
 
     await this.ensureCompositorAwake();
 
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? `Scroll ${arrow}`;
     if (target != null) {
-      await this.glideCursorTo({ x, y, rect, badge, showBadge: explicitBadge }, { showCursor: options.showCursor });
+      await this.glideCursorTo({ x, y, rect }, { showCursor: options.showCursor });
     }
     await this.showVirtualCursor(
       {
@@ -2284,8 +2235,6 @@ export class CDPTabController {
         scrollDirection: d,
         effectOnly: target != null,
         ripple: Boolean(options.ripple),
-        badge,
-        showBadge: explicitBadge,
       },
       { showCursor: options.showCursor },
     );
@@ -2300,7 +2249,7 @@ export class CDPTabController {
     await sleep(60);
     if (this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
-        { x, y, rect, effectOnly: true, badge, showBadge: explicitBadge },
+        { x, y, rect, effectOnly: true },
         { showCursor: options.showCursor },
       );
     }
@@ -2330,20 +2279,15 @@ export class CDPTabController {
     const endEp = await resolveEndpoint(to, "to");
     const { x: fx, y: fy, rect: fRect } = startEp;
     const { x: tx, y: ty, rect: tRect } = endEp;
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? "Drag";
 
     await this.ensureCompositorAwake();
 
     await this.glideCursorTo(
-      { x: fx, y: fy, rect: fRect, badge, showBadge: explicitBadge },
+      { x: fx, y: fy, rect: fRect },
       { showCursor: options.showCursor },
     );
     await this.showVirtualCursor(
-      { x: fx, y: fy, rect: fRect, ripple: true, dragging: true, effectOnly: true, badge, showBadge: explicitBadge },
+      { x: fx, y: fy, rect: fRect, ripple: true, dragging: true, effectOnly: true },
       { showCursor: options.showCursor },
     );
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: fx, y: fy });
@@ -2369,7 +2313,7 @@ export class CDPTabController {
         buttons: 1,
       });
       await this.showVirtualCursor(
-        { x: cx, y: cy, dragging: true, instant: true, badge, showBadge: explicitBadge },
+        { x: cx, y: cy, dragging: true, instant: true },
         { showCursor: options.showCursor },
       );
       await sleep(10);
@@ -2383,7 +2327,7 @@ export class CDPTabController {
       clickCount: 1,
     });
     await this.showVirtualCursor(
-      { x: tx, y: ty, rect: tRect, ripple: true, dragging: false, instant: true, badge, showBadge: explicitBadge },
+      { x: tx, y: ty, rect: tRect, ripple: true, dragging: false, instant: true },
       { showCursor: options.showCursor },
     );
     await sleep(40);
@@ -3690,19 +3634,14 @@ export class BrowserFallbackTabController {
     }
 
     const finalRect = options.rect ?? rect;
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? options.defaultBadge ?? (options.dispatchMoveEvent === false ? "Move" : "Hover");
     if (options.dispatchMoveEvent !== false) {
       await this.glideCursorTo(
-        { x, y, rect: finalRect, badge, showBadge: explicitBadge },
+        { x, y, rect: finalRect },
         { showCursor: options.showCursor },
       );
       if (options.ripple) {
         await this.showVirtualCursor(
-          { x, y, rect: finalRect, badge, showBadge: explicitBadge, ripple: true, effectOnly: true },
+          { x, y, rect: finalRect, ripple: true, effectOnly: true },
           { showCursor: options.showCursor },
         );
       }
@@ -3720,7 +3659,7 @@ export class BrowserFallbackTabController {
       })()`).catch(() => null);
     } else {
       await this.showVirtualCursor(
-        { x, y, rect: finalRect, badge, showBadge: explicitBadge, ripple: Boolean(options.ripple) },
+        { x, y, rect: finalRect, ripple: Boolean(options.ripple) },
         { showCursor: options.showCursor },
       );
     }
@@ -3733,15 +3672,9 @@ export class BrowserFallbackTabController {
   }
 
   async highlight(target, options = {}) {
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
     return this.hover(target, {
       ...options,
       dispatchMoveEvent: Boolean(options.dispatchMoveEvent),
-      defaultBadge: "Inspect",
-      showBadge: explicitBadge,
     });
   }
 
@@ -3779,27 +3712,12 @@ export class BrowserFallbackTabController {
     const btnNum = button === "right" ? 2 : button === "middle" ? 1 : 0;
     const buttonsMask = button === "right" ? 2 : button === "middle" ? 4 : 1;
     const clickCount = Math.max(1, Math.min(5, Number(options.clickCount ?? 1)));
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge =
-      options.badge ??
-      (button === "right"
-        ? "Right Click"
-        : button === "middle"
-          ? "Middle Click"
-          : clickCount === 2
-            ? "Double Click"
-            : clickCount >= 3
-              ? "Triple Click"
-              : "Click");
 
     const chord = options.key ? parseCDPKeyChord(options.key) : null;
     const mods = chord?.modifiers ?? 0;
 
     await this.glideCursorTo(
-      { x, y, rect, button, badge, showBadge: explicitBadge },
+      { x, y, rect, button },
       { showCursor: options.showCursor },
     );
     await this.showVirtualCursor(
@@ -3811,8 +3729,6 @@ export class BrowserFallbackTabController {
         clickCount,
         ripple: options.ripple !== false,
         effectOnly: true,
-        badge,
-        showBadge: explicitBadge,
       },
       { showCursor: options.showCursor },
     );
@@ -3869,16 +3785,11 @@ export class BrowserFallbackTabController {
 
   async setValue(elementIndex, value, options = {}) {
     await assertControllerInteractionAllowed(this, "setValue");
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? "Set Value";
     if (elementIndex != null && options.showCursor !== false) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
-          { x: prep.x, y: prep.y, rect: prep.rect, badge, showBadge: explicitBadge },
+          { x: prep.x, y: prep.y, rect: prep.rect },
           { showCursor: options.showCursor },
         );
       }
@@ -3895,8 +3806,6 @@ export class BrowserFallbackTabController {
           rect: res.rect,
           effectOnly: true,
           ripple: Boolean(options.ripple),
-          badge,
-          showBadge: explicitBadge,
         },
         { showCursor: options.showCursor },
       );
@@ -3908,30 +3817,25 @@ export class BrowserFallbackTabController {
       throw new TypeError("typeText requires a string 'text'");
     }
     await assertControllerInteractionAllowed(this, "typeText");
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? "Type";
     if (elementIndex != null) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex, { focus: true }));
       if (!prep?.ok) {
         throw new Error(prep?.error || `Failed to focus element [${elementIndex}]`);
       }
       await this.glideCursorTo(
-        { x: prep.x, y: prep.y, rect: prep.rect, badge, showBadge: explicitBadge },
+        { x: prep.x, y: prep.y, rect: prep.rect },
         { showCursor: options.showCursor },
       );
     } else if (this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
-        { badge, showBadge: explicitBadge, effectOnly: true },
+        { effectOnly: true },
         { showCursor: options.showCursor },
       );
     } else if (options.showCursor !== false) {
       const anchor = await this.evaluate(buildGetActiveElementAnchorExpr()).catch(() => null);
       if (anchor?.hasActiveElement && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) {
         await this.glideCursorTo(
-          { x: anchor.x, y: anchor.y, rect: anchor.rect, badge, showBadge: explicitBadge },
+          { x: anchor.x, y: anchor.y, rect: anchor.rect },
           { showCursor: options.showCursor },
         );
       }
@@ -3944,24 +3848,18 @@ export class BrowserFallbackTabController {
 
   async pressKey(elementIndex, key, options = {}) {
     await assertControllerInteractionAllowed(this, "pressKey");
-    const clippedKey = String(key ?? "").length > 14 ? `${String(key).slice(0, 12)}..` : String(key ?? "");
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? `Key: ${clippedKey}`;
     if (elementIndex != null) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex, { focus: true }));
       if (!prep?.ok) {
         throw new Error(prep?.error || `Failed to focus element [${elementIndex}]`);
       }
       await this.glideCursorTo(
-        { x: prep.x, y: prep.y, rect: prep.rect, badge, showBadge: explicitBadge },
+        { x: prep.x, y: prep.y, rect: prep.rect },
         { showCursor: options.showCursor },
       );
     } else if (this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
-        { badge, showBadge: explicitBadge, effectOnly: true },
+        { effectOnly: true },
         { showCursor: options.showCursor },
       );
     }
@@ -3993,16 +3891,11 @@ export class BrowserFallbackTabController {
 
   async paste(elementIndex, text, options = {}) {
     await assertControllerInteractionAllowed(this, "paste");
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? "Paste";
     if (elementIndex != null && options.showCursor !== false) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
-          { x: prep.x, y: prep.y, rect: prep.rect, badge, showBadge: explicitBadge },
+          { x: prep.x, y: prep.y, rect: prep.rect },
           { showCursor: options.showCursor },
         );
       }
@@ -4019,8 +3912,6 @@ export class BrowserFallbackTabController {
           rect: res.rect,
           effectOnly: true,
           ripple: Boolean(options.ripple),
-          badge,
-          showBadge: explicitBadge,
         },
         { showCursor: options.showCursor },
       );
@@ -4028,16 +3919,11 @@ export class BrowserFallbackTabController {
   }
 
   async selectText(elementIndex, text, options = {}) {
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? "Select";
     if (elementIndex != null && options.showCursor !== false) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
-          { x: prep.x, y: prep.y, rect: prep.rect, badge, showBadge: explicitBadge },
+          { x: prep.x, y: prep.y, rect: prep.rect },
           { showCursor: options.showCursor },
         );
       }
@@ -4054,8 +3940,6 @@ export class BrowserFallbackTabController {
           rect: res.rect,
           effectOnly: true,
           ripple: Boolean(options.ripple),
-          badge,
-          showBadge: explicitBadge,
         },
         { showCursor: options.showCursor },
       );
@@ -4063,16 +3947,11 @@ export class BrowserFallbackTabController {
   }
 
   async performSecondaryAction(elementIndex, action, options = {}) {
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? String(action ?? "Action");
     if (elementIndex != null && options.showCursor !== false) {
       const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
-          { x: prep.x, y: prep.y, rect: prep.rect, button: "secondary", badge, showBadge: explicitBadge },
+          { x: prep.x, y: prep.y, rect: prep.rect, button: "secondary" },
           { showCursor: options.showCursor },
         );
       }
@@ -4090,8 +3969,6 @@ export class BrowserFallbackTabController {
           button: "secondary",
           ripple: options.ripple !== false,
           effectOnly: true,
-          badge,
-          showBadge: explicitBadge,
         },
         { showCursor: options.showCursor },
       );
@@ -4126,30 +4003,20 @@ export class BrowserFallbackTabController {
     const d = String(direction).toLowerCase();
     let deltaX = 0;
     let deltaY = 0;
-    let arrow = "↓";
     if (d === "down" || d === "d") {
       deltaY = amt;
-      arrow = "↓";
     } else if (d === "up" || d === "u") {
       deltaY = -amt;
-      arrow = "↑";
     } else if (d === "right" || d === "r") {
       deltaX = amt;
-      arrow = "→";
     } else if (d === "left" || d === "l") {
       deltaX = -amt;
-      arrow = "←";
     } else {
       throw new TypeError(`Invalid scroll direction "${direction}"`);
     }
 
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? `Scroll ${arrow}`;
     if (target != null) {
-      await this.glideCursorTo({ x, y, rect, badge, showBadge: explicitBadge }, { showCursor: options.showCursor });
+      await this.glideCursorTo({ x, y, rect }, { showCursor: options.showCursor });
     }
     await this.showVirtualCursor(
       {
@@ -4159,8 +4026,6 @@ export class BrowserFallbackTabController {
         scrollDirection: d,
         effectOnly: target != null,
         ripple: Boolean(options.ripple),
-        badge,
-        showBadge: explicitBadge,
       },
       { showCursor: options.showCursor },
     );
@@ -4204,18 +4069,13 @@ export class BrowserFallbackTabController {
     };
     const { x: fx, y: fy, rect: fRect } = await resolveEndpoint(from, "from");
     const { x: tx, y: ty, rect: tRect } = await resolveEndpoint(to, "to");
-    const explicitBadge =
-      options.showBadge !== undefined
-        ? Boolean(options.showBadge)
-        : options.badge != null && String(options.badge).trim() !== "";
-    const badge = options.badge ?? "Drag";
 
     await this.glideCursorTo(
-      { x: fx, y: fy, rect: fRect, badge, showBadge: explicitBadge },
+      { x: fx, y: fy, rect: fRect },
       { showCursor: options.showCursor },
     );
     await this.showVirtualCursor(
-      { x: fx, y: fy, rect: fRect, ripple: true, dragging: true, effectOnly: true, badge, showBadge: explicitBadge },
+      { x: fx, y: fy, rect: fRect, ripple: true, dragging: true, effectOnly: true },
       { showCursor: options.showCursor },
     );
     const steps = 12;
@@ -4225,7 +4085,7 @@ export class BrowserFallbackTabController {
       const cx = fx + (tx - fx) * t;
       const cy = fy + (ty - fy) * t;
       await this.showVirtualCursor(
-        { x: cx, y: cy, dragging: true, instant: true, badge, showBadge: explicitBadge },
+        { x: cx, y: cy, dragging: true, instant: true },
         { showCursor: options.showCursor },
       );
       await sleep(10);
@@ -4243,7 +4103,7 @@ export class BrowserFallbackTabController {
       return true;
     })()`);
     await this.showVirtualCursor(
-      { x: tx, y: ty, rect: tRect, ripple: true, dragging: false, instant: true, badge, showBadge: explicitBadge },
+      { x: tx, y: ty, rect: tRect, ripple: true, dragging: false, instant: true },
       { showCursor: options.showCursor },
     );
   }
