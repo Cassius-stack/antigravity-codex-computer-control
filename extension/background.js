@@ -4352,6 +4352,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === "sidepanel:openLocalFile") {
+    const fileUrl = String(msg.fileUrl || "").trim();
+    if (!/^file:\/\//i.test(fileUrl)) {
+      sendResponse({ ok: false, error: "Invalid file:// URL" });
+      return false;
+    }
+    callNativeAgentRpc("agent.openLocalFile", { fileUrl }, 8_000)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
   if (msg.type === "sidepanel:openInDesktopApp") {
     const sid = msg.sessionId ? String(msg.sessionId).trim() : null;
     const rec = sid && chromeSessions.has(sid) ? chromeSessions.get(sid) : null;

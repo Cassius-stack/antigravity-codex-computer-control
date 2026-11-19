@@ -2454,4 +2454,155 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
 
   assert.equal(mockDom.mousePresses, 0, "Blocked CAPTCHA interactions must not dispatch CDP mousePressed");
   assert.equal(mockDom.insertedTexts, 0, "Blocked CAPTCHA interactions must not dispatch CDP Input.insertText");
+
+  // 5. Google Colab invisible reCAPTCHA v3 / Enterprise background badge + hidden preloaded bframe MUST NOT false-trigger,
+  //    while a visible reCAPTCHA v2 checkbox OR visible in-viewport bframe challenge modal MUST strictly trigger!
+  const runCaptchaDomCheck = (nodes) => {
+    const makeEl = (spec) => {
+      const attrs = new Map(Object.entries(spec.attrs || {}));
+      const classes = new Set(String(spec.className || "").split(/\s+/).filter(Boolean));
+      const el = {
+        nodeType: 1,
+        tagName: String(spec.tag || "DIV").toUpperCase(),
+        style: spec.style || { display: "block", visibility: "visible", opacity: "1" },
+        children: [],
+        childNodes: [],
+        parentElement: spec.parent || null,
+        classList: { contains: (c) => classes.has(c) },
+        hasAttribute: (k) => attrs.has(k),
+        getAttribute: (k) => attrs.get(k) ?? null,
+        getBoundingClientRect: () => spec.rect || { left: 20, top: 20, right: 324, bottom: 98, width: 304, height: 78 },
+        closest: (sel) => {
+          let cur = el;
+          while (cur) {
+            if (sel === ".grecaptcha-badge" && cur.classList.contains("grecaptcha-badge")) return cur;
+            cur = cur.parentElement;
+          }
+          return null;
+        },
+        querySelector: (sel) => {
+          for (const child of el.children) {
+            if (sel === ".grecaptcha-badge" && child.classList.contains("grecaptcha-badge")) return child;
+            if (sel === "iframe[src*='recaptcha']" && child.tagName === "IFRAME" && String(child.getAttribute("src") || "").includes("recaptcha")) {
+              return child;
+            }
+          }
+          return null;
+        },
+      };
+      if (Array.isArray(spec.children)) {
+        for (const chSpec of spec.children) {
+          const ch = makeEl({ ...chSpec, parent: el });
+          el.children.push(ch);
+        }
+      }
+      return el;
+    };
+
+    const flat = [];
+    const walkCollect = (el) => {
+      flat.push(el);
+      for (const ch of el.children) walkCollect(ch);
+    };
+    const rootBody = makeEl({ tag: "BODY", rect: { left: 0, top: 0, right: 1280, bottom: 800, width: 1280, height: 800 }, children: nodes });
+    walkCollect(rootBody);
+
+    const matchesSingle = (el, sel) => {
+      const s = sel.trim();
+      if (s === ".g-recaptcha") return el.classList.contains("g-recaptcha");
+      if (s === "iframe[src*='google.com/recaptcha']") return el.tagName === "IFRAME" && String(el.getAttribute("src") || "").includes("google.com/recaptcha");
+      if (s === "iframe[src*='recaptcha.net/recaptcha']") return el.tagName === "IFRAME" && String(el.getAttribute("src") || "").includes("recaptcha.net/recaptcha");
+      if (s === ".cf-turnstile") return el.classList.contains("cf-turnstile");
+      if (s === ".h-captcha") return el.classList.contains("h-captcha");
+      if (s === "iframe[src*='hcaptcha.com']") return el.tagName === "IFRAME" && String(el.getAttribute("src") || "").includes("hcaptcha.com");
+      if (s === "altcha-widget") return el.tagName === "ALTCHA-WIDGET";
+      return false;
+    };
+    const qAll = (selectorList) => {
+      const parts = selectorList.split(",").map((p) => p.trim());
+      return flat.filter((el) => parts.some((p) => matchesSingle(el, p)));
+    };
+    const doc = {
+      body: rootBody,
+      documentElement: { clientWidth: 1280, clientHeight: 800 },
+      title: "Google Colab",
+      activeElement: null,
+      querySelectorAll: qAll,
+      querySelector: (s) => qAll(s)[0] || null,
+    };
+    for (const el of flat) el.ownerDocument = doc;
+    const win = {
+      innerWidth: 1280,
+      innerHeight: 800,
+      scrollX: 0,
+      scrollY: 0,
+      location: { href: "https://colab.research.google.com/drive/abc123" },
+      document: doc,
+      Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+      CSS: { escape: (x) => x },
+      getComputedStyle: (el) => el.style || { display: "block", visibility: "visible", opacity: "1" },
+    };
+    doc.defaultView = win;
+    const ctx = vm.createContext({ ...win, window: win });
+    return vm.runInContext(BUILD_AX_SNAPSHOT_EXPR(), ctx);
+  };
+
+  // Case A: Google Colab background invisible reCAPTCHA v3 badge + hidden/offscreen preloaded bframe => ZERO false triggers!
+  const colabBackgroundSnap = runCaptchaDomCheck([
+    {
+      tag: "DIV",
+      className: "grecaptcha-badge",
+      rect: { left: 1024, top: 720, right: 1280, bottom: 780, width: 256, height: 60 },
+      children: [
+        {
+          tag: "IFRAME",
+          attrs: { src: "https://www.google.com/recaptcha/enterprise/anchor?k=abc&size=invisible&badge=bottomright" },
+          rect: { left: 1024, top: 720, right: 1280, bottom: 780, width: 256, height: 60 },
+        },
+      ],
+    },
+    {
+      tag: "DIV",
+      style: { display: "block", visibility: "hidden", opacity: "0" },
+      rect: { left: 0, top: -10000, right: 400, bottom: -9420, width: 400, height: 580 },
+      children: [
+        {
+          tag: "IFRAME",
+          attrs: { src: "https://www.google.com/recaptcha/enterprise/bframe?hl=en&k=abc" },
+          rect: { left: 0, top: -10000, right: 400, bottom: -9420, width: 400, height: 580 },
+        },
+      ],
+    },
+    {
+      tag: "DIV",
+      className: "g-recaptcha",
+      attrs: { "data-size": "invisible" },
+      rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+    },
+  ]);
+  assert.deepEqual(
+    Array.from(colabBackgroundSnap.captchaSignals),
+    [],
+    "Invisible background reCAPTCHA v3/Enterprise badge + hidden bframe on Colab must NOT trigger CAPTCHA block",
+  );
+
+  // Case B: Visible interactive reCAPTCHA v2 checkbox MUST still trigger
+  const visibleCheckboxSnap = runCaptchaDomCheck([
+    {
+      tag: "IFRAME",
+      attrs: { src: "https://www.google.com/recaptcha/api2/anchor?k=abc&size=normal" },
+      rect: { left: 120, top: 240, right: 424, bottom: 318, width: 304, height: 78 },
+    },
+  ]);
+  assert.ok(visibleCheckboxSnap.captchaSignals.includes("recaptcha"), "Visible reCAPTCHA v2 checkbox MUST trigger");
+
+  // Case C: Visible in-viewport reCAPTCHA bframe image challenge modal MUST still trigger
+  const visibleBframeSnap = runCaptchaDomCheck([
+    {
+      tag: "IFRAME",
+      attrs: { src: "https://www.google.com/recaptcha/enterprise/bframe?hl=en&k=abc" },
+      rect: { left: 340, top: 100, right: 740, bottom: 680, width: 400, height: 580 },
+    },
+  ]);
+  assert.ok(visibleBframeSnap.captchaSignals.includes("recaptcha"), "Visible reCAPTCHA challenge modal MUST trigger");
 });

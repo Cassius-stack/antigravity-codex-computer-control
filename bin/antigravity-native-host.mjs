@@ -5,6 +5,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+import { assertSafeUploadPath } from "../src/safety-policy.mjs";
 
 const MAX_FRAME_BYTES = 32 * 1024 * 1024; // 32 MiB
 const SOCK_DIR = process.env.AG_BRIDGE_SOCK_DIR || "/tmp/antigravity-browser-bridge";
@@ -1455,6 +1457,38 @@ class AcpSidePanelBridge {
     };
   }
 
+  async openLocalFile({ fileUrl } = {}) {
+    const raw = String(fileUrl || "").trim();
+    if (!raw || !/^file:\/\//i.test(raw)) {
+      throw new Error("Only file:// URLs are supported.");
+    }
+    const cleanUrl = raw.split("#")[0].split("?")[0];
+    let filePath;
+    try {
+      filePath = fileURLToPath(cleanUrl);
+    } catch {
+      throw new Error("Invalid file:// URL.");
+    }
+    const safePath = assertSafeUploadPath(filePath);
+    if (!fs.existsSync(safePath)) {
+      throw new Error(`File not found: ${path.basename(safePath)}`);
+    }
+    if (process.env.AG_MOCK_OPEN_FILE === "1") {
+      return { ok: true, revealed: true, mock: true, path: safePath };
+    }
+    await new Promise((resolve, reject) => {
+      const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+      const args = process.platform === "darwin" ? ["-R", safePath] : [safePath];
+      const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
+      child.on("error", reject);
+      child.on("spawn", () => {
+        child.unref();
+        resolve();
+      });
+    });
+    return { ok: true, revealed: true, path: safePath };
+  }
+
   shutdown() {
     if (!this.proc) return;
     try {
@@ -1485,6 +1519,7 @@ const extensionAgentRpcHandlers = {
   "agent.respondPermission": (params) => acpBridge.respondPermission(params),
   "agent.setConfig": (params) => acpBridge.setConfig(params),
   "agent.openInDesktopApp": (params) => acpBridge.openInDesktopApp(params),
+  "agent.openLocalFile": (params) => acpBridge.openLocalFile(params),
   "agent.deleteSession": (params) => acpBridge.deleteSession(params),
 };
 

@@ -181,13 +181,14 @@
           placeholder="Preferences or browser rules for Antigravity…"
         ></textarea>
 
-        <div class="popover-row-between" style="margin-top: 10px">
+        <div class="popover-divider" style="margin-top: 10px"></div>
+        <div class="popover-row-between" style="margin-top: 6px">
           <div class="segmented-control compact" id="theme-segmented" role="radiogroup" aria-label="Theme">
             <button type="button" class="seg-btn" data-theme-choice="system">Auto</button>
             <button type="button" class="seg-btn active" data-theme-choice="dark">Dark</button>
             <button type="button" class="seg-btn" data-theme-choice="light">Light</button>
           </div>
-          <button type="button" class="primary-pill-btn" id="save-settings-btn">Save</button>
+          <button type="button" class="primary-pill-btn compact" id="save-settings-btn">Save</button>
         </div>
       </div>
 
@@ -298,10 +299,13 @@
         <!-- Drawer Panel 2: Skills & Recorded Workflows -->
         <div class="drawer-panel hidden" id="drawer-panel-skills">
           <div class="drawer-subbar">
-            <p class="sheet-subtitle">Reusable /shortcuts &amp; recorded browser workflows</p>
-            <button type="button" class="tonal-btn compact" id="drawer-record-btn">● Record</button>
+            <p class="sheet-subtitle">Shortcuts &amp; recorded workflows</p>
+            <div class="drawer-subbar-actions">
+              <button type="button" class="tonal-btn compact" id="drawer-record-btn">Record</button>
+              <button type="button" class="tonal-btn compact" id="drawer-new-skill-btn">+ New</button>
+            </div>
           </div>
-          <div class="tonal-form-card" id="drawer-shortcut-form">
+          <div class="tonal-form-card hidden" id="drawer-shortcut-form">
             <div class="form-row-split">
               <input type="text" class="glass-input" id="drawer-sc-cmd" placeholder="/command (e.g. triage)" />
               <input type="text" class="glass-input" id="drawer-sc-title" placeholder="Skill title" />
@@ -325,8 +329,11 @@
 
         <!-- Drawer Panel 3: Scheduled Tasks -->
         <div class="drawer-panel hidden" id="drawer-panel-schedules">
-          <p class="sheet-subtitle">Automate recurring page checks or browser workflows.</p>
-          <form class="tonal-form-card" id="schedule-form">
+          <div class="drawer-subbar">
+            <p class="sheet-subtitle">Recurring page checks &amp; workflows</p>
+            <button type="button" class="tonal-btn compact" id="drawer-new-sched-btn">+ New</button>
+          </div>
+          <form class="tonal-form-card hidden" id="schedule-form">
             <input type="text" class="glass-input" id="sched-name" placeholder="Task title (e.g. PR &amp; deploy check)" required />
             <input type="url" class="glass-input" id="sched-url" placeholder="Optional page URL (https://…)" />
             <textarea class="glass-textarea" id="sched-prompt" rows="2" placeholder="What should Antigravity do?" required></textarea>
@@ -380,34 +387,31 @@
             accept="image/*,.txt,.md,.json,.csv,.tsv,.js,.mjs,.ts,.tsx,.jsx,.py,.html,.css,.xml,.yaml,.yml,.log,.sh"
           />
 
-          <!-- Inline Model + Reasoning Effort + Approval Popover (Anchored Above Inline Model Trigger) -->
+          <!-- Inline Model + Reasoning Effort + Approval Popover (Compact, Borderless, Zero Slop) -->
           <div class="glass-popover upward-popover model-popover hidden" id="model-popover" role="menu">
-            <div class="popover-section-header">
-              <span>Select model</span>
-            </div>
             <div class="model-options-list" id="model-options-list"></div>
 
-            <div id="thought-level-section">
+            <div class="popover-inline-group" id="thought-level-section">
               <div class="popover-divider"></div>
-              <div class="popover-section-header">
-                <span>Reasoning effort</span>
-              </div>
-              <div class="segmented-control" id="thought-level-segmented" role="radiogroup" aria-label="Reasoning effort">
-                <button type="button" class="seg-btn" data-thought="low" data-thought-level="low">Low</button>
-                <button type="button" class="seg-btn" data-thought="medium" data-thought-level="medium">Med</button>
-                <button type="button" class="seg-btn" data-thought="high" data-thought-level="high">High</button>
-                <button type="button" class="seg-btn active" data-thought="xhigh" data-thought-level="xhigh">XHigh</button>
+              <div class="popover-inline-row">
+                <span class="popover-inline-label">Effort</span>
+                <div class="segmented-control compact" id="thought-level-segmented" role="radiogroup" aria-label="Reasoning effort">
+                  <button type="button" class="seg-btn" data-thought="low" data-thought-level="low">Low</button>
+                  <button type="button" class="seg-btn" data-thought="medium" data-thought-level="medium">Med</button>
+                  <button type="button" class="seg-btn" data-thought="high" data-thought-level="high">High</button>
+                  <button type="button" class="seg-btn active" data-thought="xhigh" data-thought-level="xhigh">XHigh</button>
+                </div>
               </div>
             </div>
 
             <div class="popover-divider"></div>
-            <div class="popover-section-header">
-              <span>Approval</span>
-            </div>
-            <div class="segmented-control" id="permission-segmented" role="radiogroup" aria-label="Approval mode">
-              <button type="button" class="seg-btn active" data-perm="auto">Auto</button>
-              <button type="button" class="seg-btn" data-perm="ask">Ask</button>
-              <button type="button" class="seg-btn" data-perm="full">Full</button>
+            <div class="popover-inline-row">
+              <span class="popover-inline-label">Access</span>
+              <div class="segmented-control compact" id="permission-segmented" role="radiogroup" aria-label="Approval mode">
+                <button type="button" class="seg-btn active" data-perm="auto">Auto</button>
+                <button type="button" class="seg-btn" data-perm="ask">Ask</button>
+                <button type="button" class="seg-btn" data-perm="full">Full</button>
+              </div>
             </div>
 
             <button
@@ -457,87 +461,68 @@
             <pre class="preview-excerpt" id="preview-excerpt-text">Loading readable text…</pre>
           </div>
 
-          <!-- Upward Popover: + Unified Master Menu -->
+          <!-- Upward Popover: + Unified Master Menu (Crisp Single-Line Rows) -->
           <div class="glass-popover upward-popover add-menu hidden" id="add-menu-popover" role="menu">
             <button type="button" class="menu-action-item" id="menu-attach-file-btn">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
                 <path
                   d="M21.4 11.1l-8.8 8.8a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"
                   stroke-linecap="round"
                   stroke-linejoin="round"
                 />
               </svg>
-              <div class="menu-action-copy">
-                <span class="menu-action-title">Attach files or images</span>
-                <span class="menu-action-sub">Upload, drag &amp; drop, or paste images</span>
-              </div>
+              <span class="menu-action-title">Upload files</span>
             </button>
 
             <button type="button" class="menu-action-item" id="screenshot-btn">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
                 <rect x="3.5" y="5" width="17" height="14" rx="2.8" />
                 <circle cx="9" cy="10.2" r="1.6" />
                 <path d="M20.5 15.2l-4.2-4.2L9.5 18" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
-              <div class="menu-action-copy">
-                <span class="menu-action-title">Capture tab screenshot</span>
-                <span class="menu-action-sub">Attach visible viewport PNG</span>
-              </div>
+              <span class="menu-action-title">Capture screenshot</span>
             </button>
 
             <button type="button" class="menu-action-item" id="menu-pick-element-btn">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
                 <circle cx="12" cy="12" r="6.5" />
                 <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21" stroke-linecap="round" />
                 <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
               </svg>
-              <div class="menu-action-copy">
-                <span class="menu-action-title">Pick element on page</span>
-                <span class="menu-action-sub">Click any DOM element to inspect or modify</span>
-              </div>
+              <span class="menu-action-title">Pick element</span>
             </button>
 
             <button type="button" class="menu-action-item" id="menu-share-tabs-btn">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
                 <rect x="3.5" y="5" width="17" height="14" rx="2.8" />
                 <path d="M3.5 9.2h17" stroke-linecap="round" />
               </svg>
-              <div class="menu-action-copy">
-                <span class="menu-action-title">Reference open tabs (@)</span>
-                <span class="menu-action-sub">Include multiple browser tabs</span>
-              </div>
+              <span class="menu-action-title">Reference tabs</span>
+              <span class="menu-action-kbd">@</span>
             </button>
 
             <button type="button" class="menu-action-item" id="menu-record-btn">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
                 <circle cx="12" cy="12" r="8.2" />
                 <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
               </svg>
-              <div class="menu-action-copy">
-                <span class="menu-action-title">Record browser demonstration</span>
-                <span class="menu-action-sub">Capture up to 120 actions as a /skill</span>
-              </div>
+              <span class="menu-action-title">Record workflow</span>
             </button>
 
             <button type="button" class="menu-action-item" id="menu-shortcuts-btn">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65">
-                <path d="M14 4L9 20" stroke-linecap="round" />
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
+                <path d="M6.5 4.5h11a1.5 1.5 0 0 1 1.5 1.5v14l-7-4.2L5 20V6a1.5 1.5 0 0 1 1.5-1.5Z" stroke-linejoin="round" />
               </svg>
-              <div class="menu-action-copy">
-                <span class="menu-action-title">Shortcuts &amp; skills (/)</span>
-                <span class="menu-action-sub">Run saved browser workflows</span>
-              </div>
+              <span class="menu-action-title">Shortcuts</span>
+              <span class="menu-action-kbd">/</span>
             </button>
 
             <button type="button" class="menu-action-item" id="schedules-btn">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
                 <circle cx="12" cy="12" r="8.2" />
                 <path d="M12 7.6v4.6l3 1.8" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
-              <div class="menu-action-copy">
-                <span class="menu-action-title">Scheduled tasks</span>
-                <span class="menu-action-sub">Run recurring browser checks</span>
-              </div>
+              <span class="menu-action-title">Schedules</span>
             </button>
           </div>
 

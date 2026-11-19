@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Antigravity in Chrome</title>
+    <title>Antigravity</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
@@ -11,9 +11,22 @@
       <div class="ambient-glow" aria-hidden="true"></div>
 
       <header class="header">
-        <img class="logo" src="icons/icon48.png" width="28" height="28" alt="Antigravity" />
+        <svg class="logo-spark" viewBox="0 0 32 32" width="20" height="20" aria-hidden="true">
+          <defs>
+            <linearGradient id="agPopupSparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#4285F4" />
+              <stop offset="38%" stop-color="#34A853" />
+              <stop offset="70%" stop-color="#FBBC05" />
+              <stop offset="100%" stop-color="#EA4335" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M16 2.5C16.9 9.7 22.3 15.1 29.5 16C22.3 16.9 16.9 22.3 16 29.5C15.1 22.3 9.7 16.9 2.5 16C9.7 15.1 15.1 9.7 16 2.5Z"
+            fill="url(#agPopupSparkGrad)"
+          />
+        </svg>
         <div class="title-wrap">
-          <h1>Antigravity in Chrome</h1>
+          <h1>Antigravity</h1>
           <p class="subtitle" id="browser-label">Detecting browser…</p>
         </div>
         <span class="status-pill disconnected" id="bridge-pill">
@@ -22,37 +35,34 @@
         </span>
       </header>
 
+      <div class="primary-cta-wrap">
+        <button type="button" class="btn btn-primary" id="open-sidepanel-btn">Open Side Panel</button>
+      </div>
+
       <section class="site-access-box" id="site-access-box">
         <div class="site-access-top">
           <span class="site-access-label">Site access</span>
           <span class="site-host" id="popup-host-label">Current tab</span>
         </div>
-        <div class="seg-row" id="popup-site-policy" role="radiogroup" aria-label="Site access policy">
+        <div class="seg-row" id="popup-site-policy" role="radiogroup" aria-label="Site access">
           <button type="button" class="seg-opt active" data-policy="allow">Allow</button>
           <button type="button" class="seg-opt" data-policy="ask">Ask</button>
           <button type="button" class="seg-opt" data-policy="block">Block</button>
         </div>
       </section>
 
-      <section class="metrics">
-        <div class="metric-box">
-          <span class="metric-label">Tab Groups</span>
-          <span class="metric-value" id="group-count">0</span>
+      <section class="session-footer">
+        <div class="metrics-inline">
+          <span class="metric-inline"><strong id="group-count">0</strong> <span id="group-count-label">groups</span></span>
+          <span class="metric-sep" aria-hidden="true">·</span>
+          <span class="metric-inline"><strong id="attached-count">0</strong> <span id="attached-count-label">controlled tabs</span></span>
         </div>
-        <div class="metric-box">
-          <span class="metric-label">Controlled Tabs</span>
-          <span class="metric-value" id="attached-count">0</span>
-        </div>
-      </section>
-
-      <section class="group-summary" id="group-summary">
-        Ready. Open the Side Panel to chat with pages or run browser tasks.
+        <p class="group-summary" id="group-summary">Ready in Side Panel.</p>
       </section>
 
       <footer class="actions">
-        <button type="button" class="btn btn-secondary" id="reconnect-btn">Reconnect</button>
-        <button type="button" class="btn btn-secondary" id="finish-btn">Take control</button>
-        <button type="button" class="btn btn-primary" id="open-sidepanel-btn">Side Panel</button>
+        <button type="button" class="btn btn-ghost" id="finish-btn">Take control</button>
+        <button type="button" class="btn btn-ghost" id="reconnect-btn">Reconnect</button>
       </footer>
     </div>
     <script src="popup.js"></script>

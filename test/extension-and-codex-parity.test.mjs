@@ -2004,6 +2004,7 @@ rl.on("line", async (line) => {
       AG_ACP_DEFAULT_CWD: tmpDir,
       AG_CHROME_SESSIONS_FILE: chromeSessionsFile,
       AG_MOCK_OPEN_DESKTOP: "1",
+      AG_MOCK_OPEN_FILE: "1",
     },
     initialTabs: [
       { id: 10, windowId: 1, active: true, title: "Pricing Tier A", url: "https://saas.example.test/pricing-a" },
@@ -2146,6 +2147,29 @@ rl.on("line", async (line) => {
   assert.equal(openAppRes.ok, true);
   assert.equal(openAppRes.launched, true);
 
+  //    a2) Clicking a rendered file:// link with parentheses reveals via native host while rejecting sensitive/non-file URLs
+  const sampleNotebookPath = path.join(tmpDir, "P5_EDA_and_Preprocessing_(Practice)_-_student.ipynb");
+  fs.writeFileSync(sampleNotebookPath, "{}");
+  const openLocalOk = await bridgeEnv.sendRuntimeMessage({
+    type: "sidepanel:openLocalFile",
+    fileUrl: `file://${sampleNotebookPath}`,
+  });
+  assert.equal(openLocalOk.ok, true);
+  assert.equal(openLocalOk.revealed, true);
+  assert.equal(openLocalOk.path, fs.realpathSync(sampleNotebookPath));
+
+  const openLocalDeniedScheme = await bridgeEnv.sendRuntimeMessage({
+    type: "sidepanel:openLocalFile",
+    fileUrl: "https://example.com/file.ipynb",
+  });
+  assert.equal(openLocalDeniedScheme.ok, false);
+
+  const openLocalDeniedSensitive = await bridgeEnv.sendRuntimeMessage({
+    type: "sidepanel:openLocalFile",
+    fileUrl: `file://${path.join(os.homedir(), ".ssh", "id_rsa")}`,
+  });
+  assert.equal(openLocalDeniedSensitive.ok, false);
+
   //    b) Desktop-originated Antigravity chat ("desktop-conv-9999") MUST BE BLOCKED from opening in Chrome!
   const blockedDesktopRes = await bridgeEnv.sendRuntimeMessage({
     type: "sidepanel:loadSession",
@@ -2271,8 +2295,8 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
   assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--bg-canvas:\s*#ffffff/i);
   assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--composer-bg:\s*#f0f4f9/i);
   assert.ok(popupHtml.includes('id="popup-site-policy"'), "popup.html must expose per-site access governance");
-  assert.match(popupCss, /\.ambient-glow\s*\{[\s\S]*?background:\s*var\(--glow-bg\)/, "popup.css must enable .ambient-glow radial background");
-  assert.doesNotMatch(popupCss, /\.ambient-glow\s*\{[\s\S]*?display:\s*none/, "popup.css must not hide .ambient-glow with display: none");
+  assert.match(popupCss, /\.ambient-glow\s*\{[^}]*background:\s*var\(--glow-bg\)/, "popup.css must enable .ambient-glow radial background");
+  assert.doesNotMatch(popupCss, /\.ambient-glow\s*\{[^}]*display:\s*none/, "popup.css must not hide .ambient-glow with display: none");
 
   // Ensure #model-menu-btn lives inline INSIDE .composer-pill-card (not topbar) and #mode-switch-group (Chat/Task) floats BELOW .composer-pill-card
   const composerCardIdx = sidepanelHtml.indexOf('class="composer-pill-card"');
@@ -2572,6 +2596,31 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
     const streamingFenceHtml = mdSandbox.renderMarkdownSafe("Here is code:\n```ts\nconst total = a * b;");
     assert.match(streamingFenceHtml, /class="code-block-wrap"/, "Unclosed streaming code fence must render as code block");
     assert.match(streamingFenceHtml, /const total = a \* b;/);
+
+    // Verify <kbd>, LaTeX math (arrows/fractions/currency safety), and balanced-paren http(s):// & file:// links
+    const richMdHtml = mdSandbox.renderMarkdownSafe(
+      [
+        "1. **Load the notebook:** press <kbd>Cmd</kbd> + <kbd>O</kbd> $\\rightarrow$ **Upload** $\\rightarrow$ select `P5.ipynb` (or [scratch folder](file:///tmp/P5_EDA_(Practice)_-_student.ipynb)).",
+        "2. Price is between $100 and $200, and \\$50 literal, while $\\frac{a+b}{c} \\le x^2 + \\alpha$ and [Python](https://en.wikipedia.org/wiki/Python_(programming_language)).",
+        "3. XSS test: <kbd><img src=x onerror=alert(1)></kbd>",
+      ].join("\n"),
+    );
+    assert.match(richMdHtml, /<kbd>Cmd<\/kbd>\s*\+\s*<kbd>O<\/kbd>/, "<kbd> tags must render as styled keycaps");
+    assert.match(richMdHtml, /<span class="md-math">→<\/span>/, "$\\rightarrow$ must render as Unicode arrow");
+    assert.match(richMdHtml, /class="math-frac"/, "\\frac must render structured fraction");
+    assert.match(richMdHtml, /≤.*x<sup>2<\/sup>.*α/, "Operators, superscripts, and Greek letters must render");
+    assert.match(richMdHtml, /between \$100 and \$200, and \$50 literal/, "Currency values must NOT be mangled as math");
+    assert.match(
+      richMdHtml,
+      /<button type="button" class="md-file-link" data-file-url="file:\/\/\/tmp\/P5_EDA_\(Practice\)_-_student\.ipynb"[^>]*>scratch folder<\/button>\)\./,
+      "file:// links with balanced parentheses must render as clickable .md-file-link chips",
+    );
+    assert.match(
+      richMdHtml,
+      /<a href="https:\/\/en\.wikipedia\.org\/wiki\/Python_\(programming_language\)" target="_blank" rel="noopener noreferrer">Python<\/a>/,
+      "https:// links with balanced parentheses must render cleanly",
+    );
+    assert.doesNotMatch(richMdHtml, /<img\s+src=x/i, "Nested HTML inside <kbd> must stay escaped against XSS");
   }
 
   // 2. Boot Real Extension + Real Native Host + Mock ACP Server recording session/new cwd, load cwd, systemAppend, & permissions
@@ -2729,6 +2778,7 @@ rl.on("line", async (line) => {
       AG_ACP_DEFAULT_CWD: tmpDir,
       AG_CHROME_SESSIONS_FILE: chromeSessionsFile,
       AG_MOCK_OPEN_DESKTOP: "1",
+      AG_MOCK_OPEN_FILE: "1",
     },
     initialTabs: [
       { id: 10, windowId: 1, active: true, title: "SaaS Metrics", url: "https://saas.example.test/dashboard" },

@@ -2,7 +2,9 @@ const bridgePill = document.getElementById("bridge-pill");
 const bridgeStatusText = document.getElementById("bridge-status-text");
 const browserLabel = document.getElementById("browser-label");
 const groupCountEl = document.getElementById("group-count");
+const groupCountLabelEl = document.getElementById("group-count-label");
 const attachedCountEl = document.getElementById("attached-count");
+const attachedCountLabelEl = document.getElementById("attached-count-label");
 const groupSummaryEl = document.getElementById("group-summary");
 const reconnectBtn = document.getElementById("reconnect-btn");
 const finishBtn = document.getElementById("finish-btn");
@@ -210,7 +212,11 @@ function renderStatus(state) {
   const attachedCount = Number(state.attachedTabCount || 0);
   const scratchCount = Number(state.scratchTabCount || 0);
   if (groupCountEl) groupCountEl.textContent = String(groups.length);
+  if (groupCountLabelEl) groupCountLabelEl.textContent = groups.length === 1 ? "group" : "groups";
   if (attachedCountEl) attachedCountEl.textContent = String(attachedCount);
+  if (attachedCountLabelEl) {
+    attachedCountLabelEl.textContent = attachedCount === 1 ? "controlled tab" : "controlled tabs";
+  }
 
   const perms = state.sitePermissions || {};
   const policy = currentHost ? getPolicyForHost(currentHost, perms) : "allow";

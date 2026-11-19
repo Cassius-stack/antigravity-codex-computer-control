@@ -103,7 +103,7 @@ const SVG = {
   copySm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="6.8" y="6.8" width="9.4" height="9.4" rx="2"/><path d="M4.2 12.8V5.2a1.8 1.8 0 0 1 1.8-1.8h7.6" stroke-linecap="round"/></svg>`,
   retrySm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M15.8 7.5A6 6 0 1 0 16 12.2M16 4v3.8h-3.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   openExtSm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M11.5 4.5h4v4M15.5 4.5L8.5 11.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 5.5H5.8A1.8 1.8 0 0 0 4 7.3v6.9A1.8 1.8 0 0 0 5.8 16h6.9a1.8 1.8 0 0 0 1.8-1.8V11" stroke-linecap="round"/></svg>`,
-  slashSm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12.5 4L7.5 16" stroke-linecap="round"/></svg>`,
+  slashSm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5.5 3.8h9a1 1 0 0 1 1 1v12l-5.5-3.3L4.5 16.8v-12a1 1 0 0 1 1-1Z" stroke-linejoin="round"/></svg>`,
 };
 
 // DOM References
@@ -179,6 +179,8 @@ const historySearchInput = document.getElementById("history-search-input");
 const historyListEl = document.getElementById("history-list");
 
 const drawerRecordBtn = document.getElementById("drawer-record-btn");
+const drawerNewSkillBtn = document.getElementById("drawer-new-skill-btn");
+const drawerShortcutForm = document.getElementById("drawer-shortcut-form");
 const drawerScCmdInput = document.getElementById("drawer-sc-cmd");
 const drawerScTitleInput = document.getElementById("drawer-sc-title");
 const drawerScPromptInput = document.getElementById("drawer-sc-prompt");
@@ -186,6 +188,7 @@ const drawerScModeGroup = document.getElementById("drawer-sc-mode-group");
 const drawerSaveScBtn = document.getElementById("drawer-save-sc-btn");
 const drawerSkillsListEl = document.getElementById("drawer-skills-list");
 
+const drawerNewSchedBtn = document.getElementById("drawer-new-sched-btn");
 const scheduleForm = document.getElementById("schedule-form");
 const schedIntervalGroup = document.getElementById("sched-interval-group");
 const schedModeGroup = document.getElementById("sched-mode-group");
@@ -463,19 +466,423 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+const LATEX_SYMBOL_MAP = {
+  rightarrow: "→",
+  to: "→",
+  longrightarrow: "⟶",
+  leftarrow: "←",
+  gets: "←",
+  longleftarrow: "⟵",
+  leftrightarrow: "↔",
+  Rightarrow: "⇒",
+  implies: "⇒",
+  Leftarrow: "⇐",
+  Leftrightarrow: "⇔",
+  iff: "⇔",
+  uparrow: "↑",
+  downarrow: "↓",
+  mapsto: "↦",
+  times: "×",
+  cdot: "·",
+  div: "÷",
+  pm: "±",
+  mp: "∓",
+  le: "≤",
+  leq: "≤",
+  ge: "≥",
+  geq: "≥",
+  ne: "≠",
+  neq: "≠",
+  approx: "≈",
+  equiv: "≡",
+  sim: "∼",
+  simeq: "≃",
+  cong: "≅",
+  propto: "∝",
+  infty: "∞",
+  partial: "∂",
+  nabla: "∇",
+  sum: "∑",
+  prod: "∏",
+  int: "∫",
+  in: "∈",
+  notin: "∉",
+  ni: "∋",
+  subset: "⊂",
+  subseteq: "⊆",
+  supset: "⊃",
+  supseteq: "⊇",
+  cup: "∪",
+  cap: "∩",
+  forall: "∀",
+  exists: "∃",
+  nexists: "∄",
+  emptyset: "∅",
+  varnothing: "∅",
+  dots: "…",
+  ldots: "…",
+  cdots: "⋯",
+  vdots: "⋮",
+  ddots: "⋱",
+  circ: "∘",
+  degree: "°",
+  angle: "∠",
+  perp: "⊥",
+  parallel: "∥",
+  therefore: "∴",
+  because: "∵",
+  land: "∧",
+  wedge: "∧",
+  lor: "∨",
+  vee: "∨",
+  lnot: "¬",
+  neg: "¬",
+  alpha: "α",
+  beta: "β",
+  gamma: "γ",
+  delta: "δ",
+  epsilon: "ϵ",
+  varepsilon: "ε",
+  zeta: "ζ",
+  eta: "η",
+  theta: "θ",
+  vartheta: "ϑ",
+  iota: "ι",
+  kappa: "κ",
+  lambda: "λ",
+  mu: "μ",
+  nu: "ν",
+  xi: "ξ",
+  pi: "π",
+  rho: "ρ",
+  sigma: "σ",
+  tau: "τ",
+  upsilon: "υ",
+  phi: "ϕ",
+  varphi: "φ",
+  chi: "χ",
+  psi: "ψ",
+  omega: "ω",
+  Gamma: "Γ",
+  Delta: "Δ",
+  Theta: "Θ",
+  Lambda: "Λ",
+  Xi: "Ξ",
+  Pi: "Π",
+  Sigma: "Σ",
+  Phi: "Φ",
+  Psi: "Ψ",
+  Omega: "Ω",
+};
+
+function readBalancedBraces(str, openIdx) {
+  if (str[openIdx] !== "{") return null;
+  let depth = 0;
+  for (let i = openIdx; i < str.length; i++) {
+    if (str[i] === "\\" && i + 1 < str.length) {
+      i++;
+      continue;
+    }
+    if (str[i] === "{") depth++;
+    else if (str[i] === "}") {
+      depth--;
+      if (depth === 0) {
+        return { content: str.slice(openIdx + 1, i), endIdx: i + 1 };
+      }
+    }
+  }
+  return null;
+}
+
+function renderLatexMathToHtml(escapedLatex, displayMode = false) {
+  let s = String(escapedLatex ?? "").trim();
+  if (!s) return "";
+
+  const renderNested = (expr) => renderLatexInner(expr);
+
+  function renderLatexInner(input) {
+    let out = "";
+    let i = 0;
+    while (i < input.length) {
+      const ch = input[i];
+      if (ch === "\\") {
+        // Escaped punctuation/spacing commands
+        const next = input[i + 1];
+        if (!next) {
+          i++;
+          continue;
+        }
+        if (next === "\\" ) {
+          out += "<br />";
+          i += 2;
+          continue;
+        }
+        if (next === "," || next === ";" || next === ":" || next === " ") {
+          out += "\u2009";
+          i += 2;
+          continue;
+        }
+        if (next === "!") {
+          i += 2;
+          continue;
+        }
+        if ("{}$%_#&".includes(next)) {
+          out += next;
+          i += 2;
+          continue;
+        }
+        const cmdMatch = /^\\([a-zA-Z]+)/.exec(input.slice(i));
+        if (cmdMatch) {
+          const cmd = cmdMatch[1];
+          let cursor = i + cmdMatch[0].length;
+          if (cmd === "left" || cmd === "right" || cmd === "big" || cmd === "Big" || cmd === "bigg" || cmd === "Bigg") {
+            while (cursor < input.length && input[cursor] === " ") cursor++;
+            if (input[cursor] === ".") cursor++;
+            i = cursor;
+            continue;
+          }
+          if (cmd === "quad") {
+            out += "\u2003";
+            i = cursor;
+            continue;
+          }
+          if (cmd === "qquad") {
+            out += "\u2003\u2003";
+            i = cursor;
+            continue;
+          }
+          if (cmd === "frac" || cmd === "dfrac" || cmd === "tfrac") {
+            while (cursor < input.length && input[cursor] === " ") cursor++;
+            const num = readBalancedBraces(input, cursor);
+            if (num) {
+              let dCur = num.endIdx;
+              while (dCur < input.length && input[dCur] === " ") dCur++;
+              const den = readBalancedBraces(input, dCur);
+              if (den) {
+                out += `<span class="math-frac"><span class="math-num">${renderNested(num.content)}</span><span class="math-den">${renderNested(den.content)}</span></span>`;
+                i = den.endIdx;
+                continue;
+              }
+            }
+          }
+          if (cmd === "sqrt") {
+            while (cursor < input.length && input[cursor] === " ") cursor++;
+            const arg = readBalancedBraces(input, cursor);
+            if (arg) {
+              out += `<span class="math-sqrt-wrap">√<span class="math-sqrt">${renderNested(arg.content)}</span></span>`;
+              i = arg.endIdx;
+              continue;
+            }
+            out += "√";
+            i = cursor;
+            continue;
+          }
+          if (cmd === "text" || cmd === "mathrm" || cmd === "operatorname" || cmd === "mathsf") {
+            while (cursor < input.length && input[cursor] === " ") cursor++;
+            const arg = readBalancedBraces(input, cursor);
+            if (arg) {
+              out += `<span class="math-rm">${arg.content}</span>`;
+              i = arg.endIdx;
+              continue;
+            }
+          }
+          if (cmd === "mathbf" || cmd === "textbf" || cmd === "boldsymbol") {
+            while (cursor < input.length && input[cursor] === " ") cursor++;
+            const arg = readBalancedBraces(input, cursor);
+            if (arg) {
+              out += `<strong>${renderNested(arg.content)}</strong>`;
+              i = arg.endIdx;
+              continue;
+            }
+          }
+          if (cmd === "mathit" || cmd === "textit") {
+            while (cursor < input.length && input[cursor] === " ") cursor++;
+            const arg = readBalancedBraces(input, cursor);
+            if (arg) {
+              out += `<em>${renderNested(arg.content)}</em>`;
+              i = arg.endIdx;
+              continue;
+            }
+          }
+          if (Object.prototype.hasOwnProperty.call(LATEX_SYMBOL_MAP, cmd)) {
+            out += LATEX_SYMBOL_MAP[cmd];
+            i = cursor;
+            continue;
+          }
+          out += cmd;
+          i = cursor;
+          continue;
+        }
+        out += next;
+        i += 2;
+        continue;
+      }
+
+      if (ch === "^" || ch === "_") {
+        const tag = ch === "^" ? "sup" : "sub";
+        let cursor = i + 1;
+        while (cursor < input.length && input[cursor] === " ") cursor++;
+        if (input[cursor] === "{") {
+          const grp = readBalancedBraces(input, cursor);
+          if (grp) {
+            out += `<${tag}>${renderNested(grp.content)}</${tag}>`;
+            i = grp.endIdx;
+            continue;
+          }
+        } else if (cursor < input.length) {
+          if (input[cursor] === "\\") {
+            const sym = /^\\([a-zA-Z]+)/.exec(input.slice(cursor));
+            if (sym) {
+              out += `<${tag}>${renderNested(sym[0])}</${tag}>`;
+              i = cursor + sym[0].length;
+              continue;
+            }
+          }
+          out += `<${tag}>${input[cursor]}</${tag}>`;
+          i = cursor + 1;
+          continue;
+        }
+      }
+
+      if (ch === "{") {
+        const grp = readBalancedBraces(input, i);
+        if (grp) {
+          out += renderNested(grp.content);
+          i = grp.endIdx;
+          continue;
+        }
+      }
+
+      out += ch;
+      i++;
+    }
+    return out;
+  }
+
+  const rendered = renderLatexInner(s);
+  return displayMode
+    ? `<div class="md-math-block">${rendered}</div>`
+    : `<span class="md-math">${rendered}</span>`;
+}
+
+function isLikelyInlineLatex(inner) {
+  const trimmed = inner.trim();
+  if (!trimmed || trimmed !== inner) return false;
+  if (/^\d[\d,.\s]*(?:[kmbKMB]|bn|usd|sgd|eur|gbp)?$/.test(trimmed)) return false;
+  if (/\\[a-zA-Z]+/.test(trimmed)) return true;
+  if (/[\^_=+<>]/.test(trimmed)) return true;
+  if (/^[a-zA-Z](?:_[a-zA-Z0-9]+|\([a-zA-Z0-9,\s]+\))?$/.test(trimmed)) return true;
+  if (/^[a-zA-Z0-9()\s]+\s*[-+*/]\s*[a-zA-Z0-9()\s]+$/.test(trimmed)) return true;
+  return false;
+}
+
+function decodeFileUrlForDisplay(rawUrl) {
+  const withoutFrag = String(rawUrl || "").split("#")[0].split("?")[0];
+  const stripped = withoutFrag.replace(/^file:\/\//i, "");
+  try {
+    return decodeURIComponent(stripped);
+  } catch {
+    return stripped;
+  }
+}
+
+function replaceMarkdownLinks(escapedLine, pushToken) {
+  let out = "";
+  let i = 0;
+  while (i < escapedLine.length) {
+    if (escapedLine[i] === "[") {
+      const closeBracket = escapedLine.indexOf("]", i + 1);
+      if (closeBracket > i + 1 && escapedLine[closeBracket + 1] === "(") {
+        let j = closeBracket + 2;
+        let depth = 1;
+        while (j < escapedLine.length && depth > 0) {
+          const c = escapedLine[j];
+          if (c === " " || c === "\t" || c === "\n" || c === "\r") break;
+          if (c === "(") depth++;
+          else if (c === ")") depth--;
+          if (depth > 0) j++;
+        }
+        if (depth === 0 && j > closeBracket + 2) {
+          const labelRaw = escapedLine.slice(i + 1, closeBracket);
+          const urlEscaped = escapedLine.slice(closeBracket + 2, j);
+          const urlNormalized = urlEscaped.replace(/&amp;/g, "&");
+          const hasUnsafeChars = /[\s"'<>`]/.test(urlNormalized);
+          if (!hasUnsafeChars && /^https?:\/\//i.test(urlNormalized)) {
+            const safeHref = escapeHtml(urlNormalized);
+            const labelHtml = labelRaw
+              .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+              .replace(/(^|[\s(])\*([^*]+)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
+            out += pushToken(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`);
+            i = j + 1;
+            continue;
+          }
+          if (!hasUnsafeChars && /^file:\/\//i.test(urlNormalized)) {
+            const safeHref = escapeHtml(urlNormalized);
+            const displayPath = escapeHtml(decodeFileUrlForDisplay(urlNormalized));
+            const labelHtml = labelRaw
+              .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+              .replace(/(^|[\s(])\*([^*]+)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
+            out += pushToken(
+              `<button type="button" class="md-file-link" data-file-url="${safeHref}" title="Reveal in Finder: ${displayPath}">${labelHtml}</button>`,
+            );
+            i = j + 1;
+            continue;
+          }
+        }
+      }
+    }
+    out += escapedLine[i];
+    i++;
+  }
+  return out;
+}
+
 function formatInlineMarkdown(escapedLine) {
   const inlineCodeSpans = [];
+  const tokens = [];
+  const pushToken = (html) => {
+    const idx = tokens.length;
+    tokens.push(html);
+    return `@@AG_INLINE_TOK_${idx}@@`;
+  };
+
   let out = escapedLine.replace(/`([^`]+)`/g, (_m, codeInner) => {
     const idx = inlineCodeSpans.length;
     inlineCodeSpans.push(`<code>${codeInner}</code>`);
     return `@@AG_INLINECODE_${idx}@@`;
   });
-  out = out.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
-  );
+
+  // Restore safe <kbd>...</kbd> keycap chips
+  out = out.replace(/&lt;kbd&gt;([^&<>\n]{1,32}|(?:[^<>\n]|&amp;|&quot;|&#39;){1,32})&lt;\/kbd&gt;/gi, (_m, inner) => {
+    if (/&lt;|&gt;/i.test(inner)) return _m;
+    return pushToken(`<kbd>${inner}</kbd>`);
+  });
+
+  // Protect escaped literal \$ before parsing LaTeX math
+  out = out.replace(/\\\$/g, () => pushToken("$"));
+
+  // Explicit display $$...$$ and \[...\] inline math
+  out = out.replace(/\$\$([^\n$]+?)\$\$/g, (_m, expr) => pushToken(renderLatexMathToHtml(expr, false)));
+  out = out.replace(/\\\(([^\n]+?)\\\)/g, (_m, expr) => pushToken(renderLatexMathToHtml(expr, false)));
+  out = out.replace(/\\\[([^\n]+?)\\\]/g, (_m, expr) => pushToken(renderLatexMathToHtml(expr, false)));
+
+  // Inline $...$ math (currency-safe)
+  out = out.replace(/\$([^\n$]+?)\$/g, (match, expr) => {
+    if (!isLikelyInlineLatex(expr)) return match;
+    return pushToken(renderLatexMathToHtml(expr, false));
+  });
+
+  // Balanced-parenthesis Markdown links supporting http(s):// and file://
+  out = replaceMarkdownLinks(out, pushToken);
+
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/(^|[\s(])\*([^*]+)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>");
+  out = out.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+
+  // Restore protected tokens (multi-pass for nested math/kbd inside link labels), then inline code spans
+  for (let pass = 0; pass < 3 && out.includes("@@AG_INLINE_TOK_"); pass++) {
+    out = out.replace(/@@AG_INLINE_TOK_(\d+)@@/g, (_m, idxStr) => tokens[Number(idxStr)] || "");
+  }
   out = out.replace(/@@AG_INLINECODE_(\d+)@@/g, (_m, idxStr) => inlineCodeSpans[Number(idxStr)] || "");
   return out;
 }
@@ -496,6 +903,16 @@ function renderMarkdownSafe(rawMarkdown) {
     const idx = codeBlocks.length;
     codeBlocks.push({ lang: lang || "code", code: code.replace(/\n$/, "") });
     return `\n@@AG_CODEBLOCK_${idx}@@\n`;
+  });
+
+  // Extract standalone display math blocks ($$...$$ or \[...\])
+  const mathBlocks = [];
+  withPlaceholders = withPlaceholders.replace(/(?:^|\n)[ \t]*(?:\$\$([\s\S]*?)\$\$|\\\[([\s\S]*?)\\\])[ \t]*(?=\n|$)/g, (_m, exprA, exprB) => {
+    const expr = (exprA ?? exprB ?? "").trim();
+    if (!expr) return _m;
+    const idx = mathBlocks.length;
+    mathBlocks.push(expr);
+    return `\n@@AG_MATHBLOCK_${idx}@@\n`;
   });
 
   const lines = withPlaceholders.split("\n");
@@ -558,6 +975,17 @@ function renderMarkdownSafe(rawMarkdown) {
             block.code,
           )}">Copy</button></div><pre><code>${escapedCode}</code></pre></div>`,
         );
+      }
+      continue;
+    }
+
+    const mathMatch = /^@@AG_MATHBLOCK_(\d+)@@$/.exec(trimmed);
+    if (mathMatch) {
+      flushLists();
+      flushTable();
+      const expr = mathBlocks[Number(mathMatch[1])];
+      if (expr) {
+        htmlParts.push(renderLatexMathToHtml(escapeHtml(expr), true));
       }
       continue;
     }
@@ -1832,10 +2260,12 @@ function createAssistantTurnDOM({
   saveSkillBtn.innerHTML = SVG.slashSm;
   saveSkillBtn.addEventListener("click", () => {
     openDrawerTab("skills");
+    drawerShortcutForm?.classList.remove("hidden");
     if (userPromptForShortcut) {
       drawerScPromptInput.value = userPromptForShortcut;
       drawerScTitleInput.value = userPromptForShortcut.slice(0, 36);
     }
+    drawerScCmdInput?.focus();
   });
 
   const openAppBtn = document.createElement("button");
@@ -2498,9 +2928,10 @@ function renderHistoryDrawer() {
 function renderSkillsDrawer() {
   drawerSkillsListEl.innerHTML = "";
   const items = [
-    ...(state.shortcuts.custom || []).map((s) => ({ ...s, badge: "Saved" })),
+    ...(state.shortcuts.custom || []).map((s) => ({ ...s, builtin: false, badge: "Saved" })),
     ...(state.shortcuts.builtin || []).map((s) => ({
       ...s,
+      builtin: true,
       badge: s.interactionMode === "agent" ? "Agent" : "Built-in",
     })),
   ];
@@ -2508,6 +2939,7 @@ function renderSkillsDrawer() {
   for (const item of items) {
     const card = document.createElement("div");
     card.className = "tonal-list-card";
+    const summaryText = item.description || item.prompt || "";
     card.innerHTML = `
       <div class="tonal-card-top">
         <div class="tonal-card-title">/${escapeHtml(item.command)} · ${escapeHtml(item.title || "")}</div>
@@ -2517,7 +2949,7 @@ function renderSkillsDrawer() {
         </div>
       </div>
       <div class="tonal-card-meta">
-        <span>${escapeHtml(item.description || "")}</span>
+        <span>${escapeHtml(summaryText)}</span>
         <span>${escapeHtml(item.badge)}</span>
       </div>
     `;
@@ -3086,6 +3518,7 @@ stopRecordingBtn.addEventListener("click", async () => {
   renderRecordingUI(res?.recording);
   if (res?.shortcutDraft) {
     openDrawerTab("skills");
+    drawerShortcutForm?.classList.remove("hidden");
     drawerScCmdInput.value = res.shortcutDraft.command || "recorded-flow";
     drawerScTitleInput.value = res.shortcutDraft.title || "Recorded workflow";
     drawerScPromptInput.value = res.shortcutDraft.prompt || "";
@@ -3133,6 +3566,20 @@ historySearchInput.addEventListener("input", () => {
 
 drawerRecordBtn.addEventListener("click", startWorkflowRecordingFromUI);
 
+drawerNewSkillBtn?.addEventListener("click", () => {
+  if (!drawerShortcutForm) return;
+  const willShow = drawerShortcutForm.classList.contains("hidden");
+  drawerShortcutForm.classList.toggle("hidden", !willShow);
+  if (willShow) drawerScCmdInput?.focus();
+});
+
+drawerNewSchedBtn?.addEventListener("click", () => {
+  if (!scheduleForm) return;
+  const willShow = scheduleForm.classList.contains("hidden");
+  scheduleForm.classList.toggle("hidden", !willShow);
+  if (willShow) document.getElementById("sched-name")?.focus();
+});
+
 drawerScModeGroup.addEventListener("click", (e) => {
   const btn = e.target.closest(".seg-btn");
   if (!btn) return;
@@ -3156,6 +3603,7 @@ drawerSaveScBtn.addEventListener("click", async () => {
     drawerScCmdInput.value = "";
     drawerScTitleInput.value = "";
     drawerScPromptInput.value = "";
+    drawerShortcutForm?.classList.add("hidden");
     renderSkillsDrawer();
   }
 });
@@ -3204,6 +3652,7 @@ scheduleForm.addEventListener("submit", async (e) => {
   if (res?.tasks) {
     state.schedules = res.tasks;
     scheduleForm.reset();
+    scheduleForm.classList.add("hidden");
     renderSchedulesDrawer();
   }
 });
@@ -3259,16 +3708,39 @@ chatViewport?.addEventListener("scroll", () => {
   appShellEl?.classList.toggle("is-scrolled", chatViewport.scrollTop > 8);
 });
 
-messagesListEl.addEventListener("click", (e) => {
+messagesListEl.addEventListener("click", async (e) => {
   const copyBtn = e.target.closest(".copy-code-btn");
-  if (!copyBtn) return;
-  const decoded = decodeURIComponent(copyBtn.dataset.code || "");
-  navigator.clipboard?.writeText(decoded).then(() => {
-    copyBtn.textContent = "Copied";
-    setTimeout(() => {
-      copyBtn.textContent = "Copy";
-    }, 1400);
-  });
+  if (copyBtn) {
+    const decoded = decodeURIComponent(copyBtn.dataset.code || "");
+    navigator.clipboard?.writeText(decoded).then(() => {
+      copyBtn.textContent = "Copied";
+      setTimeout(() => {
+        copyBtn.textContent = "Copy";
+      }, 1400);
+    });
+    return;
+  }
+
+  const fileLinkBtn = e.target.closest(".md-file-link");
+  if (fileLinkBtn) {
+    const fileUrl = fileLinkBtn.dataset.fileUrl || "";
+    if (!fileUrl) return;
+    const localPath = decodeFileUrlForDisplay(fileUrl);
+    try {
+      const res = await sendRuntimeMessage({ type: "sidepanel:openLocalFile", fileUrl });
+      if (res?.ok) return;
+    } catch {}
+    // Fallback when native bridge is unavailable or file cannot be revealed: copy local path cleanly
+    navigator.clipboard?.writeText(localPath).then(() => {
+      const prevTitle = fileLinkBtn.title;
+      fileLinkBtn.classList.add("is-copied");
+      fileLinkBtn.title = `Copied path: ${localPath}`;
+      setTimeout(() => {
+        fileLinkBtn.classList.remove("is-copied");
+        fileLinkBtn.title = prevTitle;
+      }, 1600);
+    });
+  }
 });
 
 // Composer Mode, Attachments, Drag & Drop, Paste, & Voice

@@ -141,25 +141,137 @@ export const BUILD_AX_SNAPSHOT_EXPR = (maxElements = 600) => `(() => {
   const captchaSignalSet = new Set();
   const visitedDocs = new Set([document]);
 
-  function detectCaptchaInDoc(doc) {
-    if (!doc || typeof doc.querySelector !== "function") return;
+  function isCaptchaElVisible(el, { minW = 20, minH = 20, requireInViewport = false } = {}) {
+    if (!el || el.nodeType !== 1) return false;
     try {
-      if (
-        doc.querySelector(".cf-turnstile, [data-turnstile-callback], iframe[src*='challenges.cloudflare.com'], #challenge-running, #cf-challenge-running, form#challenge-form")
-      ) {
+      const ownerWin = el.ownerDocument?.defaultView || window;
+      let cur = el;
+      let depth = 0;
+      while (cur && cur.nodeType === 1 && depth < 32) {
+        if (cur.hasAttribute?.("hidden")) return false;
+        const st = typeof ownerWin?.getComputedStyle === "function" ? ownerWin.getComputedStyle(cur) : cur.style;
+        if (st) {
+          if (st.display === "none" || st.visibility === "hidden" || st.visibility === "collapse") return false;
+          const op = st.opacity;
+          if (op !== "" && op != null && parseFloat(op) <= 0.02) return false;
+        }
+        cur = cur.parentElement;
+        depth++;
+      }
+      if (typeof el.getBoundingClientRect === "function") {
+        const r = el.getBoundingClientRect();
+        if (!r) return true;
+        if (r.width < minW || r.height < minH) return false;
+        // Ignore off-screen hidden containers (e.g. preloaded reCAPTCHA bframes at top: -10000px or tucked badges)
+        if (r.bottom <= 0 || r.right <= 0) return false;
+        if (requireInViewport && (r.top >= vh || r.left >= vw)) return false;
+      }
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  function queryAllSafe(doc, selector) {
+    if (typeof doc.querySelectorAll === "function") {
+      return Array.from(doc.querySelectorAll(selector) || []);
+    }
+    const single = doc.querySelector?.(selector);
+    return single ? [single] : [];
+  }
+
+  function classifyCaptchaIframe(el) {
+    if (!el) return null;
+    const src = String(el.getAttribute?.("src") || "");
+    const lower = src.toLowerCase();
+    if (lower.includes("challenges.cloudflare.com")) {
+      return isCaptchaElVisible(el, { minW: 20, minH: 20 }) ? "cloudflare-turnstile" : null;
+    }
+    if (lower.includes("google.com/recaptcha") || lower.includes("recaptcha.net/recaptcha") || lower.includes("/recaptcha/")) {
+      if (el.classList?.contains?.("grecaptcha-badge") || el.closest?.(".grecaptcha-badge")) return null;
+      if (String(el.getAttribute?.("data-size") || "").toLowerCase() === "invisible") return null;
+      if (/[?&]size=invisible\\b/i.test(src) || /\\/recaptcha\\/(?:api2|enterprise)\\/webworker/i.test(src)) {
+        return null;
+      }
+      if (/\\/recaptcha\\/(?:api2|enterprise)\\/bframe\\b/i.test(src)) {
+        return isCaptchaElVisible(el, { minW: 100, minH: 100, requireInViewport: true }) ? "recaptcha" : null;
+      }
+      return isCaptchaElVisible(el, { minW: 40, minH: 40 }) ? "recaptcha" : null;
+    }
+    if (lower.includes("hcaptcha.com")) {
+      if (String(el.getAttribute?.("data-size") || "").toLowerCase() === "invisible") return null;
+      if (/[?&]size=invisible\\b/i.test(src)) return null;
+      const isChallengeModal = /frame=challenge/i.test(src);
+      return isCaptchaElVisible(el, { minW: isChallengeModal ? 100 : 40, minH: isChallengeModal ? 100 : 40, requireInViewport: isChallengeModal })
+        ? "hcaptcha"
+        : null;
+    }
+    return null;
+  }
+
+  function detectCaptchaInDoc(doc) {
+    if (!doc || (typeof doc.querySelector !== "function" && typeof doc.querySelectorAll !== "function")) return;
+    try {
+      // 1. Cloudflare Turnstile / interstitial challenges
+      const cfInterstitial = queryAllSafe(doc, "#challenge-running, #cf-challenge-running, form#challenge-form");
+      if (cfInterstitial.some((el) => isCaptchaElVisible(el, { minW: 0, minH: 0 }))) {
         captchaSignalSet.add("cloudflare-turnstile");
+      } else {
+        const cfWidgets = queryAllSafe(doc, ".cf-turnstile, [data-turnstile-callback], iframe[src*='challenges.cloudflare.com']");
+        if (cfWidgets.some((el) => (String(el.tagName || "").toUpperCase() === "IFRAME" ? Boolean(classifyCaptchaIframe(el)) : isCaptchaElVisible(el, { minW: 20, minH: 20 })))) {
+          captchaSignalSet.add("cloudflare-turnstile");
+        }
       }
-      if (
-        doc.querySelector(".g-recaptcha, iframe[src*='google.com/recaptcha'], iframe[src*='recaptcha.net/recaptcha']")
-      ) {
-        captchaSignalSet.add("recaptcha");
+
+      // 2. Google reCAPTCHA — ignore passive/invisible v3 & Enterprise background badges and hidden preloaded bframes
+      //    (e.g. Google Colab, Docs, SaaS apps), while strictly catching visible interactive checkboxes & active bframe modals.
+      const recaptchaEls = queryAllSafe(doc, ".g-recaptcha, iframe[src*='google.com/recaptcha'], iframe[src*='recaptcha.net/recaptcha']");
+      for (const el of recaptchaEls) {
+        if (!el) continue;
+        if (el.classList?.contains?.("grecaptcha-badge") || el.closest?.(".grecaptcha-badge")) continue;
+        if (String(el.getAttribute?.("data-size") || "").toLowerCase() === "invisible") continue;
+
+        const tag = String(el.tagName || "").toUpperCase();
+        if (tag === "IFRAME") {
+          const hit = classifyCaptchaIframe(el);
+          if (hit) {
+            captchaSignalSet.add(hit);
+            break;
+          }
+        } else {
+          // .g-recaptcha container: skip if it only wraps an invisible v3/Enterprise badge or invisible iframe
+          const innerIframe = el.querySelector?.("iframe[src*='recaptcha']");
+          const innerSrc = String(innerIframe?.getAttribute?.("src") || "");
+          if (el.querySelector?.(".grecaptcha-badge") || /[?&]size=invisible\\b/i.test(innerSrc)) {
+            continue;
+          }
+          if (isCaptchaElVisible(el, { minW: 40, minH: 40 })) {
+            captchaSignalSet.add("recaptcha");
+            break;
+          }
+        }
       }
-      if (
-        doc.querySelector(".h-captcha, iframe[src*='hcaptcha.com']")
-      ) {
-        captchaSignalSet.add("hcaptcha");
+
+      // 3. hCaptcha — skip invisible widgets and hidden preloaded frames
+      const hcaptchaEls = queryAllSafe(doc, ".h-captcha, iframe[src*='hcaptcha.com']");
+      for (const el of hcaptchaEls) {
+        if (!el) continue;
+        const tag = String(el.tagName || "").toUpperCase();
+        if (tag === "IFRAME") {
+          const hit = classifyCaptchaIframe(el);
+          if (hit) {
+            captchaSignalSet.add(hit);
+            break;
+          }
+        } else if (String(el.getAttribute?.("data-size") || "").toLowerCase() !== "invisible" && isCaptchaElVisible(el, { minW: 40, minH: 40 })) {
+          captchaSignalSet.add("hcaptcha");
+          break;
+        }
       }
-      if (doc.querySelector("altcha-widget")) {
+
+      // 4. Altcha
+      const altchaEls = queryAllSafe(doc, "altcha-widget");
+      if (altchaEls.some((el) => isCaptchaElVisible(el, { minW: 20, minH: 20 }))) {
         captchaSignalSet.add("altcha");
       }
     } catch {}
@@ -276,10 +388,8 @@ export const BUILD_AX_SNAPSHOT_EXPR = (maxElements = 600) => `(() => {
     }
     if (tag === "IFRAME" || tag === "FRAME") {
       try {
-        const srcAttr = String(node.getAttribute("src") || "").toLowerCase();
-        if (srcAttr.includes("challenges.cloudflare.com")) captchaSignalSet.add("cloudflare-turnstile");
-        if (srcAttr.includes("recaptcha")) captchaSignalSet.add("recaptcha");
-        if (srcAttr.includes("hcaptcha.com")) captchaSignalSet.add("hcaptcha");
+        const frameCaptcha = classifyCaptchaIframe(node);
+        if (frameCaptcha) captchaSignalSet.add(frameCaptcha);
         const frameDoc = node.contentDocument;
         if (frameDoc && !visitedDocs.has(frameDoc)) {
           visitedDocs.add(frameDoc);
