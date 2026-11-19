@@ -282,24 +282,23 @@
 
         <!-- Drawer Panel 1: Threads -->
         <div class="drawer-panel" id="drawer-panel-chats">
-          <div class="drawer-subbar">
-            <p class="sheet-subtitle">Chrome threads sync live to Antigravity.app</p>
-            <button type="button" class="tonal-btn compact" id="open-desktop-btn">Open app ↗</button>
+          <div class="drawer-search-row">
+            <input
+              type="search"
+              class="glass-input"
+              id="history-search-input"
+              placeholder="Filter threads…"
+              autocomplete="off"
+            />
+            <button type="button" class="tonal-btn compact" id="open-desktop-btn" title="Open in Antigravity.app">Open app ↗</button>
           </div>
-          <input
-            type="search"
-            class="glass-input"
-            id="history-search-input"
-            placeholder="Filter Chrome threads…"
-            autocomplete="off"
-          />
           <div class="sheet-list" id="history-list"></div>
         </div>
 
         <!-- Drawer Panel 2: Skills & Recorded Workflows -->
         <div class="drawer-panel hidden" id="drawer-panel-skills">
           <div class="drawer-subbar">
-            <p class="sheet-subtitle">Shortcuts &amp; recorded workflows</p>
+            <p class="sheet-subtitle">Shortcuts</p>
             <div class="drawer-subbar-actions">
               <button type="button" class="tonal-btn compact" id="drawer-record-btn">Record</button>
               <button type="button" class="tonal-btn compact" id="drawer-new-skill-btn">+ New</button>
@@ -308,20 +307,20 @@
           <div class="tonal-form-card hidden" id="drawer-shortcut-form">
             <div class="form-row-split">
               <input type="text" class="glass-input" id="drawer-sc-cmd" placeholder="/command (e.g. triage)" />
-              <input type="text" class="glass-input" id="drawer-sc-title" placeholder="Skill title" />
+              <input type="text" class="glass-input" id="drawer-sc-title" placeholder="Title" />
             </div>
             <textarea
               class="glass-textarea"
               id="drawer-sc-prompt"
               rows="3"
-              placeholder="Prompt or recorded workflow steps…"
+              placeholder="Prompt or workflow steps…"
             ></textarea>
             <div class="popover-row-between">
               <div class="segmented-control compact" id="drawer-sc-mode-group">
                 <button type="button" class="seg-btn active" data-sc-mode="chat">Chat</button>
                 <button type="button" class="seg-btn" data-sc-mode="agent">Task</button>
               </div>
-              <button type="button" class="primary-pill-btn compact" id="drawer-save-sc-btn">Save /shortcut</button>
+              <button type="button" class="primary-pill-btn compact" id="drawer-save-sc-btn">Save</button>
             </div>
           </div>
           <div class="sheet-list" id="drawer-skills-list"></div>
@@ -330,7 +329,7 @@
         <!-- Drawer Panel 3: Scheduled Tasks -->
         <div class="drawer-panel hidden" id="drawer-panel-schedules">
           <div class="drawer-subbar">
-            <p class="sheet-subtitle">Recurring page checks &amp; workflows</p>
+            <p class="sheet-subtitle">Schedules</p>
             <button type="button" class="tonal-btn compact" id="drawer-new-sched-btn">+ New</button>
           </div>
           <form class="tonal-form-card hidden" id="schedule-form">
@@ -338,19 +337,21 @@
             <input type="url" class="glass-input" id="sched-url" placeholder="Optional page URL (https://…)" />
             <textarea class="glass-textarea" id="sched-prompt" rows="2" placeholder="What should Antigravity do?" required></textarea>
 
-            <div class="popover-row-between">
+            <div class="popover-inline-row" style="padding: 0">
+              <span class="popover-inline-label">Repeat</span>
               <div class="segmented-control compact" id="sched-interval-group" role="group" aria-label="Frequency">
                 <button type="button" class="seg-btn" data-interval="15">15m</button>
                 <button type="button" class="seg-btn active" data-interval="60">1h</button>
                 <button type="button" class="seg-btn" data-interval="360">6h</button>
                 <button type="button" class="seg-btn" data-interval="1440">Daily</button>
               </div>
+            </div>
 
+            <div class="popover-row-between">
               <div class="segmented-control compact" id="sched-mode-group" role="group" aria-label="Mode">
                 <button type="button" class="seg-btn active" data-sched-mode="chat">Chat</button>
                 <button type="button" class="seg-btn" data-sched-mode="agent">Task</button>
               </div>
-
               <button type="submit" class="primary-pill-btn compact">Create</button>
             </div>
           </form>
@@ -360,8 +361,8 @@
         <!-- Drawer Panel 4: Chronological Browser Activity Stream -->
         <div class="drawer-panel hidden" id="drawer-panel-activity">
           <div class="drawer-subbar">
-            <p class="sheet-subtitle">Live browser actions from Side Panel &amp; Desktop MCP</p>
-            <button type="button" class="tonal-btn compact" id="drawer-clear-activity-btn">Clear log</button>
+            <p class="sheet-subtitle">Session log</p>
+            <button type="button" class="tonal-btn compact" id="drawer-clear-activity-btn">Clear</button>
           </div>
           <div class="sheet-list" id="drawer-activity-list"></div>
         </div>
@@ -433,7 +434,7 @@
           <!-- Upward Popover: Bounded Page Context Preview Card -->
           <div class="glass-popover upward-popover page-preview-popover hidden" id="page-preview-popover">
             <div class="picker-header">
-              <span class="picker-title">Bounded page context</span>
+              <span class="picker-title">Page context</span>
               <button type="button" class="icon-btn xs" id="close-page-preview-btn" aria-label="Close preview">
                 <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75">
                   <path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round" />
@@ -445,6 +446,7 @@
               <div class="preview-page-url" id="preview-page-url"></div>
               <div class="preview-stats-row" id="preview-stats-row"></div>
             </div>
+            <div class="popover-divider"></div>
             <div class="preview-site-access-row">
               <span class="preview-access-label">Site access</span>
               <div class="segmented-control compact" id="preview-site-policy-group">
@@ -454,10 +456,11 @@
               </div>
             </div>
             <div class="preview-selection-box hidden" id="preview-selection-box">
-              <div class="preview-sub-label">Highlighted selection</div>
+              <div class="preview-sub-label">Selection</div>
               <blockquote id="preview-selection-text"></blockquote>
             </div>
-            <div class="preview-sub-label">Readable excerpt shared with model</div>
+            <div class="popover-divider"></div>
+            <div class="preview-sub-label">Excerpt</div>
             <pre class="preview-excerpt" id="preview-excerpt-text">Loading readable text…</pre>
           </div>
 
@@ -529,8 +532,8 @@
           <!-- Upward Popover: / Shortcuts & Skills -->
           <div class="glass-popover upward-popover picker-popover hidden" id="slash-popover">
             <div class="picker-header">
-              <span class="picker-title">Shortcuts &amp; skills</span>
-              <button type="button" class="text-link-btn" id="open-save-shortcut-btn">+ New shortcut</button>
+              <span class="picker-title">Shortcuts</span>
+              <button type="button" class="text-link-btn" id="open-save-shortcut-btn">+ New</button>
             </div>
             <div class="tonal-subform hidden" id="save-shortcut-box">
               <input type="text" class="glass-input" id="custom-sc-cmd" placeholder="Shortcut name (e.g. brief)" />
@@ -550,7 +553,7 @@
           <!-- Upward Popover: @ Open Tabs Picker -->
           <div class="glass-popover upward-popover picker-popover hidden" id="tabs-popover">
             <div class="picker-header">
-              <span class="picker-title">Reference open tabs</span>
+              <span class="picker-title">Open tabs</span>
               <button type="button" class="text-link-btn" id="group-mentioned-btn">Group tabs</button>
             </div>
             <div class="picker-list" id="tabs-picker-list"></div>

@@ -1468,9 +1468,10 @@ function renderSettingsPopover() {
     configuredSitesListEl.classList.remove("hidden");
     configuredSitesListEl.innerHTML = "";
     for (const [ruleHost, rulePolicy] of customRules) {
-      const chip = document.createElement("span");
+      const chip = document.createElement("div");
       chip.className = "site-rule-chip";
-      chip.innerHTML = `<strong>${escapeHtml(ruleHost)}</strong><span>${escapeHtml(rulePolicy)}</span><button type="button" class="chip-dismiss-btn" title="Remove site rule">${SVG.closeXs}</button>`;
+      const label = rulePolicy.charAt(0).toUpperCase() + rulePolicy.slice(1);
+      chip.innerHTML = `<span class="site-rule-host">${escapeHtml(ruleHost)}</span><span class="site-rule-right"><span class="site-rule-policy policy-${escapeHtml(rulePolicy)}">${escapeHtml(label)}</span><button type="button" class="chip-dismiss-btn" title="Remove site rule" aria-label="Remove site rule">${SVG.closeXs}</button></span>`;
       chip.querySelector("button").addEventListener("click", async () => {
         const res = await sendRuntimeMessage({
           type: "sidepanel:setSitePermission",
@@ -1536,16 +1537,17 @@ function renderActivityStreamUI() {
   }
   for (const act of items) {
     const card = document.createElement("div");
-    card.className = "tonal-list-card";
+    card.className = "tonal-list-card activity-drawer-row";
     const tStr = act.ts ? new Date(act.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+    const sourceLabel = act.source === "sidepanel" ? "Side Panel" : "Desktop";
+    const detailBits = [act.host || act.detail || "", sourceLabel].filter(Boolean).join(" · ");
     card.innerHTML = `
       <div class="tonal-card-top">
         <div class="tonal-card-title" style="cursor:default">${escapeHtml(act.title)}</div>
-        <span class="session-title-badge">${escapeHtml(act.source === "sidepanel" ? "Side Panel" : "Desktop MCP")}</span>
+        <span class="activity-item-time">${escapeHtml(tStr)}</span>
       </div>
       <div class="tonal-card-meta">
-        <span>${escapeHtml(act.detail || act.kind || "Browser event")}</span>
-        <span>${escapeHtml(tStr)}</span>
+        <span>${escapeHtml(detailBits)}</span>
       </div>
     `;
     drawerActivityListEl.appendChild(card);
@@ -1581,7 +1583,7 @@ function renderBridgeStatus(status) {
       parts.push(groups.map((g) => g.title || "Antigravity").join(", "));
     }
     if (attachedCount > 0) {
-      parts.push(`${attachedCount} tab${attachedCount > 1 ? "s" : ""} controlled`);
+      parts.push(`${attachedCount} tab${attachedCount > 1 ? "s" : ""}`);
     }
     if (!isControlling && scratchCount > 0) {
       parts.push(`${scratchCount} agent tab${scratchCount === 1 ? "" : "s"} open`);
@@ -2425,13 +2427,17 @@ function renderPermissionRequestCard(refs, payload) {
           { optionId: "allow", name: "Allow", kind: "allow_once" },
         ];
 
-  const allowOpt = opts.find((o) => /allow/i.test(o.kind || o.optionId || "")) || opts[0];
+  const allowOpt =
+    opts.find((o) => /allow_once/i.test(o.kind || o.optionId || "")) ||
+    opts.find((o) => /allow/i.test(o.kind || o.optionId || "") && !/always/i.test(o.kind || o.name || "")) ||
+    opts.find((o) => /allow/i.test(o.kind || o.optionId || "")) ||
+    opts[0];
 
   for (const opt of opts) {
     const btn = document.createElement("button");
     btn.type = "button";
-    const isAllow = /allow/i.test(opt.kind || opt.optionId || "");
-    btn.className = isAllow ? "primary-pill-btn compact" : "tonal-btn compact";
+    const isPrimary = opt === allowOpt && /allow/i.test(opt.kind || opt.optionId || "");
+    btn.className = isPrimary ? "primary-pill-btn compact" : "tonal-btn compact";
     btn.textContent = opt.name || opt.optionId;
     btn.addEventListener("click", async () => {
       card.remove();
@@ -2898,7 +2904,7 @@ function renderHistoryDrawer() {
         </div>
       </div>
       <div class="tonal-card-meta">
-        <span>${escapeHtml(s.interactionMode === "agent" ? "Agent" : "Chat")} · ${s.messageCount || 0} msgs</span>
+        <span>${escapeHtml(s.interactionMode === "agent" ? "Task" : "Chat")} · ${s.messageCount || 0} ${(s.messageCount || 0) === 1 ? "msg" : "msgs"}</span>
         <span>${escapeHtml(when)}</span>
       </div>
     `;
@@ -2932,7 +2938,7 @@ function renderSkillsDrawer() {
     ...(state.shortcuts.builtin || []).map((s) => ({
       ...s,
       builtin: true,
-      badge: s.interactionMode === "agent" ? "Agent" : "Built-in",
+      badge: s.interactionMode === "agent" ? "Task" : "Built-in",
     })),
   ];
 
@@ -2942,7 +2948,7 @@ function renderSkillsDrawer() {
     const summaryText = item.description || item.prompt || "";
     card.innerHTML = `
       <div class="tonal-card-top">
-        <div class="tonal-card-title">/${escapeHtml(item.command)} · ${escapeHtml(item.title || "")}</div>
+        <div class="tonal-card-title"><span class="slash-cmd-code">/${escapeHtml(item.command)}</span> ${escapeHtml(item.title || "")}</div>
         <div class="tonal-card-actions">
           <button type="button" class="tonal-btn compact run-sc-btn">Run</button>
           ${!item.builtin ? `<button type="button" class="chip-dismiss-btn del-sc-btn" title="Delete">${SVG.closeXs}</button>` : ""}
@@ -2985,6 +2991,14 @@ function renderSchedulesDrawer() {
     return;
   }
 
+  const formatScheduleInterval = (mins) => {
+    const m = Number(mins) || 60;
+    if (m === 1440) return "Daily";
+    if (m === 60) return "Hourly";
+    if (m >= 60 && m % 60 === 0) return `Every ${m / 60}h`;
+    return `Every ${m}m`;
+  };
+
   for (const task of state.schedules) {
     const card = document.createElement("div");
     card.className = "tonal-list-card";
@@ -2995,13 +3009,13 @@ function renderSchedulesDrawer() {
       <div class="tonal-card-top">
         <div class="tonal-card-title">${escapeHtml(task.name)}</div>
         <div class="tonal-card-actions">
-          <button type="button" class="tonal-btn compact run-now-btn">Run now</button>
+          <button type="button" class="tonal-btn compact run-now-btn">Run</button>
           ${task.lastSessionId ? '<button type="button" class="text-link-btn view-run-btn">View</button>' : ""}
           <button type="button" class="chip-dismiss-btn del-sched-btn" aria-label="Delete">${SVG.closeXs}</button>
         </div>
       </div>
       <div class="tonal-card-meta">
-        <span>Every ${task.intervalMinutes}m · ${task.interactionMode === "agent" ? "Agent" : "Chat"}</span>
+        <span>${escapeHtml(formatScheduleInterval(task.intervalMinutes))} · ${task.interactionMode === "agent" ? "Task" : "Chat"}</span>
         <span>${escapeHtml(lastInfo)}</span>
       </div>
     `;
@@ -3016,7 +3030,7 @@ function renderSchedulesDrawer() {
         }
       } finally {
         btn.disabled = false;
-        btn.textContent = "Run now";
+        btn.textContent = "Run";
       }
     });
     const viewBtn = card.querySelector(".view-run-btn");
@@ -3057,15 +3071,17 @@ function renderSlashPopover(filterText = "") {
   state.kbActiveIndex = 0;
 
   const combined = [
-    ...(state.shortcuts.custom || []).map((s) => ({ ...s, kindLabel: "Saved" })),
+    ...(state.shortcuts.custom || []).map((s) => ({ ...s, builtin: false, kindLabel: "Saved" })),
     ...(state.shortcuts.builtin || []).map((s) => ({
       ...s,
-      kindLabel: s.interactionMode === "agent" ? "Agent" : "Page",
+      builtin: true,
+      kindLabel: s.interactionMode === "agent" ? "Task" : "Page",
     })),
     ...(state.agySkills || []).map((sk) => ({
       command: sk.name,
       title: sk.name,
       description: sk.description || "",
+      builtin: true,
       isSkill: true,
       kindLabel: "Skill",
     })),
@@ -3088,9 +3104,8 @@ function renderSlashPopover(filterText = "") {
     const row = document.createElement("div");
     row.className = "popover-item";
     row.innerHTML = `
-      <span class="popover-item-icon">${SVG.slashSm}</span>
       <div class="popover-item-main">
-        <div class="popover-item-title">/${escapeHtml(item.command)} <span style="font-weight:400;color:var(--text-muted)">· ${escapeHtml(
+        <div class="popover-item-title"><span class="slash-cmd-code">/${escapeHtml(item.command)}</span><span class="popover-item-kind">${escapeHtml(
       item.kindLabel,
     )}</span></div>
         <div class="popover-item-sub">${escapeHtml(item.description || item.title || "")}</div>
@@ -3219,9 +3234,10 @@ function renderTabsPicker(filterText = "") {
 
     const mainDiv = document.createElement("div");
     mainDiv.className = "popover-item-main";
+    const tabHost = parseHost(t.url || "") || (t.url || "");
     mainDiv.innerHTML = `
-      <div class="popover-item-title">${escapeHtml(t.title || t.url || `Tab ${t.tabId}`)}${isActive ? " · Active" : ""}</div>
-      <div class="popover-item-sub">${escapeHtml(t.url || "")}</div>
+      <div class="popover-item-title">${escapeHtml(t.title || tabHost || `Tab ${t.tabId}`)}${isActive ? '<span class="popover-item-kind">Active</span>' : ""}</div>
+      <div class="popover-item-sub">${escapeHtml(tabHost)}</div>
     `;
 
     row.append(iconSlot, mainDiv);
