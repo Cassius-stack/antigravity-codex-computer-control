@@ -193,41 +193,56 @@ async function sendPopupMessage(payload) {
 function renderStatus(state) {
   if (!state) return;
   const connected = Boolean(state.nativeConnected);
-  bridgePill.classList.toggle("connected", connected);
-  bridgePill.classList.toggle("disconnected", !connected);
-  bridgeStatusText.textContent = connected ? "Live" : "Offline";
+  if (bridgePill) {
+    bridgePill.classList.toggle("connected", connected);
+    bridgePill.classList.toggle("disconnected", !connected);
+  }
+  if (bridgeStatusText) {
+    bridgeStatusText.textContent = connected ? "Live" : "Offline";
+  }
 
   const bName = state.browserName || "Chromium";
-  browserLabel.textContent = `${bName} · Companion Bridge`;
+  if (browserLabel) {
+    browserLabel.textContent = `${bName} · Companion Bridge`;
+  }
 
   const groups = Array.isArray(state.sessionGroups) ? state.sessionGroups : [];
   const attachedCount = Number(state.attachedTabCount || 0);
   const scratchCount = Number(state.scratchTabCount || 0);
-  groupCountEl.textContent = String(groups.length);
-  attachedCountEl.textContent = String(attachedCount);
+  if (groupCountEl) groupCountEl.textContent = String(groups.length);
+  if (attachedCountEl) attachedCountEl.textContent = String(attachedCount);
 
   const perms = state.sitePermissions || {};
   const policy = currentHost ? getPolicyForHost(currentHost, perms) : "allow";
-  popupHostLabel.textContent = currentHost || "Internal tab";
-  for (const btn of popupSitePolicy.querySelectorAll(".seg-opt")) {
-    btn.classList.toggle("active", btn.dataset.policy === policy);
-    btn.disabled = !currentHost || !hasRuntimeMessenger();
+  if (popupHostLabel) {
+    popupHostLabel.textContent = currentHost || "Internal tab";
+  }
+  if (popupSitePolicy) {
+    for (const btn of popupSitePolicy.querySelectorAll(".seg-opt")) {
+      const isActive = btn.dataset.policy === policy;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", isActive ? "true" : "false");
+      btn.disabled = !currentHost || !hasRuntimeMessenger();
+    }
   }
 
-  if (groups.length > 0) {
-    const names = groups.map((g) => `"${g.title || "Antigravity"}" (${g.color || "cyan"})`).join(", ");
-    groupSummaryEl.textContent = `Active group${groups.length > 1 ? "s" : ""}: ${names}`;
-  } else if (attachedCount > 0) {
-    groupSummaryEl.textContent = `${attachedCount} claimed tab${attachedCount > 1 ? "s" : ""} controlled in-place.`;
-  } else if (scratchCount > 0) {
-    groupSummaryEl.textContent = `${scratchCount} agent tab${scratchCount > 1 ? "s" : ""} open (in your control).`;
-  } else if (state.standaloneNotice) {
-    groupSummaryEl.textContent = state.standaloneNotice;
-  } else if (!connected && state.lastNativeError) {
-    groupSummaryEl.textContent = formatBridgeStatusNotice(state.lastNativeError);
-  } else {
-    groupSummaryEl.textContent =
-      "Ready. Agent tabs open quietly in a color-coded Tab Group without stealing focus.";
+  if (groupSummaryEl) {
+    if (groups.length > 0) {
+      const names = groups.map((g) => `"${g.title || "Antigravity"}" (${g.color || "cyan"})`).join(", ");
+      groupSummaryEl.textContent = `Active group${groups.length > 1 ? "s" : ""}: ${names}`;
+    } else if (attachedCount > 0) {
+      groupSummaryEl.textContent = `${attachedCount} claimed tab${attachedCount > 1 ? "s" : ""} controlled in-place.`;
+    } else if (scratchCount > 0) {
+      groupSummaryEl.textContent = `${scratchCount} agent tab${scratchCount > 1 ? "s" : ""} open (in your control).`;
+    } else if (state.standaloneNotice) {
+      groupSummaryEl.textContent = state.standaloneNotice;
+    } else if (!connected && state.lastNativeError) {
+      groupSummaryEl.textContent = formatBridgeStatusNotice(state.lastNativeError);
+    } else {
+      groupSummaryEl.textContent =
+        "Ready. Agent tabs open quietly in a color-coded Tab Group without stealing focus.";
+    }
   }
 }
 
@@ -261,8 +276,9 @@ async function refresh() {
     const prefTheme = settingsRes?.settings?.theme;
     if (prefTheme === "dark" || prefTheme === "light") {
       document.documentElement.dataset.theme = prefTheme;
-    } else {
-      delete document.documentElement.dataset.theme;
+    } else if (prefTheme === "system") {
+      const isLight = globalThis.matchMedia?.("(prefers-color-scheme: light)")?.matches;
+      document.documentElement.dataset.theme = isLight ? "light" : "dark";
     }
     if (resp) {
       renderStatus(resp);

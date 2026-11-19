@@ -32,20 +32,27 @@ const DEFAULT_CHROME_SYSTEM_PROMPT = `You are Antigravity in Chrome, running ins
 - Never attempt to solve or bypass CAPTCHAs or login/2FA walls; if encountered, call browser_manage({ action: "mark_tab", tab_id, status: "handoff" }) and ask the user.`;
 
 const FALLBACK_MODELS = [
-  { modelId: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (Extra High)" },
-  { modelId: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
+  { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+  { modelId: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)" },
+  { modelId: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+  { modelId: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
   { modelId: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" },
   { modelId: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
   { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
   { modelId: "gemini-4-argon-medium", name: "Gemini 4 Argon (Medium)" },
   { modelId: "gemini-4-argon-high", name: "Gemini 4 Argon (High)" },
   { modelId: "gemini-4-argon-low", name: "Gemini 4 Argon (Low)" },
-  { modelId: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
+  { modelId: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
+  { modelId: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (XHigh)" },
+  { modelId: "gemini-4-hydrogen-medium", name: "Gemini 4 Hydrogen (Medium)" },
+  { modelId: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)" },
+  { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+  { modelId: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+  { modelId: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)" },
   { modelId: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
+  { modelId: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
   { modelId: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" },
-  { modelId: "gemini-pro-orchestrator", name: "Gemini Pro Orchestrator" },
-  { modelId: "claude-sonnet-4-6-thinking", name: "Claude Sonnet 4.6 (Thinking)" },
-  { modelId: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+  { modelId: "claude-sonnet-4-6", name: "Claude Sonnet 4.6 (Thinking)" },
   { modelId: "claude-opus-4-6-thinking", name: "Claude Opus 4.6 (Thinking)" },
   { modelId: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
 ];
@@ -71,7 +78,7 @@ function parseCliModelsOutput(stdout) {
     ) {
       continue;
     }
-    const m = /^([a-z0-9][a-z0-9._-]*)(?:\s{2,}(.+?)|\s+\((.+)\)|\s+-\s+(.+))?$/i.exec(line);
+    const m = /^([a-z0-9][a-z0-9._-]*)(?:(?:\t+|\s{2,})(.+?)|\s+\((.+)\)|\s+-\s+(.+))?$/i.exec(line);
     if (m) {
       const id = m[1].trim();
       const label = (m[2] || m[3] || m[4] || id).trim();
@@ -499,6 +506,7 @@ class AcpSidePanelBridge {
     this.cachedCommands = [];
     this.cachedTier = null;
     this.cliModelsFetched = false;
+    this.cliModelsFetchPromise = null;
   }
 
   assertChromeSessionAllowed(sessionId) {
@@ -577,23 +585,29 @@ class AcpSidePanelBridge {
 
   async fetchCliModelsOnce(agyPath) {
     if (this.cliModelsFetched || !agyPath) return;
-    this.cliModelsFetched = true;
-    await new Promise((resolve) => {
+    if (this.cliModelsFetchPromise) return this.cliModelsFetchPromise;
+    this.cliModelsFetchPromise = new Promise((resolve) => {
       execFile(
         agyPath,
         ["models"],
-        { env: { ...process.env, PATH: buildEnrichedPath() }, timeout: 4000 },
+        { env: { ...process.env, PATH: buildEnrichedPath() }, timeout: 10000 },
         (err, stdout) => {
           if (!err && stdout) {
             const parsed = parseCliModelsOutput(stdout);
-            if (parsed.length > 0 && this.cachedModels === FALLBACK_MODELS) {
-              this.cachedModels = parsed;
+            if (parsed.length > 0) {
+              this.cliModelsFetched = true;
+              if (this.cachedModels === FALLBACK_MODELS) {
+                this.cachedModels = parsed;
+              }
             }
           }
           resolve();
         },
       );
+    }).finally(() => {
+      this.cliModelsFetchPromise = null;
     });
+    return this.cliModelsFetchPromise;
   }
 
   async ensureInitialized() {
@@ -916,7 +930,7 @@ class AcpSidePanelBridge {
       await this.sendAcpRpc("session/set_model", { sessionId, modelId }, 10_000).catch(() => {});
       this.currentModelId = modelId;
     }
-    const normThought = ["low", "medium", "high"].includes(String(thoughtLevel || "").toLowerCase())
+    const normThought = ["low", "medium", "high", "xhigh"].includes(String(thoughtLevel || "").toLowerCase())
       ? String(thoughtLevel).toLowerCase()
       : null;
     if (normThought) {
@@ -1152,7 +1166,7 @@ class AcpSidePanelBridge {
         await this.sendAcpRpc("session/set_model", { sessionId: sid, modelId }, 10_000).catch(() => {});
         this.currentModelId = modelId;
       }
-      const normThought = ["low", "medium", "high"].includes(String(thoughtLevel || "").toLowerCase())
+      const normThought = ["low", "medium", "high", "xhigh"].includes(String(thoughtLevel || "").toLowerCase())
         ? String(thoughtLevel).toLowerCase()
         : null;
       if (normThought) {
@@ -1303,7 +1317,7 @@ class AcpSidePanelBridge {
     configId,
     value,
   } = {}) {
-    const normThought = ["low", "medium", "high"].includes(String(thoughtLevel || "").toLowerCase())
+    const normThought = ["low", "medium", "high", "xhigh"].includes(String(thoughtLevel || "").toLowerCase())
       ? String(thoughtLevel).toLowerCase()
       : null;
 

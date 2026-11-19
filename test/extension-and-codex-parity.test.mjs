@@ -2234,7 +2234,7 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
   const popupCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "popup.css"), "utf8");
   const backgroundJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "background.js"), "utf8");
 
-  // Must have New Gemini clean surface canvas, floating 4-corner pill composer, top-left model pill, Element Picker, and light/dark tokens
+  // Must have obsidian + midnight-cobalt Gemini canvas, single-row capsule composer with inline model trigger, floating Chat/Task toggle, Element Picker in + menu, and light/dark tokens
   for (const requiredId of [
     'class="neural-canvas"',
     'id="model-menu-btn"',
@@ -2244,11 +2244,11 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
     'id="dropzone-overlay"',
     'id="page-preview-popover"',
     'id="selection-chip"',
-    'id="approval-cycle-btn"',
+    'id="permission-segmented"',
+    'id="mode-switch-group"',
     'id="recording-bar"',
     'id="element-picker-bar"',
     'id="cancel-element-picker-btn"',
-    'id="pick-element-btn"',
     'id="menu-pick-element-btn"',
     'id="desktop-activity-bar"',
     'id="inline-activity-drawer"',
@@ -2257,6 +2257,8 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
   ]) {
     assert.ok(sidepanelHtml.includes(requiredId), `sidepanel.html missing required element ${requiredId}`);
   }
+  assert.ok(!sidepanelHtml.includes('id="approval-cycle-btn"'), "Duplicate composer #approval-cycle-btn must be removed (approval lives in #model-popover)");
+  assert.ok(!sidepanelHtml.includes('id="pick-element-btn"'), "Duplicate composer #pick-element-btn must be removed (picker lives in + menu)");
 
   // Strict "Devibe" assertions: zero floating neon orbs, zero #6366f1 Tailwind indigo across HTML/CSS
   assert.ok(!sidepanelHtml.includes("neural-orb"), "Floating neon .neural-orb blobs must be removed");
@@ -2264,17 +2266,25 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
   assert.ok(!/#6366f1/i.test(sidepanelCss), "sidepanel.css must not use #6366f1 neon indigo");
   assert.ok(!/#6366f1/i.test(popupCss), "popup.css must not use #6366f1 neon indigo");
   assert.ok(!sidepanelCss.includes(".composer-sheet"), "Legacy bottom-glued .composer-sheet must not exist");
-  assert.match(sidepanelCss, /\.composer-pill-card\s*\{[\s\S]*?border-radius:\s*24px/);
-  assert.match(sidepanelCss, /html\[data-theme="dark"\][\s\S]*?--bg-canvas:\s*#131314/i);
+  assert.match(sidepanelCss, /\.composer-pill-card\s*\{[\s\S]*?border-radius:\s*28px/);
+  assert.match(sidepanelCss, /html\[data-theme="dark"\][\s\S]*?--bg-canvas:\s*#0f1012/i);
   assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--bg-canvas:\s*#ffffff/i);
   assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--composer-bg:\s*#f0f4f9/i);
   assert.ok(popupHtml.includes('id="popup-site-policy"'), "popup.html must expose per-site access governance");
+  assert.match(popupCss, /\.ambient-glow\s*\{[\s\S]*?background:\s*var\(--glow-bg\)/, "popup.css must enable .ambient-glow radial background");
+  assert.doesNotMatch(popupCss, /\.ambient-glow\s*\{[\s\S]*?display:\s*none/, "popup.css must not hide .ambient-glow with display: none");
 
-  // Ensure #model-menu-btn is in .topbar-left (before .composer-pill-card), matching 2025/2026 New Gemini
+  // Ensure #model-menu-btn lives inline INSIDE .composer-pill-card (not topbar) and #mode-switch-group (Chat/Task) floats BELOW .composer-pill-card
+  const composerCardIdx = sidepanelHtml.indexOf('class="composer-pill-card"');
+  const modelMenuBtnIdx = sidepanelHtml.indexOf('id="model-menu-btn"');
+  const modeSwitchIdx = sidepanelHtml.indexOf('id="mode-switch-group"');
   assert.ok(
-    sidepanelHtml.indexOf('id="model-menu-btn"') < sidepanelHtml.indexOf('class="composer-pill-card"'),
-    "Model selector must live in topbar-left above conversation, not inside bottom composer",
+    composerCardIdx > 0 && modelMenuBtnIdx > composerCardIdx && modeSwitchIdx > modelMenuBtnIdx,
+    "Inline #model-menu-btn must live inside .composer-pill-card and #mode-switch-group must float below .composer-pill-card",
   );
+  const modeSwitchSlice = sidepanelHtml.slice(modeSwitchIdx, sidepanelHtml.indexOf("</div>", modeSwitchIdx));
+  assert.match(modeSwitchSlice, />Chat</, "#mode-switch-group must include Chat button");
+  assert.match(modeSwitchSlice, />Task</, "#mode-switch-group must include Task button");
 
   // Trusted Types CSP safety & Pill-Free Shimmer contract in background.js:
   // Zero .innerHTML, zero floating pills/banners, open ShadowRoot GPU perimeter shimmers
@@ -3234,9 +3244,60 @@ test("Real agy models \\r-Spinner 2-Column Parsing, Grouped Model + Reasoning Ef
   assert.ok(sidepanelHtml.includes('id="composer-notice"'), "Composer must include inline notice slot for rejected binary/oversized files");
   assert.ok(sidepanelJs.includes("@Chrome · All open tabs"), "sidepanel.js @ picker must expose Codex in Chrome @Chrome quick target");
 
-  // 2. Verify sidepanel.js Model Family Grouping, Display Formatting (never headless "4 Carbon"), & Binary File Guard
+  // 2. Verify sidepanel.js Model Family Grouping (including XHigh/Extra High, distinct Orchestrators, zero marketing subtitles), Compact Trigger Naming, Tab-Delimited CLI Model Parsing, & Binary File Guard
   {
-    const helpersStart = sidepanelJs.indexOf("const MODEL_FAMILY_SUBTITLES =");
+    assert.ok(!sidepanelJs.includes("MODEL_FAMILY_SUBTITLES"), "Hardcoded MODEL_FAMILY_SUBTITLES marketing copy must be deleted");
+    assert.ok(!sidepanelJs.includes("Pro reasoning & browser control"), "Marketing subtitle slop must not exist in sidepanel.js");
+    assert.ok(!sidepanelJs.includes("model-opt-sub"), "Model popover rows must be clean single-line rows without .model-opt-sub subtitles");
+
+    const nativeHostSrc = fs.readFileSync(path.join(PROJECT_ROOT, "bin", "antigravity-native-host.mjs"), "utf8");
+    const parseCliStart = nativeHostSrc.indexOf("function parseCliModelsOutput(");
+    const parseCliEnd = nativeHostSrc.indexOf("const FALLBACK_MODES =");
+    assert.ok(parseCliStart > 0 && parseCliEnd > parseCliStart, "Could not locate parseCliModelsOutput in bin/antigravity-native-host.mjs");
+    const cliSb = {};
+    vm.runInNewContext(`${nativeHostSrc.slice(parseCliStart, parseCliEnd)}\nglobalThis.parseCliModelsOutput = parseCliModelsOutput;`, cliSb);
+
+    const liveTabDelimitedAgyModels = [
+      "\r\x1b[2K⠋ Fetching available models...\rgemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+      "gemini-4-neon-high\tGemini 4 Neon (High)",
+      "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+      "gemini-4-neon-low\tGemini 4 Neon (Low)",
+      "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (Extra High)",
+      "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)",
+      "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
+      "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+      "gemini-4-carbon-high\tGemini 4 Carbon (High)",
+      "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+      "gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+      "gemini-4-argon-high\tGemini 4 Argon (High)",
+      "gemini-4-argon-medium\tGemini 4 Argon (Medium)",
+      "gemini-4-argon-low\tGemini 4 Argon (Low)",
+      "gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
+      "gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)",
+      "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",
+      "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+      "gemini-pro-orchestrator\tOrchestrator (Carbon)",
+      "gemini-pro-orchestrator-argon\tOrchestrator (Argon)",
+      "claude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)",
+      "claude-opus-4-6-thinking\tClaude Opus 4.6 (Thinking)",
+      "gpt-oss-120b-medium\tGPT-OSS 120B (Medium)",
+    ].join("\n");
+    const parsedLive23 = JSON.parse(JSON.stringify(cliSb.parseCliModelsOutput(liveTabDelimitedAgyModels)));
+    assert.equal(parsedLive23.length, 23, "parseCliModelsOutput must parse all 23 real tab-delimited agy models entries");
+    assert.deepEqual(parsedLive23.find((m) => m.modelId === "gemini-4-neon-xhigh"), {
+      modelId: "gemini-4-neon-xhigh",
+      name: "Gemini 4 Neon (XHigh)",
+    });
+    assert.deepEqual(parsedLive23.find((m) => m.modelId === "gemini-4-hydrogen-xhigh"), {
+      modelId: "gemini-4-hydrogen-xhigh",
+      name: "Gemini 4 Hydrogen (Extra High)",
+    });
+    assert.deepEqual(parsedLive23.find((m) => m.modelId === "gemini-pro-orchestrator-neon"), {
+      modelId: "gemini-pro-orchestrator-neon",
+      name: "Orchestrator (Neon)",
+    });
+
+    const helpersStart = sidepanelJs.indexOf("function parseModelVariantInfo(");
     const helpersEnd = sidepanelJs.indexOf("function renderModelMenu()");
     assert.ok(helpersStart > 0 && helpersEnd > helpersStart, "Could not locate model grouping helpers in sidepanel.js");
 
@@ -3249,9 +3310,48 @@ test("Real agy models \\r-Spinner 2-Column Parsing, Grouped Model + Reasoning Ef
       Uint8Array,
     };
     vm.runInNewContext(
-      `${sidepanelJs.slice(helpersStart, helpersEnd)}\n${sidepanelJs.slice(binStart, binEnd)}\nglobalThis.fns = { buildGroupedModelFamilies, resolveFamilyModelIdForEffort, formatModelDisplayName, isLikelyBinaryFile };`,
+      `${sidepanelJs.slice(helpersStart, helpersEnd)}\n${sidepanelJs.slice(binStart, binEnd)}\nglobalThis.fns = { parseModelVariantInfo, buildGroupedModelFamilies, getFamilySupportedEfforts, resolveFamilyModelIdForEffort, inferEffortFromModelId, formatEffortShortLabel, formatModelDisplayName, formatCompactModelTriggerName, isLikelyBinaryFile };`,
       sb,
     );
+
+    const groupedAll23 = sb.fns.buildGroupedModelFamilies(parsedLive23);
+    assert.equal(
+      groupedAll23.length,
+      11,
+      "23 live models must group cleanly into 11 distinct families (Neon, Hydrogen, Carbon, Argon, 3.8 Flash, 3 Orchestrators, Sonnet 4.6, Opus 4.6, GPT-OSS 120B) with zero duplicate XHigh rows",
+    );
+    const neonFam = groupedAll23.find((f) => f.familyId === "gemini-4-neon");
+    const hydrogenFam = groupedAll23.find((f) => f.familyId === "gemini-4-hydrogen");
+    const carbonFam = groupedAll23.find((f) => f.familyId === "gemini-4-carbon");
+    const argonFam = groupedAll23.find((f) => f.familyId === "gemini-4-argon");
+    const flashFam = groupedAll23.find((f) => f.familyId === "gemini-3.8-flash");
+    const orchNeon = groupedAll23.find((f) => f.familyId === "gemini-pro-orchestrator-neon");
+    const orchCarbon = groupedAll23.find((f) => f.familyId === "gemini-pro-orchestrator");
+    const orchArgon = groupedAll23.find((f) => f.familyId === "gemini-pro-orchestrator-argon");
+    assert.ok(neonFam && hydrogenFam && carbonFam && argonFam && flashFam, "All 5 Gemini families must exist");
+    assert.ok(orchNeon && orchCarbon && orchArgon, "Orchestrator (Neon|Carbon|Argon) must stay 3 distinct families");
+    assert.equal(groupedAll23.filter((f) => /hydrogen/i.test(f.familyId)).length, 1, "Hydrogen XHigh / Extra High must never create a duplicate model row");
+    assert.equal(groupedAll23.filter((f) => /neon/i.test(f.familyId) && !/orchestrator/i.test(f.familyId)).length, 1, "Neon XHigh must never create a duplicate model row");
+    assert.deepEqual(Array.from(sb.fns.getFamilySupportedEfforts(neonFam)), ["low", "medium", "high", "xhigh"]);
+    assert.deepEqual(Array.from(sb.fns.getFamilySupportedEfforts(hydrogenFam)), ["low", "medium", "high", "xhigh"]);
+    assert.deepEqual(Array.from(sb.fns.getFamilySupportedEfforts(carbonFam)), ["low", "medium", "high"]);
+    assert.deepEqual(Array.from(sb.fns.getFamilySupportedEfforts(orchNeon)), [], "Single-variant Orchestrator must hide effort tiers");
+    assert.equal(sb.fns.resolveFamilyModelIdForEffort(neonFam, "xhigh"), "gemini-4-neon-xhigh");
+    assert.equal(sb.fns.resolveFamilyModelIdForEffort(hydrogenFam, "xhigh"), "gemini-4-hydrogen-xhigh");
+    assert.equal(sb.fns.inferEffortFromModelId("gemini-4-hydrogen-xhigh"), "xhigh");
+    assert.equal(sb.fns.formatEffortShortLabel("xhigh"), "XHigh");
+    assert.equal(sb.fns.formatModelDisplayName(orchNeon.name), "Orchestrator (Neon)");
+    assert.equal(sb.fns.formatModelDisplayName(orchCarbon.name), "Orchestrator (Carbon)");
+    assert.equal(sb.fns.formatModelDisplayName(orchArgon.name), "Orchestrator (Argon)");
+
+    // Compact Image-2 inline trigger names (never headless "4 Carbon")
+    assert.equal(sb.fns.formatCompactModelTriggerName(hydrogenFam.name, hydrogenFam.familyId), "Hydrogen");
+    assert.equal(sb.fns.formatCompactModelTriggerName(neonFam.name, neonFam.familyId), "Neon");
+    assert.equal(sb.fns.formatCompactModelTriggerName(carbonFam.name, carbonFam.familyId), "Carbon");
+    assert.equal(sb.fns.formatCompactModelTriggerName(argonFam.name, argonFam.familyId), "Argon");
+    assert.equal(sb.fns.formatCompactModelTriggerName(flashFam.name, flashFam.familyId), "3.8 Flash");
+    assert.equal(sb.fns.formatCompactModelTriggerName("Claude Sonnet 4.6", "claude-sonnet-4-6"), "Sonnet 4.6");
+    assert.equal(sb.fns.formatCompactModelTriggerName(orchNeon.name, orchNeon.familyId), "Orchestrator · Neon");
 
     const grouped = sb.fns.buildGroupedModelFamilies([
       { modelId: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" },
@@ -3265,7 +3365,7 @@ test("Real agy models \\r-Spinner 2-Column Parsing, Grouped Model + Reasoning Ef
     assert.equal(
       sb.fns.formatModelDisplayName(grouped[0].name),
       "Gemini 4 Carbon",
-      "Header pill must preserve 'Gemini 4 Carbon' instead of stripping to '4 Carbon'",
+      "Popover display name must preserve 'Gemini 4 Carbon' instead of stripping to '4 Carbon'",
     );
     assert.equal(sb.fns.resolveFamilyModelIdForEffort(grouped[0], "high"), "gemini-4-carbon-high");
     assert.equal(sb.fns.resolveFamilyModelIdForEffort(grouped[0], "low"), "gemini-4-carbon-low");
@@ -3468,7 +3568,7 @@ rl.on("line", (line) => {
     value: "high",
   });
 
-  // Verify live `sidepanel:setConfig` also forwards `thoughtLevel`
+  // Verify live `sidepanel:setConfig` also forwards `thoughtLevel` (including `xhigh`)
   const cfgRes = await env.sendRuntimeMessage({
     type: "sidepanel:setConfig",
     payload: { sessionId: "sess-thought-1", modelId: "gemini-4-carbon-low", thoughtLevel: "low" },
@@ -3479,6 +3579,18 @@ rl.on("line", (line) => {
     sessionId: "sess-thought-1",
     configId: "thought_level",
     value: "low",
+  });
+
+  const cfgXHighRes = await env.sendRuntimeMessage({
+    type: "sidepanel:setConfig",
+    payload: { sessionId: "sess-thought-1", modelId: "gemini-4-hydrogen-xhigh", thoughtLevel: "xhigh" },
+  });
+  assert.equal(cfgXHighRes.ok, true);
+  const acpLog3 = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
+  assert.deepEqual(acpLog3.setConfigs.at(-1), {
+    sessionId: "sess-thought-1",
+    configId: "thought_level",
+    value: "xhigh",
   });
 
   // Verify navigating an active Element Picker tab to a non-injectable URL (`chrome://settings`) auto-resets pickerState!
@@ -3512,16 +3624,36 @@ test("Hierarchical Subdomain Site Governance, Standalone-Safe Popup Runtime, and
   assert.doesNotMatch(
     topbarSlice,
     /id="workspace-mini-tag"/,
-    "Topbar #model-menu-btn must not embed #workspace-mini-tag inline where it truncates model names at 360px",
+    "Topbar must not embed #workspace-mini-tag inline",
   );
-  const modelPopoverSlice = spHtml.slice(
-    spHtml.indexOf('id="model-popover"'),
-    spHtml.indexOf('id="settings-popover"'),
+  assert.doesNotMatch(
+    topbarSlice,
+    /id="model-menu-btn"/,
+    "Topbar must not house #model-menu-btn (it lives inline inside .composer-pill-card)",
   );
+  const modelPopoverStart = spHtml.indexOf('id="model-popover"');
+  const modelPopoverEnd = spHtml.indexOf('id="page-preview-popover"', modelPopoverStart);
+  assert.ok(modelPopoverStart > 0 && modelPopoverEnd > modelPopoverStart, "Could not locate #model-popover block in sidepanel.html");
+  const modelPopoverSlice = spHtml.slice(modelPopoverStart, modelPopoverEnd);
   assert.match(
     modelPopoverSlice,
     /id="popover-workspace-row"[\s\S]*?id="workspace-mini-tag"/,
     "Active workspace badge must live cleanly inside #model-popover",
+  );
+  assert.doesNotMatch(
+    modelPopoverSlice,
+    /id="header-title"/,
+    "#model-popover must omit stray truncated #header-title thread badge",
+  );
+  assert.doesNotMatch(
+    spHtml,
+    /id="header-title"/,
+    "sidepanel.html must omit #header-title badge completely",
+  );
+  assert.match(
+    modelPopoverSlice,
+    /data-thought-level="xhigh"/,
+    "#model-popover reasoning effort bar must support XHigh",
   );
   assert.match(
     spCss,
@@ -3539,7 +3671,14 @@ test("Hierarchical Subdomain Site Governance, Standalone-Safe Popup Runtime, and
         textContent: "",
         disabled: false,
         dataset: opts.dataset || {},
+        attrs: {},
         listeners: {},
+        setAttribute(k, v) {
+          this.attrs[k] = String(v);
+        },
+        getAttribute(k) {
+          return this.attrs[k] ?? null;
+        },
         classList: {
           add: (...cs) => cs.forEach((c) => classes.add(c)),
           remove: (...cs) => cs.forEach((c) => classes.delete(c)),
@@ -4952,7 +5091,7 @@ test("Side Panel UI Contract (2g): renderSlashPopover filter-before-slice, resto
 
   const uiSnippet = [
     extractFnRange("function escapeHtml(", "function formatInlineMarkdown("),
-    extractFnRange("function updateRunningUI(", "const MODEL_FAMILY_SUBTITLES ="),
+    extractFnRange("function updateRunningUI(", "function parseModelVariantInfo("),
     extractFnRange("function createAssistantTurnDOM(", "function parseToolArguments("),
     extractFnRange("function renderPermissionRequestCard(", "function renderSiteAccessConfirmationCard("),
     extractFnRange("function handleIncomingAgentEvent(", "async function stopRunningPrompt("),
@@ -5051,6 +5190,11 @@ test("Side Panel UI Contract (2g): renderSlashPopover filter-before-slice, resto
   });
   assert.equal(streamingRefs.thoughtToggleBtn.classList.contains("is-streaming"), true, "agent_thought_chunk must keep .is-streaming active");
   assert.equal(streamingRefs.thoughtLabel.textContent, "Thinking…");
+  assert.equal(
+    streamingRefs.mdBody.innerHTML.includes("streaming-placeholder"),
+    false,
+    "agent_thought_chunk must clear redundant mdBody .streaming-placeholder so Thinking… never appears twice",
+  );
 
   spVm.__spApi.handleIncomingAgentEvent({
     event: "session_update",
@@ -5070,6 +5214,11 @@ test("Side Panel UI Contract (2g): renderSlashPopover filter-before-slice, resto
     streaming: true,
   });
   assert.equal(thoughtOnlyRefs.thoughtToggleBtn.classList.contains("is-streaming"), true);
+  assert.equal(
+    thoughtOnlyRefs.mdBody.innerHTML.includes("streaming-placeholder"),
+    false,
+    "Streaming turn created with existing thoughts must not duplicate Thinking… in mdBody",
+  );
   spVm.__spApi.finalizeAssistantTurnDOM(thoughtOnlyRefs);
   assert.equal(
     thoughtOnlyRefs.thoughtToggleBtn.classList.contains("is-streaming"),

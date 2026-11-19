@@ -15,16 +15,32 @@ const state = {
   interactionMode: "chat", // "chat" | "agent"
   permissionMode: "auto", // "auto" | "ask" | "full"
   modelId: "gemini-4-carbon-medium",
-  thoughtLevel: "medium", // "low" | "medium" | "high"
+  thoughtLevel: "medium", // "low" | "medium" | "high" | "xhigh"
   userSelectedModel: false,
   models: [
+    { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+    { modelId: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)" },
+    { modelId: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+    { modelId: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
     { modelId: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" },
     { modelId: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
     { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
     { modelId: "gemini-4-argon-medium", name: "Gemini 4 Argon (Medium)" },
+    { modelId: "gemini-4-argon-high", name: "Gemini 4 Argon (High)" },
+    { modelId: "gemini-4-argon-low", name: "Gemini 4 Argon (Low)" },
+    { modelId: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
+    { modelId: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (XHigh)" },
+    { modelId: "gemini-4-hydrogen-medium", name: "Gemini 4 Hydrogen (Medium)" },
+    { modelId: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)" },
+    { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+    { modelId: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+    { modelId: "gemini-pro-orchestrator-argon", name: "Orchestrator (Argon)" },
+    { modelId: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
     { modelId: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
-    { modelId: "claude-sonnet-4-6-thinking", name: "Claude Sonnet 4.6 (Thinking)" },
+    { modelId: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" },
+    { modelId: "claude-sonnet-4-6", name: "Claude Sonnet 4.6 (Thinking)" },
     { modelId: "claude-opus-4-6-thinking", name: "Claude Opus 4.6 (Thinking)" },
+    { modelId: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
   ],
   running: false,
   activeRequestId: null,
@@ -74,9 +90,9 @@ const state = {
 const SVG = {
   sparkle: `<svg viewBox="0 0 32 32" width="21" height="21" aria-hidden="true"><use href="#gemini-spark-4c"/></svg>`,
   chevronDown: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M5.5 7.75L10 12.25l4.5-4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  check: `<svg class="model-option-check" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4.2 10.5l3.8 3.8 7.8-8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  check: `<svg class="model-option-check" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4.2 10.5l3.8 3.8 7.8-8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   spinner: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 3a7 7 0 1 1-4.95 2.05" stroke-linecap="round"/></svg>`,
-  checkSmall: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><path d="M4.5 10.5l3.6 3.6 7.4-7.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  checkSmall: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 10.5l3.6 3.6 7.4-7.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   alertSmall: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6.5v4M10 13.5h.01" stroke-linecap="round"/></svg>`,
   closeXs: `<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.85" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke-linecap="round"/></svg>`,
   globeXs: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M3 10h14M10 2.8c2 2 3.1 4.5 3.1 7.2S12 15.2 10 17.2c-2-2-3.1-4.5-3.1-7.2S8 4.8 10 2.8Z"/></svg>`,
@@ -84,10 +100,10 @@ const SVG = {
   fileXs: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M6 3.5h5.5L15.5 7.5v9a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 6 3.5Z"/><path d="M11.2 3.5v4.2h4.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   quoteXs: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 7.5h4v4H6.5L5 14M11 7.5h4v4h-2.5L11 14" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   targetXs: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="5.5"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2" stroke-linecap="round"/></svg>`,
-  copySm: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="6.8" y="6.8" width="9.4" height="9.4" rx="2"/><path d="M4.2 12.8V5.2a1.8 1.8 0 0 1 1.8-1.8h7.6" stroke-linecap="round"/></svg>`,
-  retrySm: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M15.8 7.5A6 6 0 1 0 16 12.2M16 4v3.8h-3.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  openExtSm: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M11.5 4.5h4v4M15.5 4.5L8.5 11.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 5.5H5.8A1.8 1.8 0 0 0 4 7.3v6.9A1.8 1.8 0 0 0 5.8 16h6.9a1.8 1.8 0 0 0 1.8-1.8V11" stroke-linecap="round"/></svg>`,
-  slashSm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" aria-hidden="true"><path d="M12.5 4L7.5 16" stroke-linecap="round"/></svg>`,
+  copySm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="6.8" y="6.8" width="9.4" height="9.4" rx="2"/><path d="M4.2 12.8V5.2a1.8 1.8 0 0 1 1.8-1.8h7.6" stroke-linecap="round"/></svg>`,
+  retrySm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M15.8 7.5A6 6 0 1 0 16 12.2M16 4v3.8h-3.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  openExtSm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M11.5 4.5h4v4M15.5 4.5L8.5 11.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 5.5H5.8A1.8 1.8 0 0 0 4 7.3v6.9A1.8 1.8 0 0 0 5.8 16h6.9a1.8 1.8 0 0 0 1.8-1.8V11" stroke-linecap="round"/></svg>`,
+  slashSm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12.5 4L7.5 16" stroke-linecap="round"/></svg>`,
 };
 
 // DOM References
@@ -109,11 +125,12 @@ const settingsWorkspaceDotEl = document.getElementById("settings-workspace-dot")
 const newChatBtn = document.getElementById("new-chat-btn");
 
 const modelPopover = document.getElementById("model-popover");
-const modelOptionsListEl = document.getElementById("model-options-list");
+const modelOptionsListEl = document.getElementById("model-options-list") || document.getElementById("model-list");
+const thoughtLevelSectionEl = document.getElementById("thought-level-section");
 const thoughtLevelSegmentedEl = document.getElementById("thought-level-segmented");
 const permissionSegmentedEl = document.getElementById("permission-segmented");
 const popoverWorkspaceRowEl = document.getElementById("popover-workspace-row");
-const bridgeReconnectRow = document.getElementById("bridge-reconnect-row");
+const bridgeReconnectRow = document.getElementById("bridge-reconnect-row") || document.getElementById("popover-bridge-row");
 const bridgeLabelEl = document.getElementById("bridge-label");
 const bridgeStatusBtn = document.getElementById("bridge-status-btn");
 
@@ -178,9 +195,9 @@ const drawerClearActivityBtn = document.getElementById("drawer-clear-activity-bt
 const drawerActivityListEl = document.getElementById("drawer-activity-list");
 
 const chatViewport = document.getElementById("chat-viewport");
-const welcomeStateEl = document.getElementById("welcome-state");
+const welcomeStateEl = document.getElementById("welcome-state") || document.getElementById("welcome-view");
 const greetingHeadlineEl = document.getElementById("greeting-headline");
-const quickGridEl = document.getElementById("quick-grid");
+const quickGridEl = document.getElementById("welcome-suggestions") || document.getElementById("quick-grid");
 const messagesListEl = document.getElementById("messages-list");
 
 const fileInput = document.getElementById("file-input");
@@ -226,8 +243,8 @@ const activeTabGlobeEl = document.getElementById("active-tab-globe");
 const activeTabTitleEl = document.getElementById("active-tab-title");
 const activeTabPolicyDotEl = document.getElementById("active-tab-policy-dot");
 const activeTabPolicyTagEl = document.getElementById("active-tab-policy-tag");
-const unshareActiveTabBtn = document.getElementById("unshare-active-tab-btn");
-const reshareActiveTabBtn = document.getElementById("reshare-active-tab-btn");
+const unshareActiveTabBtn = document.getElementById("unshare-active-tab-btn") || document.getElementById("detach-tab-btn");
+const reshareActiveTabBtn = document.getElementById("reshare-active-tab-btn") || document.getElementById("reshare-page-btn");
 
 const selectionChipEl = document.getElementById("selection-chip");
 const selectionChipTextEl = document.getElementById("selection-chip-text");
@@ -250,9 +267,9 @@ let dragDepth = 0;
 let speechRecognition = null;
 let isListeningVoice = false;
 
-activeTabFaviconEl.addEventListener("error", () => {
+activeTabFaviconEl?.addEventListener("error", () => {
   activeTabFaviconEl.classList.add("hidden");
-  activeTabGlobeEl.classList.remove("hidden");
+  activeTabGlobeEl?.classList.remove("hidden");
 });
 
 const MULTI_PART_PUBLIC_SUFFIXES = new Set([
@@ -426,6 +443,7 @@ window.matchMedia?.("(prefers-color-scheme: light)")?.addEventListener?.("change
 });
 
 function updateGreetingByTime() {
+  if (!greetingHeadlineEl) return;
   const hr = new Date().getHours();
   if (hr >= 5 && hr < 12) {
     greetingHeadlineEl.textContent = "Good morning";
@@ -636,7 +654,58 @@ function closeAllPopovers() {
   tabsPopover.classList.add("hidden");
 }
 
+function updateEmptyState() {
+  const isEmpty = !messagesListEl || messagesListEl.children.length === 0;
+  appShellEl?.classList.toggle("is-empty", isEmpty);
+  welcomeStateEl?.classList.toggle("hidden", !isEmpty);
+  quickGridEl?.classList.toggle("hidden", !isEmpty);
+}
+
+function syncComposerTextareaLayout() {
+  if (!promptInput) return;
+  const val = promptInput.value || "";
+  if (!val) {
+    promptInput.style.height = "auto";
+    composerCard?.classList.remove("is-multiline");
+    return;
+  }
+  const hasNewline = val.includes("\n");
+  const wasMultiline = Boolean(composerCard?.classList.contains("is-multiline"));
+  promptInput.style.height = "auto";
+  let scrollH = promptInput.scrollHeight || 0;
+
+  if (hasNewline || scrollH > 36) {
+    composerCard?.classList.add("is-multiline");
+    if (!wasMultiline) {
+      promptInput.style.height = "auto";
+      scrollH = promptInput.scrollHeight || 0;
+    }
+  } else if (wasMultiline) {
+    composerCard?.classList.remove("is-multiline");
+    promptInput.style.height = "auto";
+    const singleRowH = promptInput.scrollHeight || 0;
+    if (singleRowH > 36) {
+      composerCard?.classList.add("is-multiline");
+      promptInput.style.height = "auto";
+      scrollH = promptInput.scrollHeight || 0;
+    } else {
+      scrollH = singleRowH;
+    }
+  }
+
+  if (scrollH > 0) {
+    promptInput.style.height = `${Math.min(148, scrollH)}px`;
+  }
+}
+
 function syncSendButtonState() {
+  const hasContent =
+    promptInput.value.trim().length > 0 ||
+    state.attachedFiles.length > 0 ||
+    state.pickedElements.length > 0 ||
+    Boolean(state.screenshot);
+  composerCard?.classList.toggle("has-draft", hasContent);
+  composerCard?.classList.toggle("is-streaming", state.running);
   if (state.running) {
     sendBtn.disabled = false;
     sendBtn.classList.add("running");
@@ -644,40 +713,41 @@ function syncSendButtonState() {
     stopIcon.classList.remove("hidden");
     sendBtn.title = "Stop response";
     sendBtn.setAttribute("aria-label", "Stop response");
-    thinkingWave.classList.remove("hidden");
+    thinkingWave?.classList.remove("hidden");
   } else {
-    const hasContent =
-      promptInput.value.trim().length > 0 ||
-      state.attachedFiles.length > 0 ||
-      state.pickedElements.length > 0 ||
-      Boolean(state.screenshot);
     sendBtn.disabled = !hasContent;
     sendBtn.classList.remove("running");
     sendIcon.classList.remove("hidden");
     stopIcon.classList.add("hidden");
     sendBtn.title = "Send";
     sendBtn.setAttribute("aria-label", "Send");
-    thinkingWave.classList.add("hidden");
+    thinkingWave?.classList.add("hidden");
   }
 }
 
 function updateModeUI() {
   const isAgent = state.interactionMode === "agent";
-  modeChatBtn.classList.toggle("active", !isAgent);
-  agentModeToggle.classList.toggle("active", isAgent);
-  composerCard.classList.toggle("agent-mode-active", isAgent);
-  promptInput.placeholder = isAgent
-    ? "Tell Antigravity what to do in this browser…"
-    : "Ask Antigravity or type @tab, /shortcut…";
+  modeChatBtn?.classList.toggle("active", !isAgent);
+  agentModeToggle?.classList.toggle("active", isAgent);
+  composerCard?.classList.toggle("agent-mode-active", isAgent);
+  if (promptInput) {
+    promptInput.placeholder = isAgent ? "Tell Antigravity what to do…" : "Ask Antigravity";
+  }
 }
 
 function updateApprovalUI() {
   const perm = ["auto", "ask", "full"].includes(state.permissionMode) ? state.permissionMode : "auto";
   state.permissionMode = perm;
-  approvalCycleBtn.dataset.perm = perm;
-  approvalInlineLabel.textContent = perm === "full" ? "Full" : perm === "ask" ? "Ask" : "Auto";
-  for (const seg of permissionSegmentedEl.querySelectorAll(".seg-btn")) {
-    seg.classList.toggle("active", seg.dataset.perm === perm);
+  if (approvalCycleBtn) {
+    approvalCycleBtn.dataset.perm = perm;
+  }
+  if (approvalInlineLabel) {
+    approvalInlineLabel.textContent = perm === "full" ? "Full" : perm === "ask" ? "Ask" : "Auto";
+  }
+  if (permissionSegmentedEl) {
+    for (const seg of permissionSegmentedEl.querySelectorAll(".seg-btn")) {
+      seg.classList.toggle("active", seg.dataset.perm === perm);
+    }
   }
 }
 
@@ -706,26 +776,25 @@ function updateRunningUI(running) {
   syncSendButtonState();
 }
 
-const MODEL_FAMILY_SUBTITLES = {
-  "gemini-4-carbon": "Pro reasoning & browser control",
-  "gemini-4-argon": "Deep research & complex coding",
-  "gemini-3.8-flash": "Fast multimodal responses",
-  "claude-sonnet-4-6": "Balanced coding & analysis",
-  "claude-opus-4-6": "Frontier deep reasoning",
-  "gpt-oss-120b": "Open-weight reasoning",
-};
-
 function parseModelVariantInfo(modelObj) {
   const id = String(modelObj?.modelId || "").trim();
   const rawName = String(modelObj?.name || id).trim();
-  const suffixMatch = /^(.*)-(low|medium|high|thinking)$/i.exec(id);
+  const normalizeEffort = (raw) => {
+    const k = String(raw || "").trim().toLowerCase();
+    if (k === "extra high" || k === "extra-high" || k === "extrahigh" || k === "xhigh") return "xhigh";
+    if (k === "med" || k === "medium") return "medium";
+    if (k === "high" || k === "low" || k === "thinking") return k;
+    return "";
+  };
+  const suffixMatch = /^(.*)-(xhigh|high|medium|low|thinking)$/i.exec(id);
   const familyId = suffixMatch ? suffixMatch[1] : id;
-  let variantKey = suffixMatch ? suffixMatch[2].toLowerCase() : "";
+  let variantKey = suffixMatch ? normalizeEffort(suffixMatch[2]) : "";
+  const effortParenRe = /\s*\((extra[\s-]?high|xhigh|high|medium|med|low|thinking)\)\s*$/i;
   if (!variantKey) {
-    const parenMatch = /\((low|medium|high|thinking)\)\s*$/i.exec(rawName);
-    if (parenMatch) variantKey = parenMatch[1].toLowerCase();
+    const parenMatch = effortParenRe.exec(rawName);
+    if (parenMatch) variantKey = normalizeEffort(parenMatch[1]);
   }
-  const familyName = rawName.replace(/\s*\((low|medium|high|thinking)\)\s*$/i, "").trim() || familyId;
+  const familyName = rawName.replace(effortParenRe, "").trim() || familyId;
   return { id, rawName, familyId, familyName, variantKey };
 }
 
@@ -739,7 +808,6 @@ function buildGroupedModelFamilies(modelsList) {
       fam = {
         familyId: info.familyId,
         name: info.familyName,
-        subtitle: MODEL_FAMILY_SUBTITLES[info.familyId] || "",
         defaultModelId: info.id,
         variants: {},
         modelIds: new Set(),
@@ -754,20 +822,36 @@ function buildGroupedModelFamilies(modelsList) {
     }
     if (info.variantKey === "medium") {
       fam.defaultModelId = info.id;
+    } else if (info.variantKey === "high" && !fam.variants.medium) {
+      fam.defaultModelId = info.id;
     }
   }
   return Array.from(map.values());
 }
 
+function getFamilySupportedEfforts(fam) {
+  if (!fam || !fam.variants) return [];
+  const tiers = ["low", "medium", "high", "xhigh"].filter((t) => Boolean(fam.variants[t]));
+  if (tiers.length >= 2) return tiers;
+  if (fam.variants.base && fam.variants.thinking) {
+    return ["low", "high"];
+  }
+  return [];
+}
+
 function resolveFamilyModelIdForEffort(fam, effort) {
   if (!fam) return state.modelId;
-  const eff = ["low", "medium", "high"].includes(effort) ? effort : "medium";
+  const eff = ["low", "medium", "high", "xhigh"].includes(effort) ? effort : "medium";
   if (fam.variants[eff]) return fam.variants[eff];
+  if (eff === "xhigh" && fam.variants.high) return fam.variants.high;
   if (eff === "low" && fam.variants.base) return fam.variants.base;
-  if ((eff === "medium" || eff === "high") && fam.variants.thinking) return fam.variants.thinking;
+  if ((eff === "medium" || eff === "high" || eff === "xhigh") && fam.variants.thinking) {
+    return fam.variants.thinking;
+  }
   return (
     fam.variants.medium ||
     fam.variants.high ||
+    fam.variants.xhigh ||
     fam.variants.thinking ||
     fam.variants.base ||
     fam.variants.low ||
@@ -776,20 +860,67 @@ function resolveFamilyModelIdForEffort(fam, effort) {
 }
 
 function inferEffortFromModelId(modelId, fallback = "medium") {
-  const m = /-(low|medium|high|thinking)$/i.exec(String(modelId || ""));
+  const m = /-(xhigh|high|medium|low|thinking)$/i.exec(String(modelId || ""));
   if (!m) return fallback;
   const v = m[1].toLowerCase();
-  if (v === "thinking") return fallback === "low" ? "medium" : fallback;
+  if (v === "thinking") return fallback === "low" ? "high" : fallback;
   return v;
+}
+
+function formatEffortShortLabel(effort) {
+  switch (String(effort || "").toLowerCase()) {
+    case "low":
+      return "Low";
+    case "medium":
+      return "Med";
+    case "high":
+      return "High";
+    case "xhigh":
+      return "XHigh";
+    default:
+      return "";
+  }
 }
 
 function formatModelDisplayName(rawName) {
   const cleaned = String(rawName || "Gemini 4 Carbon")
-    .replace(/\s*\(.*?\)\s*/g, "")
+    .replace(/\s*\((extra[\s-]?high|xhigh|high|medium|med|low|thinking)\)\s*$/i, "")
     .replace(/^(?:Google|Anthropic|OpenAI)\s+/i, "")
-    .replace(/^Claude\s+/i, "")
     .trim();
   return cleaned || "Gemini 4 Carbon";
+}
+
+function formatCompactModelTriggerName(rawName, familyId = "") {
+  const full = formatModelDisplayName(rawName);
+  const fid = String(familyId || "").trim().toLowerCase();
+
+  const orchMatch = /^(?:Gemini\s+Pro\s+)?Orchestrator\s*\(([^)]+)\)$/i.exec(full);
+  if (orchMatch) {
+    return `Orchestrator · ${orchMatch[1].trim()}`;
+  }
+  if (/^Gemini\s+Pro\s+Orchestrator$/i.test(full)) {
+    return "Orchestrator";
+  }
+  if (/^gemini-pro-orchestrator-(.+)$/i.test(fid)) {
+    const suffix = fid.replace(/^gemini-pro-orchestrator-/i, "");
+    return `Orchestrator · ${suffix.charAt(0).toUpperCase()}${suffix.slice(1)}`;
+  }
+
+  const verMatch = /^Gemini\s+(\d+(?:\.\d+)?)\s+(Flash|Pro|Ultra|Nano)(?:\s+(.*))?$/i.exec(full);
+  if (verMatch) {
+    return `${verMatch[1]} ${verMatch[2]}${verMatch[3] ? ` ${verMatch[3]}` : ""}`.trim();
+  }
+
+  const geminiNamedMatch = /^Gemini\s+\d+(?:\.\d+)?\s+([A-Za-z][A-Za-z0-9.\s-]*)$/i.exec(full);
+  if (geminiNamedMatch) {
+    return geminiNamedMatch[1].trim();
+  }
+
+  if (/^Claude\s+/i.test(full)) {
+    return full.replace(/^Claude\s+/i, "").trim();
+  }
+
+  return full;
 }
 
 function renderModelMenu() {
@@ -799,53 +930,91 @@ function renderModelMenu() {
     families[0] || {
       familyId: "gemini-4-carbon",
       name: "Gemini 4 Carbon",
-      subtitle: MODEL_FAMILY_SUBTITLES["gemini-4-carbon"],
       defaultModelId: state.modelId,
       variants: { medium: state.modelId },
       modelIds: new Set([state.modelId]),
     };
 
-  state.thoughtLevel = inferEffortFromModelId(state.modelId, state.thoughtLevel || "medium");
-  modelCurrentLabelEl.textContent = formatModelDisplayName(activeFamily.name);
+  const supportedEfforts = getFamilySupportedEfforts(activeFamily);
+  const explicitModelEffort = inferEffortFromModelId(state.modelId, "");
+  if (supportedEfforts.length > 0) {
+    const inferred = inferEffortFromModelId(state.modelId, state.thoughtLevel || "medium");
+    state.thoughtLevel = supportedEfforts.includes(inferred)
+      ? inferred
+      : supportedEfforts.includes(state.thoughtLevel)
+        ? state.thoughtLevel
+        : supportedEfforts[Math.min(1, supportedEfforts.length - 1)];
+  } else if (["low", "medium", "high", "xhigh"].includes(explicitModelEffort)) {
+    state.thoughtLevel = explicitModelEffort;
+  }
+
+  if (modelCurrentLabelEl) {
+    modelCurrentLabelEl.textContent = formatCompactModelTriggerName(activeFamily.name, activeFamily.familyId);
+  }
   if (modelEffortTagEl) {
-    modelEffortTagEl.textContent =
-      state.thoughtLevel === "high" ? "High" : state.thoughtLevel === "low" ? "Low" : "Med";
+    const effortLabel =
+      supportedEfforts.length > 0
+        ? formatEffortShortLabel(state.thoughtLevel)
+        : formatEffortShortLabel(explicitModelEffort);
+    modelEffortTagEl.textContent = effortLabel;
+    modelEffortTagEl.classList.toggle("hidden", !effortLabel);
   }
-  headerTitleEl.textContent = state.sessionTitle || "New thread";
+  if (headerTitleEl) {
+    headerTitleEl.textContent = state.sessionTitle || "New thread";
+  }
 
-  modelOptionsListEl.innerHTML = "";
-  for (const fam of families) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    const selected = fam.familyId === activeFamily.familyId;
-    btn.className = `model-option-btn${selected ? " selected" : ""}`;
-    btn.innerHTML = `
-      <span class="model-opt-copy">
-        <span class="model-opt-name">${escapeHtml(fam.name)}</span>
-        ${fam.subtitle ? `<span class="model-opt-sub">${escapeHtml(fam.subtitle)}</span>` : ""}
-      </span>
-      ${SVG.check}
-    `;
-    btn.addEventListener("click", () => {
-      state.userSelectedModel = true;
-      state.modelId = resolveFamilyModelIdForEffort(fam, state.thoughtLevel);
-      renderModelMenu();
-      closeAllPopovers();
-      sendRuntimeMessage({
-        type: "sidepanel:setConfig",
-        payload: {
-          sessionId: state.currentSessionId || null,
-          modelId: state.modelId,
-          thoughtLevel: state.thoughtLevel,
-        },
+  if (modelOptionsListEl) {
+    modelOptionsListEl.innerHTML = "";
+    for (const fam of families) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const selected = fam.familyId === activeFamily.familyId;
+      btn.className = `model-option-btn${selected ? " selected" : ""}`;
+      btn.setAttribute("role", "menuitemradio");
+      btn.setAttribute("aria-checked", selected ? "true" : "false");
+      btn.innerHTML = `<span class="model-opt-name">${escapeHtml(formatModelDisplayName(fam.name))}</span>${SVG.check}`;
+      btn.addEventListener("click", () => {
+        state.userSelectedModel = true;
+        const nextModelId = resolveFamilyModelIdForEffort(fam, state.thoughtLevel);
+        state.modelId = nextModelId;
+        const nextSupported = getFamilySupportedEfforts(fam);
+        if (nextSupported.length > 0) {
+          const nextEff = inferEffortFromModelId(nextModelId, state.thoughtLevel || "medium");
+          if (nextSupported.includes(nextEff)) {
+            state.thoughtLevel = nextEff;
+          }
+        }
+        renderModelMenu();
+        closeAllPopovers();
+        sendRuntimeMessage({
+          type: "sidepanel:setConfig",
+          payload: {
+            sessionId: state.currentSessionId || null,
+            modelId: state.modelId,
+            thoughtLevel: state.thoughtLevel,
+          },
+        });
       });
-    });
-    modelOptionsListEl.appendChild(btn);
+      modelOptionsListEl.appendChild(btn);
+    }
   }
 
+  if (thoughtLevelSectionEl) {
+    thoughtLevelSectionEl.classList.toggle("hidden", supportedEfforts.length === 0);
+  }
   if (thoughtLevelSegmentedEl) {
-    for (const seg of thoughtLevelSegmentedEl.querySelectorAll(".seg-btn")) {
-      seg.classList.toggle("active", seg.dataset.thought === state.thoughtLevel);
+    thoughtLevelSegmentedEl.innerHTML = "";
+    for (const tier of supportedEfforts) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isActive = tier === state.thoughtLevel;
+      btn.className = `seg-btn${isActive ? " active" : ""}`;
+      btn.dataset.thoughtLevel = tier;
+      btn.dataset.thought = tier;
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", isActive ? "true" : "false");
+      btn.textContent = formatEffortShortLabel(tier);
+      thoughtLevelSegmentedEl.appendChild(btn);
     }
   }
 
@@ -917,7 +1086,7 @@ function renderPickerUI(picker = state.picker) {
   state.picker = picker || { active: false, tabId: null };
   const isActive = Boolean(state.picker.active);
   elementPickerBar.classList.toggle("hidden", !isActive);
-  pickElementBtn.classList.toggle("active", isActive);
+  pickElementBtn?.classList.toggle("active", isActive);
 }
 
 function renderActivityStreamUI() {
@@ -1042,9 +1211,9 @@ function populateAgentCatalog(agentStatus) {
   if (
     !state.userSelectedModel &&
     agentStatus.currentThoughtLevel &&
-    ["low", "medium", "high"].includes(agentStatus.currentThoughtLevel)
+    ["low", "medium", "high", "xhigh"].includes(String(agentStatus.currentThoughtLevel).toLowerCase())
   ) {
-    state.thoughtLevel = agentStatus.currentThoughtLevel;
+    state.thoughtLevel = String(agentStatus.currentThoughtLevel).toLowerCase();
     const families = buildGroupedModelFamilies(state.models);
     const activeFamily = families.find((f) => f.modelIds.has(state.modelId)) || families[0];
     if (activeFamily) {
@@ -1453,7 +1622,7 @@ async function handleFilesAdded(fileList) {
 }
 
 function appendUserMessageDOM(text, attachments = []) {
-  welcomeStateEl.classList.add("hidden");
+  welcomeStateEl?.classList.add("hidden");
   const turnWrap = document.createElement("div");
   turnWrap.className = "user-turn-wrap";
 
@@ -1488,6 +1657,7 @@ function appendUserMessageDOM(text, attachments = []) {
 
   turnWrap.appendChild(bubble);
   messagesListEl.appendChild(turnWrap);
+  updateEmptyState();
   scrollToBottom(true);
 }
 
@@ -1498,7 +1668,7 @@ function createAssistantTurnDOM({
   userPromptForShortcut = "",
   streaming = false,
 } = {}) {
-  welcomeStateEl.classList.add("hidden");
+  welcomeStateEl?.classList.add("hidden");
   const container = document.createElement("div");
   container.className = "msg-assistant";
 
@@ -1623,10 +1793,12 @@ function createAssistantTurnDOM({
 
   const mdBody = document.createElement("div");
   mdBody.className = "md-body";
+  if (streaming) {
+    container.dataset.streaming = "1";
+  }
   if (text) {
     mdBody.innerHTML = renderMarkdownSafe(text);
-  } else if (streaming) {
-    container.dataset.streaming = "1";
+  } else if (streaming && !thoughts && (!Array.isArray(toolCalls) || toolCalls.length === 0)) {
     mdBody.innerHTML = `<span class="streaming-placeholder">Thinking…</span>`;
   }
 
@@ -1636,12 +1808,16 @@ function createAssistantTurnDOM({
   const copyTurnBtn = document.createElement("button");
   copyTurnBtn.type = "button";
   copyTurnBtn.className = "turn-action-btn";
-  copyTurnBtn.innerHTML = `${SVG.copySm}<span>Copy</span>`;
+  copyTurnBtn.title = "Copy response";
+  copyTurnBtn.setAttribute("aria-label", "Copy response");
+  copyTurnBtn.innerHTML = SVG.copySm;
 
   const retryTurnBtn = document.createElement("button");
   retryTurnBtn.type = "button";
   retryTurnBtn.className = "turn-action-btn";
-  retryTurnBtn.innerHTML = `${SVG.retrySm}<span>Retry</span>`;
+  retryTurnBtn.title = "Retry";
+  retryTurnBtn.setAttribute("aria-label", "Retry");
+  retryTurnBtn.innerHTML = SVG.retrySm;
   retryTurnBtn.addEventListener("click", () => {
     if (!state.running && userPromptForShortcut) {
       sendPromptNow(userPromptForShortcut);
@@ -1651,7 +1827,9 @@ function createAssistantTurnDOM({
   const saveSkillBtn = document.createElement("button");
   saveSkillBtn.type = "button";
   saveSkillBtn.className = "turn-action-btn";
-  saveSkillBtn.innerHTML = `${SVG.slashSm}<span>Save /skill</span>`;
+  saveSkillBtn.title = "Save as /skill";
+  saveSkillBtn.setAttribute("aria-label", "Save as /skill");
+  saveSkillBtn.innerHTML = SVG.slashSm;
   saveSkillBtn.addEventListener("click", () => {
     openDrawerTab("skills");
     if (userPromptForShortcut) {
@@ -1663,12 +1841,19 @@ function createAssistantTurnDOM({
   const openAppBtn = document.createElement("button");
   openAppBtn.type = "button";
   openAppBtn.className = "turn-action-btn";
-  openAppBtn.innerHTML = `${SVG.openExtSm}<span>Open in app</span>`;
+  openAppBtn.title = "Open in Antigravity app";
+  openAppBtn.setAttribute("aria-label", "Open in Antigravity app");
+  openAppBtn.innerHTML = SVG.openExtSm;
   openAppBtn.addEventListener("click", () => openInDesktopApp());
 
   footer.append(copyTurnBtn, retryTurnBtn, saveSkillBtn, openAppBtn);
   container.append(metaRow, thoughtBody, toolsStack, permissionsStack, mdBody, footer);
   messagesListEl.appendChild(container);
+  if (typeof updateEmptyState === "function") {
+    updateEmptyState();
+  } else {
+    appShellEl?.classList.remove("is-empty");
+  }
   scrollToBottom(true);
 
   const refs = {
@@ -1686,17 +1871,22 @@ function createAssistantTurnDOM({
     rawThoughts: thoughts || "",
   };
 
+  let copyResetTimer = null;
   copyTurnBtn.addEventListener("click", () => {
     const content = refs.rawText || mdBody.innerText || "";
     if (!content) return;
     navigator.clipboard?.writeText(content).then(() => {
-      const span = copyTurnBtn.querySelector("span");
-      if (span) {
-        span.textContent = "Copied";
-        setTimeout(() => {
-          span.textContent = "Copy";
-        }, 1400);
-      }
+      if (copyResetTimer) clearTimeout(copyResetTimer);
+      copyTurnBtn.innerHTML = SVG.checkSmall || SVG.copySm;
+      copyTurnBtn.title = "Copied";
+      copyTurnBtn.setAttribute("aria-label", "Copied");
+      copyTurnBtn.classList.add("copied");
+      copyResetTimer = setTimeout(() => {
+        copyTurnBtn.innerHTML = SVG.copySm;
+        copyTurnBtn.title = "Copy response";
+        copyTurnBtn.setAttribute("aria-label", "Copy response");
+        copyTurnBtn.classList.remove("copied");
+      }, 1400);
     });
   });
 
@@ -1931,7 +2121,7 @@ function handleIncomingAgentEvent(payload = {}) {
   if (event === "session_update" && update) {
     if (update.sessionUpdate === "session_info_update" && update.title) {
       state.sessionTitle = update.title;
-      headerTitleEl.textContent = update.title;
+      if (headerTitleEl) headerTitleEl.textContent = update.title;
       return;
     }
 
@@ -1943,12 +2133,16 @@ function handleIncomingAgentEvent(payload = {}) {
       liveAssistantRefs.thoughtToggleBtn.classList.remove("hidden");
       liveAssistantRefs.thoughtToggleBtn.classList.add("is-streaming");
       if (!liveAssistantRefs.rawText) {
+        liveAssistantRefs.mdBody.innerHTML = "";
         liveAssistantRefs.thoughtLabel.textContent = "Thinking…";
         liveAssistantRefs.thoughtToggleBtn.setAttribute("aria-expanded", "true");
         liveAssistantRefs.thoughtBody.classList.remove("hidden");
       }
       liveAssistantRefs.thoughtBody.textContent = liveAssistantRefs.rawThoughts;
     } else if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+      if (!liveAssistantRefs.rawText) {
+        liveAssistantRefs.mdBody.innerHTML = "";
+      }
       liveAssistantRefs.upsertToolCard(update);
     } else if (update.sessionUpdate === "agent_message_chunk" && update.content?.text) {
       liveAssistantRefs.rawText += update.content.text;
@@ -2014,7 +2208,7 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
   }
 
   promptInput.value = "";
-  promptInput.style.height = "auto";
+  syncComposerTextareaLayout();
   closeAllPopovers();
 
   const includeSelection =
@@ -2141,7 +2335,7 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
       state.currentSessionId = res.sessionId || state.currentSessionId;
       if (res.title) {
         state.sessionTitle = res.title;
-        headerTitleEl.textContent = res.title;
+        if (headerTitleEl) headerTitleEl.textContent = res.title;
       }
       if (!currentTurnRefs.rawText) {
         currentTurnRefs.mdBody.innerHTML =
@@ -2167,10 +2361,12 @@ function startNewChat() {
   if (state.running) return;
   state.currentSessionId = null;
   state.sessionTitle = "New thread";
-  headerTitleEl.textContent = "New thread";
+  if (headerTitleEl) headerTitleEl.textContent = "New thread";
   messagesListEl.innerHTML = "";
   updateGreetingByTime();
-  welcomeStateEl.classList.remove("hidden");
+  updateEmptyState();
+  syncComposerTextareaLayout();
+  syncSendButtonState();
   historyDrawer.classList.add("hidden");
   closeAllPopovers();
   promptInput.focus();
@@ -2188,14 +2384,14 @@ async function loadChromeSessionIntoView(sessionId) {
     messagesListEl.innerHTML = `<div class="error-bubble">${escapeHtml(
       res?.error || "Unable to load thread.",
     )}</div>`;
-    welcomeStateEl.classList.add("hidden");
+    updateEmptyState();
     return;
   }
 
   const sess = res.session;
   state.currentSessionId = sess.sessionId;
   state.sessionTitle = sess.title || "Thread";
-  headerTitleEl.textContent = state.sessionTitle;
+  if (headerTitleEl) headerTitleEl.textContent = state.sessionTitle;
   if (sess.interactionMode) {
     state.interactionMode = sess.interactionMode;
     updateModeUI();
@@ -2216,10 +2412,10 @@ async function loadChromeSessionIntoView(sessionId) {
   messagesListEl.innerHTML = "";
   const msgs = Array.isArray(sess.messages) ? sess.messages : [];
   if (msgs.length === 0) {
-    welcomeStateEl.classList.remove("hidden");
+    updateEmptyState();
     return;
   }
-  welcomeStateEl.classList.add("hidden");
+  updateEmptyState();
   let prevUserText = "";
   for (const m of msgs) {
     if (m.role === "user") {
@@ -2235,6 +2431,7 @@ async function loadChromeSessionIntoView(sessionId) {
       });
     }
   }
+  updateEmptyState();
   scrollToBottom(true);
 }
 
@@ -2473,6 +2670,7 @@ function renderSlashPopover(filterText = "") {
       closeAllPopovers();
       if (item.isSkill) {
         promptInput.value = `/${item.command} `;
+        if (typeof syncComposerTextareaLayout === "function") syncComposerTextareaLayout();
         syncSendButtonState();
         promptInput.focus();
       } else {
@@ -2555,6 +2753,7 @@ function renderTabsPicker(filterText = "") {
         for (const t of targetBatch) state.mentionedTabIds.add(t.tabId);
       }
       promptInput.value = promptInput.value.replace(/(^|\s)@[^\s]*$/, "$1");
+      syncComposerTextareaLayout();
       syncSendButtonState();
       renderAttachmentChips();
       closeAllPopovers();
@@ -2601,6 +2800,7 @@ function renderTabsPicker(filterText = "") {
         state.mentionedTabIds.add(t.tabId);
       }
       promptInput.value = promptInput.value.replace(/(^|\s)@[^\s]*$/, "$1");
+      syncComposerTextareaLayout();
       syncSendButtonState();
       renderAttachmentChips();
       renderTabsPicker(filterText);
@@ -2625,11 +2825,12 @@ async function toggleElementPickerFromUI() {
   if (res?.ok && res.picker) {
     renderPickerUI(res.picker);
   } else if (res?.error) {
-    welcomeStateEl.classList.add("hidden");
+    welcomeStateEl?.classList.add("hidden");
     const errDiv = document.createElement("div");
     errDiv.className = "error-bubble";
     errDiv.textContent = res.error;
     messagesListEl.appendChild(errDiv);
+    updateEmptyState();
     scrollToBottom(true);
   }
 }
@@ -2644,11 +2845,12 @@ async function startWorkflowRecordingFromUI() {
   if (res?.ok && res.recording) {
     renderRecordingUI(res.recording);
   } else if (res?.error) {
-    welcomeStateEl.classList.add("hidden");
+    welcomeStateEl?.classList.add("hidden");
     const errDiv = document.createElement("div");
     errDiv.className = "error-bubble";
     errDiv.textContent = res.error;
     messagesListEl.appendChild(errDiv);
+    updateEmptyState();
   }
 }
 
@@ -2795,8 +2997,9 @@ saveSettingsBtn.addEventListener("click", async () => {
 if (thoughtLevelSegmentedEl) {
   thoughtLevelSegmentedEl.addEventListener("click", (e) => {
     const btn = e.target.closest(".seg-btn");
-    if (!btn || !btn.dataset.thought) return;
-    const nextThought = btn.dataset.thought;
+    const nextThought = btn?.dataset.thoughtLevel || btn?.dataset.thought;
+    if (!nextThought) return;
+    e.stopPropagation();
     state.userSelectedModel = true;
     state.thoughtLevel = nextThought;
     const families = buildGroupedModelFamilies(state.models);
@@ -2816,17 +3019,19 @@ if (thoughtLevelSegmentedEl) {
   });
 }
 
-permissionSegmentedEl.addEventListener("click", (e) => {
+permissionSegmentedEl?.addEventListener("click", (e) => {
   const btn = e.target.closest(".seg-btn");
   if (!btn || !btn.dataset.perm) return;
   applyPermissionModeChange(btn.dataset.perm);
 });
 
-approvalCycleBtn.addEventListener("click", () => {
-  const order = ["auto", "ask", "full"];
-  const idx = order.indexOf(state.permissionMode);
-  applyPermissionModeChange(order[(idx + 1) % order.length]);
-});
+if (approvalCycleBtn) {
+  approvalCycleBtn.addEventListener("click", () => {
+    const order = ["auto", "ask", "full"];
+    const idx = order.indexOf(state.permissionMode);
+    applyPermissionModeChange(order[(idx + 1) % order.length]);
+  });
+}
 
 bridgeStatusPill.addEventListener("click", () => {
   if (!state.bridgeStatus?.nativeConnected) {
@@ -3023,27 +3228,35 @@ popoverWorkspaceRowEl?.addEventListener("click", (e) => {
 
 closePagePreviewBtn.addEventListener("click", () => pagePreviewPopover.classList.add("hidden"));
 
-quickGridEl.addEventListener("click", (e) => {
-  const pill = e.target.closest(".workflow-chip");
-  if (!pill) return;
-  if (pill.dataset.action === "pick-element") {
-    toggleElementPickerFromUI();
-    return;
-  }
-  if (pill.dataset.action === "record") {
-    startWorkflowRecordingFromUI();
-    return;
-  }
-  const scName = pill.dataset.shortcut;
-  const all = [...(state.shortcuts.custom || []), ...(state.shortcuts.builtin || [])];
-  const found = all.find((s) => s.command === scName);
-  if (found) {
-    if (found.interactionMode) {
-      state.interactionMode = found.interactionMode;
-      updateModeUI();
+if (quickGridEl) {
+  quickGridEl.addEventListener("click", (e) => {
+    const pill = e.target.closest(".suggestion-row, .workflow-chip");
+    if (!pill) return;
+    if (pill.dataset.action === "pick-element") {
+      toggleElementPickerFromUI();
+      return;
     }
-    sendPromptNow(found.prompt);
-  }
+    if (pill.dataset.action === "record") {
+      startWorkflowRecordingFromUI();
+      return;
+    }
+    const scName = pill.dataset.shortcut;
+    const all = [...(state.shortcuts.custom || []), ...(state.shortcuts.builtin || [])];
+    const found = all.find((s) => s.command === scName);
+    if (found) {
+      if (found.interactionMode) {
+        state.interactionMode = found.interactionMode;
+        updateModeUI();
+      }
+      sendPromptNow(found.prompt);
+    } else if (pill.dataset.prompt) {
+      sendPromptNow(pill.dataset.prompt);
+    }
+  });
+}
+
+chatViewport?.addEventListener("scroll", () => {
+  appShellEl?.classList.toggle("is-scrolled", chatViewport.scrollTop > 8);
 });
 
 messagesListEl.addEventListener("click", (e) => {
@@ -3157,10 +3370,12 @@ menuShareTabsBtn.addEventListener("click", async (e) => {
   tabsPopover.classList.remove("hidden");
 });
 
-pickElementBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  toggleElementPickerFromUI();
-});
+if (pickElementBtn) {
+  pickElementBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleElementPickerFromUI();
+  });
+}
 
 menuPickElementBtn.addEventListener("click", (e) => {
   e.stopPropagation();
@@ -3254,7 +3469,9 @@ saveCustomScBtn.addEventListener("click", async () => {
 // Voice Dictation (Web Speech API)
 const SpeechRecCtor = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
 if (!SpeechRecCtor) {
-  voiceBtn.classList.add("hidden");
+  voiceBtn?.addEventListener("click", () => {
+    showComposerNotice("Voice dictation is unavailable in this browser context.");
+  });
 } else {
   voiceBtn.addEventListener("click", () => {
     if (isListeningVoice && speechRecognition) {
@@ -3295,8 +3512,7 @@ promptInput.addEventListener("focus", () => {
 });
 
 promptInput.addEventListener("input", () => {
-  promptInput.style.height = "auto";
-  promptInput.style.height = `${Math.min(136, promptInput.scrollHeight)}px`;
+  syncComposerTextareaLayout();
   syncSendButtonState();
 
   const val = promptInput.value;
@@ -3402,7 +3618,7 @@ function applyTurnEnded(msg = {}) {
       if (msg.sessionId) state.currentSessionId = msg.sessionId;
       if (msg.title) {
         state.sessionTitle = msg.title;
-        headerTitleEl.textContent = msg.title;
+        if (headerTitleEl) headerTitleEl.textContent = msg.title;
       }
       if (!refs.rawText) {
         refs.mdBody.innerHTML =
@@ -3429,7 +3645,7 @@ function restoreActiveTurnFromInit(init = {}) {
       state.currentSessionId = matchingTurn.sessionId || state.currentSessionId;
       if (matchingTurn.title) {
         state.sessionTitle = matchingTurn.title;
-        headerTitleEl.textContent = matchingTurn.title;
+        if (headerTitleEl) headerTitleEl.textContent = matchingTurn.title;
       }
       const existingNode = Array.from(messagesListEl.querySelectorAll(".msg-assistant")).find(
         (el) => el.dataset.requestId === String(matchingTurn.requestId),
@@ -3582,9 +3798,11 @@ connectLivePort();
 (async function bootstrap() {
   applyTheme("system");
   updateGreetingByTime();
+  updateEmptyState();
   updateModeUI();
   updateApprovalUI();
   renderModelMenu();
+  syncComposerTextareaLayout();
   syncSendButtonState();
   if (!hasExtensionRuntime) return;
   try {
