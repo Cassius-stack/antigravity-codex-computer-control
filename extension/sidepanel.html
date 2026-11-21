@@ -199,7 +199,7 @@
         </div>
       </aside>
 
-      <!-- Full-Panel Calm Settings View (Auto-Saving, Zero Overlapping Popover) -->
+      <!-- Full-Panel Calm Settings View (Auto-Saving Grouped Cards, Zero Overlapping Popover) -->
       <aside class="sheet-view hidden" id="settings-popover" role="dialog" aria-label="Settings">
         <div class="sheet-header">
           <div class="sheet-header-left">
@@ -214,91 +214,111 @@
         </div>
 
         <div class="settings-scroll">
-          <section class="settings-group">
-            <div class="settings-inline-row">
-              <span class="settings-label">Theme</span>
-              <div class="segmented-control compact settings-seg-inline" id="theme-segmented" role="radiogroup" aria-label="Theme">
-                <button type="button" class="seg-btn" data-theme-choice="system">Auto</button>
-                <button type="button" class="seg-btn active" data-theme-choice="light">Light</button>
-                <button type="button" class="seg-btn" data-theme-choice="dark">Dark</button>
-              </div>
+          <div class="settings-section">
+            <div class="settings-section-title">Appearance</div>
+            <div class="settings-card">
+              <section class="settings-group">
+                <div class="settings-inline-row">
+                  <span class="settings-label">Theme</span>
+                  <div class="segmented-control compact settings-seg-inline" id="theme-segmented" role="radiogroup" aria-label="Theme">
+                    <button type="button" class="seg-btn" data-theme-choice="system">Auto</button>
+                    <button type="button" class="seg-btn active" data-theme-choice="light">Light</button>
+                    <button type="button" class="seg-btn" data-theme-choice="dark">Dark</button>
+                  </div>
+                </div>
+              </section>
             </div>
-          </section>
+          </div>
 
-          <section class="settings-group">
-            <div class="settings-group-head">
-              <span class="settings-label">Site access</span>
-              <span class="host-pill" id="settings-current-host">This tab</span>
-            </div>
-            <div class="segmented-control" id="site-policy-segmented" role="radiogroup" aria-label="Site permission">
-              <button type="button" class="seg-btn active" data-site-policy="allow">Allow</button>
-              <button type="button" class="seg-btn" data-site-policy="ask">Ask</button>
-              <button type="button" class="seg-btn" data-site-policy="block">Block</button>
-            </div>
-            <div class="configured-sites-list hidden" id="configured-sites-list"></div>
-          </section>
+          <div class="settings-section">
+            <div class="settings-section-title">Browsing</div>
+            <div class="settings-card">
+              <section class="settings-group">
+                <div class="settings-group-head">
+                  <span class="settings-label">Site access</span>
+                  <span class="host-pill" id="settings-current-host">This tab</span>
+                </div>
+                <div class="segmented-control" id="site-policy-segmented" role="radiogroup" aria-label="Site permission">
+                  <button type="button" class="seg-btn active" data-site-policy="allow">Allow</button>
+                  <button type="button" class="seg-btn" data-site-policy="ask">Ask</button>
+                  <button type="button" class="seg-btn" data-site-policy="block">Block</button>
+                </div>
+                <div class="configured-sites-list hidden" id="configured-sites-list"></div>
+              </section>
 
-          <section class="settings-group">
-            <div class="settings-group-head">
-              <span class="settings-label">Tool approval</span>
-            </div>
-            <div class="segmented-control" id="settings-approval-segmented" role="radiogroup" aria-label="Default approval">
-              <button type="button" class="seg-btn active" data-perm="auto">Auto</button>
-              <button type="button" class="seg-btn" data-perm="ask">Ask</button>
-              <button type="button" class="seg-btn" data-perm="full">Full</button>
-            </div>
-            <p class="settings-hint" id="settings-approval-hint">
-              Auto approves safe page reads and prompts before modifying state.
-            </p>
-          </section>
+              <section class="settings-group">
+                <div class="settings-group-head">
+                  <span class="settings-label">Tool approval</span>
+                </div>
+                <div class="segmented-control" id="settings-approval-segmented" role="radiogroup" aria-label="Default approval">
+                  <button type="button" class="seg-btn active" data-perm="auto">Auto</button>
+                  <button type="button" class="seg-btn" data-perm="ask">Ask</button>
+                  <button type="button" class="seg-btn" data-perm="full">Full</button>
+                </div>
+                <p class="settings-hint" id="settings-approval-hint">
+                  Auto approves safe page reads and prompts before modifying state.
+                </p>
+              </section>
 
-          <section class="settings-group">
-            <div class="settings-inline-row">
-              <label class="settings-label" for="settings-inline-popup-toggle">Highlight popup</label>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-checked="true"
-                class="settings-switch-input"
-                id="settings-inline-popup-toggle"
-                checked
-              />
+              <section class="settings-group">
+                <div class="settings-inline-row">
+                  <label class="settings-label" for="settings-inline-popup-toggle">Highlight popup</label>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-checked="true"
+                    class="settings-switch-input"
+                    id="settings-inline-popup-toggle"
+                    checked
+                  />
+                </div>
+                <p class="settings-hint">
+                  Show an inline Ask bar when highlighting text on a webpage.
+                </p>
+              </section>
             </div>
-            <p class="settings-hint">
-              Show an inline Ask bar when highlighting text on a webpage.
-            </p>
-          </section>
+          </div>
 
-          <section class="settings-group">
-            <label class="settings-label" for="settings-cwd-input">Workspace folder</label>
-            <input
-              type="text"
-              class="settings-input"
-              id="settings-cwd-input"
-              placeholder="Optional local directory (cwd)"
-              autocomplete="off"
-            />
-          </section>
+          <div class="settings-section">
+            <div class="settings-section-title">Assistant</div>
+            <div class="settings-card">
+              <section class="settings-group">
+                <label class="settings-label" for="settings-cwd-input">Workspace folder</label>
+                <input
+                  type="text"
+                  class="settings-input"
+                  id="settings-cwd-input"
+                  placeholder="Optional local directory (cwd)"
+                  autocomplete="off"
+                />
+              </section>
 
-          <section class="settings-group">
-            <label class="settings-label" for="settings-instructions-input">Custom instructions</label>
-            <textarea
-              class="settings-textarea"
-              id="settings-instructions-input"
-              rows="3"
-              placeholder="Preferences or rules for Antigravity…"
-            ></textarea>
-          </section>
-
-          <section class="settings-group settings-bridge-section">
-            <div class="settings-inline-row">
-              <span class="settings-label">Companion bridge</span>
-              <div class="settings-bridge-right">
-                <span class="settings-bridge-state" id="settings-bridge-state">Connected</span>
-                <button type="button" class="tonal-btn compact hidden" id="settings-reconnect-btn">Reconnect</button>
-              </div>
+              <section class="settings-group">
+                <label class="settings-label" for="settings-instructions-input">Custom instructions</label>
+                <textarea
+                  class="settings-textarea"
+                  id="settings-instructions-input"
+                  rows="2"
+                  placeholder="Preferences or rules for Antigravity…"
+                ></textarea>
+              </section>
             </div>
-          </section>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-title">Bridge</div>
+            <div class="settings-card">
+              <section class="settings-group settings-bridge-section">
+                <div class="settings-inline-row">
+                  <span class="settings-label">Companion bridge</span>
+                  <div class="settings-bridge-right">
+                    <span class="settings-bridge-state" id="settings-bridge-state">Connected</span>
+                    <button type="button" class="tonal-btn compact hidden" id="settings-reconnect-btn">Reconnect</button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
         </div>
 
         <div class="sheet-footer">
@@ -312,7 +332,7 @@
         </div>
       </aside>
 
-      <!-- Full-Panel Page Context Inspector (Clean Sheet — Zero Overlap Over Hero) -->
+      <!-- Full-Panel Page Context Inspector (Airy Editorial Cards — Zero Overlap Over Hero) -->
       <aside class="sheet-view hidden" id="page-preview-popover" role="dialog" aria-label="Page context">
         <div class="sheet-header">
           <div class="sheet-header-left">
@@ -326,32 +346,53 @@
         </div>
 
         <div class="settings-scroll">
-          <section class="settings-group">
-            <div class="preview-page-title" id="preview-page-title">Inspecting tab…</div>
-            <div class="preview-page-url" id="preview-page-url"></div>
-            <div class="preview-stats-row" id="preview-stats-row"></div>
-          </section>
-
-          <section class="settings-group">
-            <div class="settings-inline-row">
-              <span class="settings-label">Site access</span>
-              <div class="segmented-control compact settings-seg-inline" id="preview-site-policy-group">
-                <button type="button" class="seg-btn active" data-site-policy="allow">Allow</button>
-                <button type="button" class="seg-btn" data-site-policy="ask">Ask</button>
-                <button type="button" class="seg-btn" data-site-policy="block">Block</button>
+          <div class="settings-card">
+            <section class="settings-group">
+              <div class="preview-header-row">
+                <span class="preview-favicon-slot">
+                  <img class="preview-page-favicon hidden" id="preview-page-favicon" alt="" width="16" height="16" />
+                  <svg class="preview-globe-icon" id="preview-page-globe" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true">
+                    <circle cx="12" cy="12" r="8.5" />
+                    <path d="M3.8 12h16.4M12 3.5c2.4 2.4 3.7 5.4 3.7 8.5s-1.3 6.1-3.7 8.5c-2.4-2.4-3.7-5.4-3.7-8.5s1.3-6.1 3.7-8.5Z" />
+                  </svg>
+                </span>
+                <div class="preview-title-copy">
+                  <div class="preview-page-title" id="preview-page-title">Inspecting tab…</div>
+                  <div class="preview-page-url" id="preview-page-url"></div>
+                </div>
               </div>
+              <div class="preview-stats-row" id="preview-stats-row"></div>
+            </section>
+
+            <section class="settings-group">
+              <div class="settings-inline-row">
+                <span class="settings-label">Site access</span>
+                <div class="segmented-control compact settings-seg-inline" id="preview-site-policy-group">
+                  <button type="button" class="seg-btn active" data-site-policy="allow">Allow</button>
+                  <button type="button" class="seg-btn" data-site-policy="ask">Ask</button>
+                  <button type="button" class="seg-btn" data-site-policy="block">Block</button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div class="settings-section hidden" id="preview-selection-box">
+            <div class="settings-section-title">Selection</div>
+            <div class="settings-card">
+              <section class="settings-group">
+                <blockquote class="preview-quote" id="preview-selection-text"></blockquote>
+              </section>
             </div>
-          </section>
+          </div>
 
-          <section class="settings-group hidden" id="preview-selection-box">
-            <span class="settings-label">Selection</span>
-            <blockquote class="preview-quote" id="preview-selection-text"></blockquote>
-          </section>
-
-          <section class="settings-group preview-excerpt-group">
-            <span class="settings-label">Excerpt shared with model</span>
-            <pre class="preview-excerpt" id="preview-excerpt-text">Loading readable text…</pre>
-          </section>
+          <div class="settings-section preview-excerpt-section">
+            <div class="settings-section-title">Excerpt shared with model</div>
+            <div class="settings-card preview-excerpt-card">
+              <section class="settings-group preview-excerpt-group">
+                <pre class="preview-excerpt" id="preview-excerpt-text">Loading readable text…</pre>
+              </section>
+            </div>
+          </div>
         </div>
       </aside>
 

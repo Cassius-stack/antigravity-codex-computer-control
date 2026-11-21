@@ -2341,6 +2341,7 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
   // 1. Verify 2026 New Gemini (devibed) + Codex in Chrome static HTML/CSS/JS/Manifest contracts
   const extManifest = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "extension", "manifest.json"), "utf8"));
   assert.ok(extManifest.permissions.includes("contextMenus"), "manifest.json must include contextMenus permission");
+  assert.equal(extManifest.web_accessible_resources, undefined, "manifest.json must keep zero web_accessible_resources");
 
   const sidepanelHtml = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.html"), "utf8");
   const sidepanelCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.css"), "utf8");
@@ -2414,11 +2415,14 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
   assert.ok(!sidepanelJs.includes("agent-mode-active"), "Dead agent-mode-active class toggle must be removed from sidepanel.js");
   assert.ok(!sidepanelJs.includes("Chat · ") && !sidepanelJs.includes("Task · "), "Threads drawer must omit Chat/Task prefix clutter");
   assert.match(sidepanelCss, /\.composer-pill-card\s*\{[\s\S]*?border-radius:\s*28px/);
-  assert.match(sidepanelCss, /html\[data-theme="dark"\][\s\S]*?--bg-canvas:\s*#0f1012/i);
+  assert.match(sidepanelCss, /html\[data-theme="dark"\][\s\S]*?--bg-canvas:\s*#111214/i);
   assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--bg-canvas:\s*#FAF9F5/i);
   assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--composer-bg:\s*#FFFFFF/i);
   assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--text-primary:\s*#1F1E1D/i);
-  assert.match(sidepanelCss, /--font-serif:\s*"Charter"/);
+  assert.match(sidepanelCss, /--font-serif:\s*"Newsreader"/);
+  assert.ok(fs.existsSync(path.join(PROJECT_ROOT, "extension", "fonts", "Newsreader-Variable.woff2")), "Bundled local Newsreader-Variable.woff2 must exist");
+  assert.ok(fs.existsSync(path.join(PROJECT_ROOT, "extension", "fonts", "Newsreader-Italic-Variable.woff2")), "Bundled local Newsreader-Italic-Variable.woff2 must exist");
+  assert.ok(!/https?:\/\/fonts\.g/i.test(sidepanelCss) && !/https?:\/\/fonts\.g/i.test(popupCss), "Extension CSS must never fetch remote fonts at runtime");
   assert.match(sidepanelCss, /\.welcome-title\s*\{[\s\S]*?font-family:\s*var\(--font-serif\)/);
   assert.match(sidepanelCss, /\.md-body\s*\{[\s\S]*?font-family:\s*var\(--font-serif\)/);
   assert.ok(popupHtml.includes('id="popup-site-policy"'), "popup.html must expose per-site access governance");
@@ -5678,7 +5682,7 @@ test("Highlight Selection Inline Ask (selection-popup.js), Trusted-Types DOM Saf
   assert.ok(!popupScriptSrc.includes("insertAdjacentHTML"), "selection-popup.js must not call insertAdjacentHTML");
   assert.ok(!/#6366f1/i.test(popupScriptSrc), "selection-popup.js must not use #6366f1 neon indigo");
   assert.match(popupScriptSrc, /--sp-bg:\s*#FAF9F5/, "selection-popup.js light mode must use warm alabaster #FAF9F5");
-  assert.match(popupScriptSrc, /--font-serif:\s*"Charter"/, "selection-popup.js must use Claude-inspired Charter editorial serif");
+  assert.match(popupScriptSrc, /--font-serif:\s*ui-serif,\s*"New York"/, "selection-popup.js must use native Apple New York editorial serif");
 
   {
     const nodesById = new Map();

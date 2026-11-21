@@ -257,6 +257,8 @@ const messagesListEl = document.getElementById("messages-list");
 const fileInput = document.getElementById("file-input");
 const pagePreviewPopover = document.getElementById("page-preview-popover");
 const closePagePreviewBtn = document.getElementById("close-page-preview-btn");
+const previewPageFaviconEl = document.getElementById("preview-page-favicon");
+const previewPageGlobeEl = document.getElementById("preview-page-globe");
 const previewPageTitle = document.getElementById("preview-page-title");
 const previewPageUrl = document.getElementById("preview-page-url");
 const previewStatsRow = document.getElementById("preview-stats-row");
@@ -264,6 +266,11 @@ const previewSitePolicyGroup = document.getElementById("preview-site-policy-grou
 const previewSelectionBox = document.getElementById("preview-selection-box");
 const previewSelectionText = document.getElementById("preview-selection-text");
 const previewExcerptText = document.getElementById("preview-excerpt-text");
+
+previewPageFaviconEl?.addEventListener("error", () => {
+  previewPageFaviconEl.classList.add("hidden");
+  previewPageGlobeEl?.classList.remove("hidden");
+});
 
 const addMenuBtn = document.getElementById("add-menu-btn");
 const pickElementBtn = document.getElementById("pick-element-btn");
@@ -1681,7 +1688,7 @@ function syncSharedPageChipUI() {
     reshareActiveTabBtn.classList.add("hidden");
     unshareActiveTabBtn.classList.add("hidden");
     activeTabTitleEl.textContent = active.title || host;
-    activeTabPolicyDotEl?.classList.add("hidden");
+    activeTabPolicyDotEl?.classList.remove("hidden");
     if (activeTabPolicyTagEl) {
       activeTabPolicyTagEl.textContent = "Blocked";
       activeTabPolicyTagEl.className = "shared-page-policy-tag policy-block";
@@ -1703,14 +1710,14 @@ function syncSharedPageChipUI() {
     activeTabTitleEl.textContent = active.title || host || "Current page";
 
     if (host && policy === "ask") {
-      activeTabPolicyDotEl?.classList.add("hidden");
+      activeTabPolicyDotEl?.classList.remove("hidden");
       if (activeTabPolicyTagEl) {
         activeTabPolicyTagEl.textContent = "Ask";
         activeTabPolicyTagEl.className = "shared-page-policy-tag policy-ask";
       }
     } else {
       activeTabPolicyTagEl?.classList.add("hidden");
-      activeTabPolicyDotEl?.classList.toggle("hidden", !host);
+      activeTabPolicyDotEl?.classList.add("hidden");
     }
     syncFavicon();
   } else {
@@ -1758,10 +1765,23 @@ async function refreshLiveSelectionFromActiveTab() {
   } catch {}
 }
 
+function syncPreviewPageFavicon(favIconUrl) {
+  if (!previewPageFaviconEl || !previewPageGlobeEl) return;
+  if (favIconUrl && /^https?:|^data:/i.test(favIconUrl)) {
+    previewPageFaviconEl.src = favIconUrl;
+    previewPageFaviconEl.classList.remove("hidden");
+    previewPageGlobeEl.classList.add("hidden");
+  } else {
+    previewPageFaviconEl.classList.add("hidden");
+    previewPageGlobeEl.classList.remove("hidden");
+  }
+}
+
 async function openBoundedPagePreview() {
   closeAllPopovers();
   closeAllSheets();
   pagePreviewPopover.classList.remove("hidden");
+  syncPreviewPageFavicon(state.activeTab?.favIconUrl || "");
   previewPageTitle.textContent = state.activeTab?.title || "Inspecting page…";
   previewPageUrl.textContent = state.activeTab?.url || "";
   previewStatsRow.innerHTML = "";
@@ -1786,14 +1806,13 @@ async function openBoundedPagePreview() {
     return;
   }
   const ctx = res.context;
+  syncPreviewPageFavicon(ctx.favIconUrl || state.activeTab?.favIconUrl || "");
   previewPageTitle.textContent = ctx.title || state.activeTab?.title || "(Untitled)";
   previewPageUrl.textContent = ctx.url || "";
   previewStatsRow.innerHTML = `
-    <span>${Number(ctx.linksCount || 0)} links</span>
-    <span>·</span>
-    <span>${Number(ctx.buttonsCount || 0)} buttons</span>
-    <span>·</span>
-    <span>${Number(ctx.inputsCount || 0)} inputs</span>
+    <span class="preview-stat-pill">${Number(ctx.linksCount || 0)} links</span>
+    <span class="preview-stat-pill">${Number(ctx.buttonsCount || 0)} buttons</span>
+    <span class="preview-stat-pill">${Number(ctx.inputsCount || 0)} inputs</span>
   `;
 
   if (ctx.blockedBySitePolicy) {
@@ -2391,17 +2410,22 @@ function renderPermissionRequestCard(refs, payload) {
       ? parsedArgs?.ToolName || parsedArgs?.toolName || parsedArgs?.tool_name || null
       : null;
   const mcpInnerArgs = parsedArgs?.Arguments ?? parsedArgs?.arguments ?? null;
-  const displayName = mcpInnerTool || toolCall?.name || toolCall?.title || "action";
-  const toolTitle = toolCall?.title || displayName || "Action";
+  const rawName = mcpInnerTool || toolCall?.name || toolCall?.title || "action";
+  const readableTitle = String(toolCall?.title || "").trim();
+  const displayName =
+    readableTitle && readableTitle !== rawName && !/[{}[\]]/.test(readableTitle) && readableTitle.length <= 64
+      ? readableTitle
+      : String(rawName).replace(/_/g, " ");
+  const toolTitle = readableTitle || displayName || "Action";
   const detailText =
     parsedArgs?.CommandLine ||
     parsedArgs?.command ||
     (mcpInnerArgs
       ? typeof mcpInnerArgs === "string"
         ? mcpInnerArgs
-        : JSON.stringify(mcpInnerArgs)
+        : JSON.stringify(mcpInnerArgs, null, 2)
       : "") ||
-    (parsedArgs ? JSON.stringify(parsedArgs) : "") ||
+    (parsedArgs ? JSON.stringify(parsedArgs, null, 2) : "") ||
     toolTitle;
 
   card.innerHTML = `
@@ -2876,63 +2900,115 @@ async function loadChromeSessionIntoView(sessionId) {
   }
 }
 
+function getThreadDateBucket(updatedAt, now = new Date()) {
+  if (!updatedAt) return "Earlier";
+  const ts = typeof updatedAt === "number" ? updatedAt : Date.parse(updatedAt);
+  if (!Number.isFinite(ts)) return "Earlier";
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterdayStart = todayStart - 86_400_000;
+  if (ts >= todayStart) return "Today";
+  if (ts >= yesterdayStart) return "Yesterday";
+  return "Earlier";
+}
+
+function formatThreadTimestamp(updatedAt, bucket) {
+  if (!updatedAt) return "";
+  const d = new Date(updatedAt);
+  if (Number.isNaN(d.getTime())) return "";
+  if (bucket === "Today" || bucket === "Yesterday") {
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
 function renderHistoryDrawer() {
   historyListEl.innerHTML = "";
   const needle = String(state.historyFilter || "").trim().toLowerCase();
-  const filtered = (state.sessions || []).filter(
-    (s) =>
-      !needle ||
-      (s.title || "").toLowerCase().includes(needle) ||
-      (s.originTitle || "").toLowerCase().includes(needle) ||
-      (s.originUrl || "").toLowerCase().includes(needle),
-  );
+  const filtered = (state.sessions || [])
+    .filter(
+      (s) =>
+        !needle ||
+        (s.title || "").toLowerCase().includes(needle) ||
+        (s.originTitle || "").toLowerCase().includes(needle) ||
+        (s.originUrl || "").toLowerCase().includes(needle),
+    )
+    .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
 
   if (filtered.length === 0) {
-    historyListEl.innerHTML = `<p class="sheet-empty">${
-      needle ? "No matching threads found." : "No Chrome threads yet. Start chatting to sync with Antigravity.app."
-    }</p>`;
+    historyListEl.innerHTML = `
+      <div class="threads-empty-state">
+        <div class="threads-empty-glyph" aria-hidden="true">${SVG.sparkle}</div>
+        <h3 class="threads-empty-title">${needle ? "No matching threads" : "No threads yet"}</h3>
+        <p class="threads-empty-sub">${
+          needle
+            ? "Try a different keyword or start a fresh conversation."
+            : "Start a conversation to save and sync threads with Antigravity."
+        }</p>
+      </div>
+    `;
     return;
   }
 
+  const now = new Date();
+  const buckets = { Today: [], Yesterday: [], Earlier: [] };
   for (const s of filtered) {
-    const card = document.createElement("div");
-    card.className = "tonal-list-card";
-    const when = s.updatedAt
-      ? new Date(s.updatedAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
-      : "";
-    card.innerHTML = `
-      <div class="tonal-card-top">
-        <div class="tonal-card-title">${escapeHtml(s.title || "Thread")}</div>
-        <div class="tonal-card-actions">
-          <button type="button" class="text-link-btn open-app-btn" title="Open in Antigravity.app">Open ↗</button>
-          <button type="button" class="chip-dismiss-btn del-sess-btn" title="Delete thread" aria-label="Delete">${SVG.closeXs}</button>
+    buckets[getThreadDateBucket(s.updatedAt, now)].push(s);
+  }
+
+  for (const groupName of ["Today", "Yesterday", "Earlier"]) {
+    const items = buckets[groupName];
+    if (!items || items.length === 0) continue;
+
+    const groupWrap = document.createElement("div");
+    groupWrap.className = "thread-group";
+
+    const labelEl = document.createElement("div");
+    labelEl.className = "thread-group-label";
+    labelEl.textContent = groupName;
+    groupWrap.appendChild(labelEl);
+
+    for (const s of items) {
+      const card = document.createElement("div");
+      const isCurrent = Boolean(state.currentSessionId && s.sessionId === state.currentSessionId);
+      card.className = `tonal-list-card${isCurrent ? " is-current" : ""}`;
+      const when = formatThreadTimestamp(s.updatedAt, groupName);
+      card.innerHTML = `
+        <div class="tonal-card-top">
+          <div class="tonal-card-title">${escapeHtml(s.title || "Thread")}</div>
+          <div class="tonal-card-actions">
+            <button type="button" class="text-link-btn open-app-btn" title="Open in Antigravity.app">Open ↗</button>
+            <button type="button" class="chip-dismiss-btn del-sess-btn" title="Delete thread" aria-label="Delete">${SVG.closeXs}</button>
+          </div>
         </div>
-      </div>
-      <div class="tonal-card-meta">
-        <span>${s.messageCount || 0} ${(s.messageCount || 0) === 1 ? "msg" : "msgs"}</span>
-        <span>${escapeHtml(when)}</span>
-      </div>
-    `;
-    card.querySelector(".tonal-card-title").addEventListener("click", () => {
-      loadChromeSessionIntoView(s.sessionId);
-    });
-    card.querySelector(".open-app-btn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      openInDesktopApp(s.sessionId);
-    });
-    card.querySelector(".del-sess-btn").addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const resp = await sendRuntimeMessage({
-        type: "sidepanel:deleteSession",
-        sessionId: s.sessionId,
+        <div class="tonal-card-meta">
+          <span>${s.messageCount || 0} ${(s.messageCount || 0) === 1 ? "msg" : "msgs"}</span>
+          <span>${escapeHtml(when)}</span>
+        </div>
+      `;
+      card.addEventListener("click", (e) => {
+        if (e.target.closest(".tonal-card-actions")) return;
+        loadChromeSessionIntoView(s.sessionId);
       });
-      if (resp?.sessions) {
-        state.sessions = resp.sessions;
-        if (state.currentSessionId === s.sessionId) startNewChat();
-        renderHistoryDrawer();
-      }
-    });
-    historyListEl.appendChild(card);
+      card.querySelector(".open-app-btn").addEventListener("click", (e) => {
+        e.stopPropagation();
+        openInDesktopApp(s.sessionId);
+      });
+      card.querySelector(".del-sess-btn").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const resp = await sendRuntimeMessage({
+          type: "sidepanel:deleteSession",
+          sessionId: s.sessionId,
+        });
+        if (resp?.sessions) {
+          state.sessions = resp.sessions;
+          if (state.currentSessionId === s.sessionId) startNewChat();
+          renderHistoryDrawer();
+        }
+      });
+      groupWrap.appendChild(card);
+    }
+
+    historyListEl.appendChild(groupWrap);
   }
 }
 
@@ -3127,7 +3203,7 @@ function renderTabsPicker(filterText = "") {
     mainDiv.className = "popover-item-main";
     const tabHost = parseHost(t.url || "") || (t.url || "");
     mainDiv.innerHTML = `
-      <div class="popover-item-title">${escapeHtml(t.title || tabHost || `Tab ${tid}`)}${isActive ? '<span class="popover-item-kind">Active</span>' : ""}</div>
+      <div class="popover-item-title"><span class="popover-item-title-text">${escapeHtml(t.title || tabHost || `Tab ${tid}`)}</span>${isActive ? '<span class="tab-active-dot" title="Active tab" aria-label="Active tab"></span>' : ""}</div>
       <div class="popover-item-sub">${escapeHtml(tabHost)}</div>
     `;
 
