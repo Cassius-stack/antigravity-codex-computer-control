@@ -1,4 +1,46 @@
-// Antigravity in Chrome — 2026 Google Gemini Neural Expressive + Codex in Chrome Side Panel
+// Antigravity in Chrome — Warm Editorial Alabaster Light & Obsidian Dark Side Panel
+
+const THEME_STORAGE_KEY = "agSidePanelThemeV2";
+
+function normalizeThemeChoice(choice) {
+  return choice === "system" || choice === "dark" || choice === "light" ? choice : "light";
+}
+
+function readCachedThemeChoice() {
+  try {
+    return normalizeThemeChoice(globalThis.localStorage?.getItem?.(THEME_STORAGE_KEY));
+  } catch {
+    return "light";
+  }
+}
+
+let activeThemePreference = readCachedThemeChoice();
+
+function applyTheme(themeChoice = activeThemePreference) {
+  const pref = normalizeThemeChoice(themeChoice);
+  activeThemePreference = pref;
+  let resolved = pref;
+  if (pref === "system") {
+    resolved = globalThis.matchMedia?.("(prefers-color-scheme: light)")?.matches ? "light" : "dark";
+  }
+  globalThis.document?.documentElement?.setAttribute?.("data-theme", resolved);
+  try {
+    globalThis.localStorage?.setItem?.(THEME_STORAGE_KEY, pref);
+  } catch {}
+  const segEl = globalThis.document?.getElementById?.("theme-segmented");
+  if (segEl) {
+    for (const btn of segEl.querySelectorAll(".seg-btn")) {
+      btn.classList.toggle("active", btn.dataset.themeChoice === pref);
+    }
+  }
+}
+
+// Synchronously apply cached theme before bootstrap() so opening never flashes Dark -> Light -> Dark
+applyTheme(activeThemePreference);
+
+globalThis.matchMedia?.("(prefers-color-scheme: light)")?.addEventListener?.("change", () => {
+  if (activeThemePreference === "system") applyTheme("system");
+});
 
 const hasExtensionRuntime = Boolean(globalThis.chrome?.runtime?.id);
 const BOUND_TAB_ID = (() => {
@@ -99,7 +141,7 @@ const state = {
   settings: {
     cwd: "",
     customInstructions: "",
-    theme: "light",
+    theme: readCachedThemeChoice(),
     defaultApprovalMode: "auto",
     inlineSelectionPopup: true,
   },
@@ -131,12 +173,12 @@ const state = {
 const SVG = {
   sparkle: `<svg viewBox="0 0 32 32" width="21" height="21" aria-hidden="true"><use href="#gemini-spark-4c"/></svg>`,
   chevronDown: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M5.5 7.75L10 12.25l4.5-4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  check: `<svg class="model-option-check" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4.2 10.5l3.8 3.8 7.8-8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  check: `<svg class="model-option-check" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M4.5 10.5l3.7 3.7 7.3-7.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   spinner: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 3a7 7 0 1 1-4.95 2.05" stroke-linecap="round"/></svg>`,
-  checkSmall: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 10.5l3.6 3.6 7.4-7.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  checkSmall: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.85" aria-hidden="true"><path d="M4.5 10.5l3.6 3.6 7.4-7.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   alertSmall: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6.5v4M10 13.5h.01" stroke-linecap="round"/></svg>`,
   closeXs: `<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.85" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke-linecap="round"/></svg>`,
-  globeXs: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M3 10h14M10 2.8c2 2 3.1 4.5 3.1 7.2S12 15.2 10 17.2c-2-2-3.1-4.5-3.1-7.2S8 4.8 10 2.8Z"/></svg>`,
+  globeXs: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" aria-hidden="true"><circle cx="10" cy="10" r="7.2"/><path d="M3 10h14M10 2.8c2 2 3.1 4.5 3.1 7.2S12 15.2 10 17.2c-2-2-3.1-4.5-3.1-7.2S8 4.8 10 2.8Z"/></svg>`,
   imageXs: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="2.8" y="4" width="14.4" height="12" rx="2.2"/><circle cx="7.4" cy="8.4" r="1.3"/><path d="M17.2 13l-3.6-3.6L7.8 15.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   fileXs: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M6 3.5h5.5L15.5 7.5v9a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 6 3.5Z"/><path d="M11.2 3.5v4.2h4.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   quoteXs: `<svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 7.5h4v4H6.5L5 14M11 7.5h4v4h-2.5L11 14" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
@@ -210,7 +252,6 @@ const historyListEl = document.getElementById("history-list");
 const chatViewport = document.getElementById("chat-viewport");
 const welcomeStateEl = document.getElementById("welcome-state") || document.getElementById("welcome-view");
 const greetingHeadlineEl = document.getElementById("greeting-headline");
-const quickGridEl = document.getElementById("welcome-suggestions") || document.getElementById("quick-grid");
 const messagesListEl = document.getElementById("messages-list");
 
 const fileInput = document.getElementById("file-input");
@@ -428,22 +469,6 @@ function getInheritedParentPolicy(host) {
   }
   return "allow";
 }
-
-function applyTheme(themeChoice = state.settings.theme) {
-  const pref = ["system", "dark", "light"].includes(themeChoice) ? themeChoice : "light";
-  let resolved = pref;
-  if (pref === "system") {
-    resolved = window.matchMedia?.("(prefers-color-scheme: light)")?.matches ? "light" : "dark";
-  }
-  document.documentElement.setAttribute("data-theme", resolved);
-  for (const btn of themeSegmentedEl.querySelectorAll(".seg-btn")) {
-    btn.classList.toggle("active", btn.dataset.themeChoice === pref);
-  }
-}
-
-window.matchMedia?.("(prefers-color-scheme: light)")?.addEventListener?.("change", () => {
-  if (state.settings.theme === "system") applyTheme("system");
-});
 
 function updateGreetingByTime() {
   if (!greetingHeadlineEl) return;
@@ -1090,7 +1115,6 @@ function updateEmptyState() {
   const isEmpty = !messagesListEl || messagesListEl.children.length === 0;
   appShellEl?.classList.toggle("is-empty", isEmpty);
   welcomeStateEl?.classList.toggle("hidden", !isEmpty);
-  quickGridEl?.classList.toggle("hidden", !isEmpty);
 }
 
 function syncComposerTextareaLayout() {
@@ -2916,6 +2940,10 @@ function syncPopoverKeyboardHighlight(listContainer) {
   if (!listContainer) return;
   const rows = Array.from(listContainer.querySelectorAll(".popover-item"));
   if (rows.length === 0) return;
+  if (state.kbActiveIndex < 0) {
+    for (const r of rows) r.classList.remove("kb-active");
+    return;
+  }
   const clamped = ((state.kbActiveIndex % rows.length) + rows.length) % rows.length;
   state.kbActiveIndex = clamped;
   rows.forEach((r, idx) => {
@@ -3008,7 +3036,7 @@ function renderSlashPopover(filterText = "") {
 function renderTabsPicker(filterText = "") {
   const needle = filterText.trim().toLowerCase();
   tabsPickerListEl.innerHTML = "";
-  state.kbActiveIndex = 0;
+  state.kbActiveIndex = -1;
   const openBrowserTabs = state.allTabs.filter((t) => !/^chrome-extension:\/\//i.test(t.url || ""));
   const showChromeAllOption =
     openBrowserTabs.length > 0 &&
@@ -3250,6 +3278,7 @@ modelMenuBtn.addEventListener("click", (e) => {
     renderModelMenu();
     modelPopover.classList.remove("hidden");
     modelMenuBtn.setAttribute("aria-expanded", "true");
+    modelOptionsListEl?.querySelector(".model-option-btn.selected")?.scrollIntoView?.({ block: "nearest" });
   }
 });
 
@@ -3446,30 +3475,6 @@ popoverWorkspaceRowEl?.addEventListener("click", (e) => {
 });
 
 closePagePreviewBtn?.addEventListener("click", () => pagePreviewPopover.classList.add("hidden"));
-
-if (quickGridEl) {
-  quickGridEl.addEventListener("click", (e) => {
-    const pill = e.target.closest(".suggestion-row, .workflow-chip");
-    if (!pill) return;
-    if (pill.dataset.action === "pick-element") {
-      toggleElementPickerFromUI();
-      return;
-    }
-    if (pill.dataset.action === "record") {
-      startWorkflowRecordingFromUI();
-      return;
-    }
-    const scName = pill.dataset.shortcut;
-    const all = [...(state.shortcuts.custom || []), ...(state.shortcuts.builtin || [])];
-    const found = all.find((s) => s.command === scName);
-    if (found) {
-      setInteractionMode("agent");
-      sendPromptNow(found.prompt);
-    } else if (pill.dataset.prompt) {
-      sendPromptNow(pill.dataset.prompt);
-    }
-  });
-}
 
 chatViewport?.addEventListener("scroll", () => {
   appShellEl?.classList.toggle("is-scrolled", chatViewport.scrollTop > 8);
@@ -3704,18 +3709,18 @@ promptInput.addEventListener("keydown", (e) => {
     if (rows.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        state.kbActiveIndex += 1;
+        state.kbActiveIndex = state.kbActiveIndex < 0 ? 0 : state.kbActiveIndex + 1;
         syncPopoverKeyboardHighlight(activeList);
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        state.kbActiveIndex -= 1;
+        state.kbActiveIndex = state.kbActiveIndex < 0 ? rows.length - 1 : state.kbActiveIndex - 1;
         syncPopoverKeyboardHighlight(activeList);
         return;
       }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
-        const targetRow = rows[state.kbActiveIndex];
+        const targetRow = rows[state.kbActiveIndex >= 0 ? state.kbActiveIndex : 0];
         if (targetRow) {
           e.preventDefault();
           targetRow.click();
@@ -4013,7 +4018,7 @@ function connectLivePort() {
 connectLivePort();
 
 (async function bootstrap() {
-  applyTheme("light");
+  applyTheme(readCachedThemeChoice());
   updateGreetingByTime();
   updateEmptyState();
   updateModeUI();

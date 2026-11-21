@@ -95,6 +95,8 @@ const pendingNativeRpcs = new Map(); // rpcId -> { resolve, reject, timer }
 const sidepanelPorts = new Set();
 const sidepanelPortMeta = new Map(); // port -> { tabId: number | null }
 const configuredSidePanelTabIds = new Set();
+const selectionPopupInjectedTabIds = new Set();
+const selectionPopupInFlightByTabId = new Map();
 // Per-tab independent sidebar state: tabId -> { sessionId, draftText, interactionMode, includeActiveTab, modelId, thoughtLevel, permissionMode, updatedAt }
 const tabPanelStateByTabId = new Map();
 // Per-tab live highlighted webpage selection pushed by selection-popup.js or contextMenus
@@ -118,6 +120,7 @@ const activeTurnByRequest = new Map();
 const pendingPermissionRequests = new Map();
 let lastFocusedWindowId = null;
 let localStateLoaded = false;
+let localStateLoadPromise = null;
 let persistChromeSessionsTimer = null;
 
 // Attached debuggers: tabId -> Promise | true
@@ -154,6 +157,7 @@ let extensionSettings = {
   theme: "light", // "light" | "dark" | "system"
   defaultApprovalMode: "auto", // "auto" | "ask" | "full"
   inlineSelectionPopup: true,
+  themeDefaultVersion: 2,
 };
 
 // Codex in Chrome parity: chronological Browser Activity Stream (ring buffer)
@@ -449,7 +453,7 @@ async function setSitePermissionForHost(rawHost, rawPolicy) {
 
 async function saveExtensionSettings(patch = {}) {
   await ensureLocalStateLoaded();
-  const next = { ...extensionSettings };
+  const next = { ...extensionSettings, themeDefaultVersion: 2 };
   if (typeof patch.cwd === "string") next.cwd = patch.cwd.trim();
   if (typeof patch.customInstructions === "string") next.customInstructions = patch.customInstructions.slice(0, 8000);
   if (["system", "dark", "light"].includes(patch.theme)) next.theme = patch.theme;
@@ -459,6 +463,7 @@ async function saveExtensionSettings(patch = {}) {
   if (typeof patch.inlineSelectionPopup === "boolean") {
     next.inlineSelectionPopup = patch.inlineSelectionPopup;
   }
+  next.themeDefaultVersion = 2;
   extensionSettings = next;
   try {
     if (chrome.storage?.local?.set) {
@@ -556,6 +561,58 @@ function isSafeInjectableUrl(rawUrl) {
     return false;
   }
   return true;
+}
+
+async function injectSelectionPopupIntoTab(tabId, url = "") {
+  const tid = Number(tabId);
+  if (!Number.isInteger(tid) || tid <= 0 || !chrome.scripting?.executeScript) return false;
+  if (selectionPopupInjectedTabIds.has(tid)) return true;
+  if (selectionPopupInFlightByTabId.has(tid)) {
+    return selectionPopupInFlightByTabId.get(tid);
+  }
+  const job = (async () => {
+    try {
+      let targetUrl = typeof url === "string" ? url : "";
+      if (!targetUrl) {
+        if (!chrome.tabs?.get) return false;
+        const tab = await chrome.tabs.get(tid).catch(() => null);
+        if (!tab || tab.discarded) return false;
+        targetUrl = tab.url || tab.pendingUrl || "";
+      }
+      if (!isSafeInjectableUrl(targetUrl)) return false;
+      await chrome.scripting.executeScript({
+        target: { tabId: tid },
+        files: ["selection-popup.js"],
+      });
+      if (selectionPopupInFlightByTabId.get(tid) === job) {
+        selectionPopupInjectedTabIds.add(tid);
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (selectionPopupInFlightByTabId.get(tid) === job) {
+        selectionPopupInFlightByTabId.delete(tid);
+      }
+    }
+  })();
+  selectionPopupInFlightByTabId.set(tid, job);
+  return job;
+}
+
+async function injectSelectionPopupIntoExistingTabs() {
+  try {
+    if (!chrome.tabs?.query || !chrome.scripting?.executeScript) return;
+    const tabs = await chrome.tabs.query({}).catch(() => []);
+    await Promise.allSettled(
+      (Array.isArray(tabs) ? tabs : []).map((t) => {
+        if (!t?.id || t.discarded) return Promise.resolve(false);
+        const url = t.url || t.pendingUrl || "";
+        if (!isSafeInjectableUrl(url)) return Promise.resolve(false);
+        return injectSelectionPopupIntoTab(t.id, url);
+      }),
+    );
+  } catch {}
 }
 
 async function configureSidePanelForTab(tabId) {
@@ -689,38 +746,62 @@ function updateTabPanelState(tabId, patch = {}) {
 
 async function ensureLocalStateLoaded() {
   if (localStateLoaded) return;
-  localStateLoaded = true;
-  try {
-    if (!chrome.storage?.local?.get) return;
-    const data = await chrome.storage.local.get([
-      "agChromeSessions",
-      "agSitePermissions",
-      "agExtensionSettings",
-    ]);
-    if (Array.isArray(data?.agChromeSessions)) {
-      for (const item of data.agChromeSessions) {
-        if (item && typeof item.sessionId === "string" && item.sessionId) {
-          chromeSessions.set(item.sessionId, item);
+  if (localStateLoadPromise) return localStateLoadPromise;
+  localStateLoadPromise = (async () => {
+    let migratedThemeDefault = false;
+    try {
+      if (!chrome.storage?.local?.get) return;
+      const data = await chrome.storage.local.get([
+        "agChromeSessions",
+        "agSitePermissions",
+        "agExtensionSettings",
+      ]);
+      if (Array.isArray(data?.agChromeSessions)) {
+        for (const item of data.agChromeSessions) {
+          if (item && typeof item.sessionId === "string" && item.sessionId) {
+            chromeSessions.set(item.sessionId, item);
+          }
         }
       }
-    }
-    if (data?.agSitePermissions && typeof data.agSitePermissions === "object") {
-      for (const [rawHost, policy] of Object.entries(data.agSitePermissions)) {
-        const normalizedHost = normalizeSiteHost(rawHost);
-        if (normalizedHost && ["allow", "ask", "block"].includes(policy)) {
-          sitePermissions.set(normalizedHost, policy);
+      if (data?.agSitePermissions && typeof data.agSitePermissions === "object") {
+        for (const [rawHost, policy] of Object.entries(data.agSitePermissions)) {
+          const normalizedHost = normalizeSiteHost(rawHost);
+          if (normalizedHost && ["allow", "ask", "block"].includes(policy)) {
+            sitePermissions.set(normalizedHost, policy);
+          }
+        }
+        pruneOrphanAllowSiteRules();
+      }
+      if (data?.agExtensionSettings && typeof data.agExtensionSettings === "object") {
+        const stored = data.agExtensionSettings;
+        const needsThemeMigration = stored.themeDefaultVersion !== 2;
+        extensionSettings = {
+          ...extensionSettings,
+          ...stored,
+          ...(needsThemeMigration ? { theme: "light", themeDefaultVersion: 2 } : {}),
+          inlineSelectionPopup: stored.inlineSelectionPopup !== false,
+        };
+        if (needsThemeMigration) {
+          migratedThemeDefault = true;
+          try {
+            if (chrome.storage?.local?.set) {
+              await chrome.storage.local.set({ agExtensionSettings: extensionSettings });
+            }
+          } catch {}
         }
       }
-      pruneOrphanAllowSiteRules();
+    } catch {} finally {
+      localStateLoaded = true;
     }
-    if (data?.agExtensionSettings && typeof data.agExtensionSettings === "object") {
-      extensionSettings = {
-        ...extensionSettings,
-        ...data.agExtensionSettings,
-        inlineSelectionPopup: data.agExtensionSettings.inlineSelectionPopup !== false,
-      };
+    if (migratedThemeDefault) {
+      broadcastToSidePanels({
+        type: "sidepanel:settingsUpdated",
+        settings: { ...extensionSettings },
+      });
+      broadcastSelectionConfigToTabs().catch(() => {});
     }
-  } catch {}
+  })();
+  return localStateLoadPromise;
 }
 
 function schedulePersistChromeSessions() {
@@ -4049,6 +4130,8 @@ if (chrome.tabs?.onReplaced?.addListener) {
       attachedTabs.delete(removedTabId);
       releasedScratchTabIds.delete(removedTabId);
       configuredSidePanelTabIds.delete(removedTabId);
+      selectionPopupInjectedTabIds.delete(removedTabId);
+      selectionPopupInFlightByTabId.delete(removedTabId);
       liveSelectionByTabId.delete(removedTabId);
       if (tabPanelStateByTabId.delete(removedTabId)) {
         persistTabPanelStates().catch(() => {});
@@ -4057,6 +4140,8 @@ if (chrome.tabs?.onReplaced?.addListener) {
     if (addedTabId) {
       removedTabIdsDuringRestore.delete(addedTabId);
       eagerSessionOnlyTabIds.delete(addedTabId);
+      selectionPopupInjectedTabIds.delete(addedTabId);
+      selectionPopupInFlightByTabId.delete(addedTabId);
       configureSidePanelForTab(addedTabId).catch(() => {});
     }
   });
@@ -4068,6 +4153,8 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
   attachedTabs.delete(tabId);
   releasedScratchTabIds.delete(tabId);
   configuredSidePanelTabIds.delete(tabId);
+  selectionPopupInjectedTabIds.delete(tabId);
+  selectionPopupInFlightByTabId.delete(tabId);
   liveSelectionByTabId.delete(tabId);
   for (const key of Array.from(lastCdpActivityByKey.keys())) {
     if (key.startsWith(`${tabId}:`)) {
@@ -4117,6 +4204,10 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (!configuredSidePanelTabIds.has(tabId)) {
     configureSidePanelForTab(tabId).catch(() => {});
+  }
+  if (changeInfo.status === "loading") {
+    selectionPopupInjectedTabIds.delete(tabId);
+    selectionPopupInFlightByTabId.delete(tabId);
   }
   if (changeInfo.url || changeInfo.status === "loading") {
     if (liveSelectionByTabId.delete(tabId)) {
@@ -4209,6 +4300,9 @@ if (chrome.tabs?.onActivated?.addListener) {
     }
     if (activeInfo?.tabId) {
       configureSidePanelForTab(activeInfo.tabId).catch(() => {});
+      if (!selectionPopupInjectedTabIds.has(activeInfo.tabId)) {
+        injectSelectionPopupIntoTab(activeInfo.tabId).catch(() => {});
+      }
     }
     broadcastToSidePanels({ type: "sidepanel:tabsChanged", tabId: activeInfo.tabId, windowId: activeInfo?.windowId || null });
   });
@@ -4346,6 +4440,7 @@ chrome.runtime.onConnect.addListener((port) => {
         (async () => {
           try {
             await ensureLocalStateLoaded();
+            if (portDisconnected) return;
             let trustedUrl = port.sender?.tab?.url || port.sender?.url || "";
             let trustedTitle = port.sender?.tab?.title || "";
             if (!trustedUrl && portTabId) {
@@ -4355,6 +4450,7 @@ chrome.runtime.onConnect.addListener((port) => {
                 if (!trustedTitle) trustedTitle = t?.title || "";
               } catch {}
             }
+            if (portDisconnected) return;
             const policyUrl = trustedUrl || msgPageUrl;
             const host = normalizeHostFromUrl(policyUrl);
             if (host && getSitePolicyForHost(host) === "block") {
@@ -4507,61 +4603,74 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Highlight Selection Inline Ask & Auto Sidebar Tag RPCs
   if (msg.type === "selection:getConfig") {
     (async () => {
-      await ensureLocalStateLoaded();
-      let pageUrl = sender?.tab?.url || sender?.url || "";
-      if (!pageUrl && senderTabId) {
-        try {
-          const t = await chrome.tabs.get(senderTabId);
-          pageUrl = t?.url || t?.pendingUrl || "";
-        } catch {}
+      try {
+        await ensureLocalStateLoaded();
+        let pageUrl = sender?.tab?.url || sender?.url || "";
+        if (!pageUrl && senderTabId) {
+          try {
+            const t = await chrome.tabs.get(senderTabId);
+            pageUrl = t?.url || t?.pendingUrl || "";
+          } catch {}
+        }
+        sendResponse(buildSelectionConfigForUrl(pageUrl || msg.url || "", senderTabId));
+      } catch {
+        sendResponse(buildSelectionConfigForUrl(msg.url || "", senderTabId));
       }
-      sendResponse(buildSelectionConfigForUrl(pageUrl || msg.url || "", senderTabId));
     })();
     return true;
   }
 
   if (msg.type === "selection:changed") {
     (async () => {
-      await ensureLocalStateLoaded();
-      let pageUrl = sender?.tab?.url || sender?.url || "";
-      let pageTitle = sender?.tab?.title || String(msg.title || "").slice(0, 300);
-      if (!pageUrl && senderTabId) {
-        try {
-          const t = await chrome.tabs.get(senderTabId);
-          pageUrl = t?.url || t?.pendingUrl || "";
-          if (!pageTitle) pageTitle = t?.title || "";
-        } catch {}
-      }
-      const effectiveUrl = pageUrl || String(msg.url || "").slice(0, 2000);
-      if (getSitePolicyForUrl(effectiveUrl) === "block") {
-        if (senderTabId) liveSelectionByTabId.delete(senderTabId);
-        sendResponse({ ok: false, blocked: true });
-        return;
-      }
-      const cleanText = String(msg.text || "").trim().slice(0, 2400);
-      if (senderTabId) {
-        if (cleanText) {
-          liveSelectionByTabId.set(senderTabId, {
-            text: cleanText,
-            url: effectiveUrl,
-            title: pageTitle,
-            ts: Date.now(),
-          });
-          broadcastToSidePanels(
-            {
-              type: "sidepanel:selectionChanged",
-              tabId: senderTabId,
+      try {
+        await ensureLocalStateLoaded();
+        let pageUrl = sender?.tab?.url || sender?.url || "";
+        let pageTitle = sender?.tab?.title || String(msg.title || "").slice(0, 300);
+        if (!pageUrl && senderTabId) {
+          try {
+            const t = await chrome.tabs.get(senderTabId);
+            pageUrl = t?.url || t?.pendingUrl || "";
+            if (!pageTitle) pageTitle = t?.title || "";
+          } catch {}
+        }
+        const effectiveUrl = pageUrl || String(msg.url || "").slice(0, 2000);
+        if (getSitePolicyForUrl(effectiveUrl) === "block") {
+          if (senderTabId && liveSelectionByTabId.delete(senderTabId)) {
+            broadcastToSidePanels(
+              { type: "sidepanel:selectionChanged", tabId: senderTabId, text: "", clearedByInline: true },
+              { tabId: senderTabId },
+            );
+          }
+          sendResponse({ ok: false, blocked: true });
+          return;
+        }
+        const cleanText = String(msg.text || "").trim().slice(0, 2400);
+        if (senderTabId) {
+          if (cleanText) {
+            liveSelectionByTabId.set(senderTabId, {
               text: cleanText,
               url: effectiveUrl,
               title: pageTitle,
-            },
-            { tabId: senderTabId },
-          );
-        } else {
-          liveSelectionByTabId.delete(senderTabId);
+              ts: Date.now(),
+            });
+            broadcastToSidePanels(
+              {
+                type: "sidepanel:selectionChanged",
+                tabId: senderTabId,
+                text: cleanText,
+                url: effectiveUrl,
+                title: pageTitle,
+              },
+              { tabId: senderTabId },
+            );
+          } else {
+            liveSelectionByTabId.delete(senderTabId);
+          }
         }
+        sendResponse({ ok: true, tabId: senderTabId, text: cleanText });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || String(err) });
       }
-      sendResponse({ ok: true, tabId: senderTabId, text: cleanText });
     })();
     return true;
   }
@@ -4586,7 +4695,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "selection:openInSidebar") {
     const targetTabId = senderTabId;
     const sid = msg.sessionId ? String(msg.sessionId).trim() : null;
-    if (targetTabId && sid) {
+    if (!targetTabId) {
+      sendResponse({ ok: false, tabId: null, sessionId: sid, error: "Could not determine browser tab for Side Panel." });
+      return true;
+    }
+    if (sid) {
       if (!tabPanelStateByTabId.has(targetTabId)) {
         eagerSessionOnlyTabIds.add(targetTabId);
       }
@@ -4594,59 +4707,61 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     let openPromise = null;
     let syncOpenError = null;
-    if (targetTabId) {
-      try {
-        if (chrome.sidePanel?.setOptions) {
-          Promise.resolve(
-            chrome.sidePanel.setOptions({
-              tabId: targetTabId,
-              path: `sidepanel.html?tabId=${targetTabId}`,
-              enabled: true,
-            }),
-          ).catch(() => {});
-          configuredSidePanelTabIds.add(targetTabId);
-        }
-        if (chrome.sidePanel?.open) {
-          openPromise = Promise.resolve(chrome.sidePanel.open({ tabId: targetTabId }));
-        }
-      } catch (err) {
-        syncOpenError = err?.message || String(err);
+    try {
+      if (chrome.sidePanel?.setOptions) {
+        Promise.resolve(
+          chrome.sidePanel.setOptions({
+            tabId: targetTabId,
+            path: `sidepanel.html?tabId=${targetTabId}`,
+            enabled: true,
+          }),
+        ).catch(() => {});
+        configuredSidePanelTabIds.add(targetTabId);
       }
+      if (chrome.sidePanel?.open) {
+        openPromise = Promise.resolve(chrome.sidePanel.open({ tabId: targetTabId }));
+      }
+    } catch (err) {
+      syncOpenError = err?.message || String(err);
     }
     (async () => {
-      await restoreSessionState();
-      if (targetTabId) eagerSessionOnlyTabIds.delete(targetTabId);
-      if (targetTabId && sid) {
-        updateTabPanelState(targetTabId, { sessionId: sid });
-      }
-      if (syncOpenError) {
-        sendResponse({ ok: false, tabId: targetTabId, sessionId: sid, error: syncOpenError });
-        return;
-      }
-      if (openPromise) {
-        try {
-          await openPromise;
-        } catch (err) {
-          sendResponse({
-            ok: false,
-            tabId: targetTabId,
-            sessionId: sid,
-            error: err?.message || String(err) || "Could not open Side Panel.",
-          });
+      try {
+        await Promise.all([restoreSessionState(), ensureLocalStateLoaded()]);
+        eagerSessionOnlyTabIds.delete(targetTabId);
+        if (sid) {
+          updateTabPanelState(targetTabId, { sessionId: sid });
+        }
+        if (syncOpenError) {
+          sendResponse({ ok: false, tabId: targetTabId, sessionId: sid, error: syncOpenError });
           return;
         }
+        if (openPromise) {
+          try {
+            await openPromise;
+          } catch (err) {
+            sendResponse({
+              ok: false,
+              tabId: targetTabId,
+              sessionId: sid,
+              error: err?.message || String(err) || "Could not open Side Panel.",
+            });
+            return;
+          }
+        }
+        if (sid) {
+          broadcastToSidePanels(
+            {
+              type: "sidepanel:loadSessionFromInline",
+              tabId: targetTabId,
+              sessionId: sid,
+            },
+            { tabId: targetTabId },
+          );
+        }
+        sendResponse({ ok: true, tabId: targetTabId, sessionId: sid });
+      } catch (err) {
+        sendResponse({ ok: false, tabId: targetTabId, sessionId: sid, error: err?.message || String(err) });
       }
-      if (targetTabId && sid) {
-        broadcastToSidePanels(
-          {
-            type: "sidepanel:loadSessionFromInline",
-            tabId: targetTabId,
-            sessionId: sid,
-          },
-          { tabId: targetTabId },
-        );
-      }
-      sendResponse({ ok: true, tabId: targetTabId, sessionId: sid });
     })();
     return true;
   }
@@ -5213,6 +5328,7 @@ chrome.runtime.onInstalled.addListener(() => {
   ensureOffscreenKeepalive();
   connectNativeBridge();
   syncScheduleAlarms().catch(() => {});
+  injectSelectionPopupIntoExistingTabs().catch(() => {});
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -5221,6 +5337,7 @@ chrome.runtime.onStartup.addListener(() => {
   ensureOffscreenKeepalive();
   connectNativeBridge();
   syncScheduleAlarms().catch(() => {});
+  injectSelectionPopupIntoExistingTabs().catch(() => {});
 });
 
 // Immediate boot initialization
@@ -5229,6 +5346,7 @@ chrome.runtime.onStartup.addListener(() => {
   setupContextMenus();
   await restoreSessionState();
   await ensureLocalStateLoaded();
+  injectSelectionPopupIntoExistingTabs().catch(() => {});
   await resolveLastFocusedWindowId().catch(() => {});
   await ensureOffscreenKeepalive();
   await connectNativeBridge();

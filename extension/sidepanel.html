@@ -142,7 +142,7 @@
         <div class="recording-info">
           <span class="picker-dot"></span>
           <div class="recording-copy">
-            <span class="recording-title">Pick an element on this page</span>
+            <span class="recording-title">Element picker active</span>
             <span class="recording-sub">Click any element · Esc to cancel</span>
           </div>
         </div>
@@ -379,26 +379,28 @@
           <div class="glass-popover upward-popover model-popover hidden" id="model-popover" role="menu">
             <div class="model-options-list" id="model-options-list"></div>
 
-            <div class="popover-inline-group" id="thought-level-section">
-              <div class="popover-divider"></div>
-              <div class="popover-inline-row">
-                <span class="popover-inline-label">Effort</span>
-                <div class="segmented-control compact" id="thought-level-segmented" role="radiogroup" aria-label="Reasoning effort">
-                  <button type="button" class="seg-btn" data-thought-level="low" data-thought="low">Low</button>
-                  <button type="button" class="seg-btn active" data-thought-level="medium" data-thought="medium">Med</button>
-                  <button type="button" class="seg-btn" data-thought-level="high" data-thought="high">High</button>
-                  <button type="button" class="seg-btn" data-thought-level="xhigh" data-thought="xhigh">XHigh</button>
+            <div class="popover-divider"></div>
+
+            <div class="popover-controls-footer">
+              <div class="popover-inline-group" id="thought-level-section">
+                <div class="popover-inline-row">
+                  <span class="popover-inline-label">Effort</span>
+                  <div class="segmented-control compact" id="thought-level-segmented" role="radiogroup" aria-label="Reasoning effort">
+                    <button type="button" class="seg-btn" data-thought-level="low" data-thought="low">Low</button>
+                    <button type="button" class="seg-btn active" data-thought-level="medium" data-thought="medium">Med</button>
+                    <button type="button" class="seg-btn" data-thought-level="high" data-thought="high">High</button>
+                    <button type="button" class="seg-btn" data-thought-level="xhigh" data-thought="xhigh">XHigh</button>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div class="popover-divider"></div>
-            <div class="popover-inline-row">
-              <span class="popover-inline-label">Access</span>
-              <div class="segmented-control compact" id="permission-segmented" role="radiogroup" aria-label="Default approval mode">
-                <button type="button" class="seg-btn active" data-perm="auto" title="Auto-approve safe browser reads">Auto</button>
-                <button type="button" class="seg-btn" data-perm="ask" title="Prompt before running tools">Ask</button>
-                <button type="button" class="seg-btn" data-perm="full" title="Auto-approve all tools">Full</button>
+              <div class="popover-inline-row">
+                <span class="popover-inline-label">Access</span>
+                <div class="segmented-control compact" id="permission-segmented" role="radiogroup" aria-label="Default approval mode">
+                  <button type="button" class="seg-btn active" data-perm="auto" title="Auto-approve safe browser reads">Auto</button>
+                  <button type="button" class="seg-btn" data-perm="ask" title="Prompt before running tools">Ask</button>
+                  <button type="button" class="seg-btn" data-perm="full" title="Auto-approve all tools">Full</button>
+                </div>
               </div>
             </div>
 
@@ -411,7 +413,7 @@
           <!-- + Attachment Menu (Focused 4-Item Context Menu) -->
           <div class="glass-popover upward-popover add-menu hidden" id="add-menu-popover" role="menu">
             <button type="button" class="menu-action-item" id="menu-attach-file-btn">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65">
                 <path
                   d="M21.4 11.1l-8.8 8.8a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"
                   stroke-linecap="round"
@@ -422,7 +424,7 @@
             </button>
 
             <button type="button" class="menu-action-item" id="screenshot-btn">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65">
                 <rect x="3.5" y="5" width="17" height="14" rx="2.8" />
                 <circle cx="9" cy="10.2" r="1.6" />
                 <path d="M20.5 15.2l-4.2-4.2L9.5 18" stroke-linecap="round" stroke-linejoin="round" />
@@ -431,7 +433,7 @@
             </button>
 
             <button type="button" class="menu-action-item" id="menu-pick-element-btn">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65">
                 <circle cx="12" cy="12" r="6.5" />
                 <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21" stroke-linecap="round" />
                 <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
@@ -440,7 +442,7 @@
             </button>
 
             <button type="button" class="menu-action-item" id="menu-share-tabs-btn">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65">
                 <rect x="3.5" y="5" width="17" height="14" rx="2.8" />
                 <path d="M3.5 9.2h17" stroke-linecap="round" />
               </svg>
@@ -590,44 +592,6 @@
             </div>
           </div>
         </footer>
-
-        <!-- Left-Aligned Borderless Monochrome Starter Prompts (Empty State Only) -->
-        <div class="welcome-suggestions" id="welcome-suggestions">
-          <button
-            type="button"
-            class="suggestion-row"
-            data-prompt="Summarize the key points from this page concisely."
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65">
-              <path
-                d="M12 6.5c-2.2-1.5-5-1.8-8-1.2v12.4c3-.6 5.8-.3 8 1.2m0-12.4c2.2-1.5 5-1.8 8-1.2v12.4c-3-.6-5.8-.3-8 1.2m0-12.4v12.4"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-            <span>Summarize this page</span>
-          </button>
-
-          <button
-            type="button"
-            class="suggestion-row"
-            data-prompt="Extract the important data, links, or structured details from this tab."
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65">
-              <path d="M4 16.5l5.5-5.5 4 4L20 8.5M15.5 8.5H20V13" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-            <span>Extract key details from this tab</span>
-          </button>
-
-          <button type="button" class="suggestion-row" data-action="pick-element">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65">
-              <circle cx="12" cy="12" r="6.5" />
-              <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21" stroke-linecap="round" />
-              <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
-            </svg>
-            <span>Pick an element on this page</span>
-          </button>
-        </div>
       </div>
     </div>
 

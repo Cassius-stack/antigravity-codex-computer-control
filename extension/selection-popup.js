@@ -1,7 +1,6 @@
 (() => {
   if (typeof window === "undefined" || typeof document === "undefined") return;
   if (window.__agSelectionPopupInstalled) return;
-  window.__agSelectionPopupInstalled = true;
 
   const HOST_ID = "__ag-selection-popup-host";
   const PICKER_ROOT_ID = "__ag-element-picker-root";
@@ -10,10 +9,45 @@
   const MAX_SELECTION_CHARS = 2400;
   const VIEWPORT_MARGIN = 12;
   const ANCHOR_GAP = 10;
-  const COMPACT_MAX_WIDTH = 310;
-  const EXPANDED_MAX_WIDTH = 380;
+  const COMPACT_MAX_WIDTH = 300;
+  const EXPANDED_MAX_WIDTH = 360;
+  const CONFIG_TIMEOUT_MS = 500;
+  const CONFIG_RETRY_DELAY_MS = 1800;
+  const MAX_CONFIG_RETRIES = 4;
+  const DEFAULT_CONFIG_FALLBACK = { enabled: true, policy: "allow", theme: "light" };
 
   const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function removeOrphanHosts() {
+    try {
+      let existing = document.getElementById(HOST_ID);
+      while (existing) {
+        existing.remove?.();
+        const next = document.getElementById(HOST_ID);
+        if (next === existing) break;
+        existing = next;
+      }
+    } catch {}
+  }
+
+  function getChromeRuntime() {
+    try {
+      return typeof chrome !== "undefined" && chrome.runtime ? chrome.runtime : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Remove any orphaned popup left behind by a previous extension version before installing.
+  removeOrphanHosts();
+
+  const initialRt = getChromeRuntime();
+  const bootedWithRuntimeId = Boolean(initialRt && typeof initialRt.id === "string" && initialRt.id.length > 0);
+  if (!initialRt || ("id" in initialRt && !initialRt.id) || typeof initialRt.sendMessage !== "function") {
+    return;
+  }
+
+  window.__agSelectionPopupInstalled = true;
 
   let config = {
     enabled: true,
@@ -22,6 +56,11 @@
     tabId: null,
   };
   let configLoaded = false;
+  let configHydrated = false;
+  let configInFlight = null;
+  let configTimeoutTimer = null;
+  let configRetryTimer = null;
+  let configRetryCount = 0;
 
   // UI & runtime state
   let hostEl = null;
@@ -54,17 +93,21 @@
   let mode = "hidden"; // "hidden" | "input" | "streaming" | "answer" | "error"
   let isPointerDown = false;
   let interactingWithPopup = false;
+  let interactingResetTimer = null;
   let pointerDownSnapshot = null;
   let evalTimer = null;
   let evalPriority = 0; // 0 = none, 1 = selectionchange, 2 = keyboard/pointer
   let copyResetTimer = null;
   let sparkUidCounter = 0;
   let reqSeq = 0;
+  let contextInvalidated = false;
 
   let activeSelectionText = "";
   let activeRange = null;
   let activeAnchorRect = null;
   let lastSentSelectionText = "";
+  let lastShownSignature = "";
+  let lastSentAt = 0;
   let dismissedSelectionText = "";
 
   let activePort = null;
@@ -73,15 +116,90 @@
   let answerText = "";
   let activeTheme = "light";
 
-  function getChromeRuntime() {
+  const listenerCleanups = [];
+  const nodeIdentityMap = typeof WeakMap === "function" ? new WeakMap() : null;
+  let nextNodeIdentity = 1;
+
+  function registerListener(target, type, fn, opts) {
+    if (!target || typeof target.addEventListener !== "function") return;
+    target.addEventListener(type, fn, opts);
+    listenerCleanups.push(() => {
+      try {
+        target.removeEventListener?.(type, fn, opts);
+      } catch {}
+    });
+  }
+
+  function isRuntimeContextInvalidated() {
+    if (contextInvalidated) return true;
+    const rt = getChromeRuntime();
+    if (!rt) return true;
     try {
-      return typeof chrome !== "undefined" && chrome.runtime ? chrome.runtime : null;
+      const id = rt.id;
+      if (bootedWithRuntimeId && !id) return true;
+      if ("id" in rt && !id) return true;
     } catch {
-      return null;
+      return true;
     }
+    if (typeof rt.sendMessage !== "function") return true;
+    return false;
+  }
+
+  function teardownInvalidated() {
+    if (contextInvalidated) return;
+    contextInvalidated = true;
+
+    clearTimeout(evalTimer);
+    evalTimer = null;
+    evalPriority = 0;
+    clearTimeout(copyResetTimer);
+    copyResetTimer = null;
+    clearTimeout(configTimeoutTimer);
+    configTimeoutTimer = null;
+    clearTimeout(configRetryTimer);
+    configRetryTimer = null;
+    clearTimeout(interactingResetTimer);
+    interactingResetTimer = null;
+
+    isPointerDown = false;
+    interactingWithPopup = false;
+    pointerDownSnapshot = null;
+    mode = "hidden";
+    activeRange = null;
+
+    closeActivePort();
+
+    while (listenerCleanups.length > 0) {
+      const cleanup = listenerCleanups.pop();
+      try {
+        cleanup();
+      } catch {}
+    }
+
+    if (hostEl) {
+      try {
+        hostEl.remove?.();
+      } catch {}
+    }
+    hostEl = null;
+    shadowRoot = null;
+    cardEl = null;
+
+    try {
+      window.__agSelectionPopupInstalled = false;
+    } catch {}
+  }
+
+  function guardContextAlive() {
+    if (isRuntimeContextInvalidated()) {
+      teardownInvalidated();
+      return false;
+    }
+    return true;
   }
 
   async function sendRuntimeMessage(msg) {
+    if (!guardContextAlive()) return null;
     try {
       const rt = getChromeRuntime();
       if (!rt || typeof rt.sendMessage !== "function") return null;
@@ -90,17 +208,26 @@
         return await result;
       }
       return result ?? null;
-    } catch {
+    } catch (err) {
+      const text = String(err?.message || err || "");
+      if (/invalidated/i.test(text) || isRuntimeContextInvalidated()) {
+        teardownInvalidated();
+      }
       return null;
     }
   }
 
   function connectRuntimePort(name) {
+    if (!guardContextAlive()) return null;
     try {
       const rt = getChromeRuntime();
       if (!rt || typeof rt.connect !== "function") return null;
       return rt.connect({ name });
-    } catch {
+    } catch (err) {
+      const text = String(err?.message || err || "");
+      if (/invalidated/i.test(text) || isRuntimeContextInvalidated()) {
+        teardownInvalidated();
+      }
       return null;
     }
   }
@@ -339,7 +466,7 @@
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
         color: var(--sp-text);
-        background: var(--sp-bg);
+        background: var(--sp-card-bg);
         border: 1px solid var(--sp-border);
         box-shadow: var(--sp-shadow);
         user-select: text;
@@ -354,56 +481,72 @@
 
       .ag-sp-card[data-theme="dark"] {
         color-scheme: dark;
-        --sp-bg: #17181c;
-        --sp-bg-elevated: #1d1f25;
-        --sp-bg-subtle: rgba(255, 255, 255, 0.045);
+        --sp-bg: #15161a;
+        --sp-pill-bg: #191a1e;
+        --sp-card-bg: #191a1e;
+        --sp-header-bg: #141519;
+        --sp-bg-elevated: #1e2026;
+        --sp-bg-subtle: rgba(255, 255, 255, 0.04);
         --sp-bg-hover: rgba(255, 255, 255, 0.075);
         --sp-bg-chip: rgba(255, 255, 255, 0.07);
-        --sp-border: rgba(255, 255, 255, 0.10);
-        --sp-border-subtle: rgba(255, 255, 255, 0.075);
+        --sp-chip-border: rgba(255, 255, 255, 0.07);
+        --sp-border: rgba(255, 255, 255, 0.11);
+        --sp-border-subtle: rgba(255, 255, 255, 0.07);
+        --sp-footer-border: rgba(255, 255, 255, 0.06);
         --sp-text: #e8eaed;
-        --sp-text-strong: #f4f6fa;
+        --sp-text-strong: #f4f5f8;
         --sp-text-secondary: #b9beca;
         --sp-text-muted: #8b909e;
-        --sp-text-dim: #666b78;
-        --sp-accent: #4c8df6;
-        --sp-send-bg: #eceef5;
-        --sp-send-fg: #0f1012;
-        --sp-send-disabled-bg: rgba(255, 255, 255, 0.09);
-        --sp-send-disabled-fg: #606573;
-        --sp-shadow: 0 12px 34px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.24);
+        --sp-text-dim: #767c8b;
+        --sp-accent: #E08E6D;
+        --sp-caret: #ECEAE4;
+        --sp-send-bg: #ECEAE4;
+        --sp-send-hover-bg: #FFFFFF;
+        --sp-send-fg: #141518;
+        --sp-send-disabled-bg: rgba(255, 255, 255, 0.08);
+        --sp-send-disabled-fg: #676d7c;
+        --sp-shadow-pill: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.28);
+        --sp-shadow: 0 20px 50px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.30);
         --sp-shimmer-base: #7c8291;
         --sp-shimmer-peak: #f0f2f7;
         --sp-danger: #f87171;
         --sp-ok: #4ade80;
-        --sp-scroll-thumb: rgba(142, 147, 160, 0.28);
+        --sp-scroll-thumb: rgba(142, 147, 160, 0.26);
       }
 
       .ag-sp-card[data-theme="light"] {
         color-scheme: light;
         --sp-bg: #FAF9F5;
+        --sp-pill-bg: #FFFFFF;
+        --sp-card-bg: #FFFFFF;
+        --sp-header-bg: #FAF9F5;
         --sp-bg-elevated: #FFFFFF;
-        --sp-bg-subtle: #F4F2EC;
-        --sp-bg-hover: rgba(31, 30, 29, 0.06);
-        --sp-bg-chip: #EFECE3;
+        --sp-bg-subtle: #F7F5EF;
+        --sp-bg-hover: rgba(31, 30, 29, 0.055);
+        --sp-bg-chip: #F3F1EB;
+        --sp-chip-border: rgba(31, 30, 29, 0.065);
         --sp-border: rgba(31, 30, 29, 0.11);
-        --sp-border-subtle: rgba(31, 30, 29, 0.08);
+        --sp-border-subtle: rgba(31, 30, 29, 0.065);
+        --sp-footer-border: rgba(31, 30, 29, 0.055);
         --sp-text: #1F1E1D;
         --sp-text-strong: #141312;
         --sp-text-secondary: #68645D;
-        --sp-text-muted: #938E85;
-        --sp-text-dim: #938E85;
-        --sp-accent: #1a73e8;
+        --sp-text-muted: #8E8980;
+        --sp-text-dim: #9A958B;
+        --sp-accent: #B85332;
+        --sp-caret: #1F1E1D;
         --sp-send-bg: #1F1E1D;
-        --sp-send-fg: #FAF9F5;
-        --sp-send-disabled-bg: rgba(31, 30, 29, 0.08);
-        --sp-send-disabled-fg: #9E998F;
-        --sp-shadow: 0 12px 34px rgba(31, 30, 29, 0.13), 0 2px 8px rgba(31, 30, 29, 0.06);
+        --sp-send-hover-bg: #33312F;
+        --sp-send-fg: #FFFFFF;
+        --sp-send-disabled-bg: #EFECE6;
+        --sp-send-disabled-fg: #A39E95;
+        --sp-shadow-pill: 0 10px 28px rgba(31, 30, 29, 0.10), 0 2px 7px rgba(31, 30, 29, 0.05);
+        --sp-shadow: 0 18px 44px rgba(31, 30, 29, 0.13), 0 4px 12px rgba(31, 30, 29, 0.06);
         --sp-shimmer-base: #938E85;
         --sp-shimmer-peak: #1F1E1D;
         --sp-danger: #dc2626;
         --sp-ok: #15803d;
-        --sp-scroll-thumb: rgba(104, 100, 93, 0.24);
+        --sp-scroll-thumb: rgba(104, 100, 93, 0.22);
       }
 
       .ag-sp-hidden {
@@ -412,10 +555,13 @@
 
       /* Compact Input Pill Mode */
       .ag-sp-card[data-mode="input"] {
-        width: min(310px, calc(100vw - 24px));
-        max-width: 310px;
+        width: min(300px, calc(100vw - 24px));
+        max-width: 300px;
+        height: 38px;
         border-radius: 999px;
-        padding: 5px 6px 5px 10px;
+        padding: 0 6px 0 11px;
+        background: var(--sp-pill-bg);
+        box-shadow: var(--sp-shadow-pill);
       }
 
       .ag-sp-compact-bar {
@@ -423,7 +569,7 @@
         align-items: center;
         gap: 6px;
         width: 100%;
-        min-height: 28px;
+        height: 100%;
       }
 
       .ag-sp-spark {
@@ -445,7 +591,7 @@
         font-size: 13px;
         line-height: 20px;
         font-weight: 400;
-        caret-color: var(--sp-accent);
+        caret-color: var(--sp-caret);
       }
 
       .ag-sp-input::placeholder {
@@ -476,7 +622,7 @@
       }
 
       .ag-sp-send-btn:hover:not(:disabled) {
-        opacity: 0.9;
+        background: var(--sp-send-hover-bg);
       }
 
       .ag-sp-send-btn:active:not(:disabled) {
@@ -506,9 +652,10 @@
       .ag-sp-card[data-mode="streaming"],
       .ag-sp-card[data-mode="answer"],
       .ag-sp-card[data-mode="error"] {
-        width: min(380px, calc(100vw - 24px));
-        max-width: 380px;
+        width: min(360px, calc(100vw - 24px));
+        max-width: 360px;
         border-radius: 16px;
+        background: var(--sp-card-bg);
         overflow: hidden;
       }
 
@@ -522,15 +669,15 @@
         display: flex;
         flex-direction: column;
         gap: 5px;
-        padding: 10px 12px 9px;
+        padding: 10px 10px 10px 14px;
         border-bottom: 1px solid var(--sp-border-subtle);
-        background: var(--sp-bg);
+        background: var(--sp-header-bg);
       }
 
       .ag-sp-header-top {
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 6px;
         min-width: 0;
       }
 
@@ -548,7 +695,8 @@
       .ag-sp-question {
         font-size: 13px;
         font-weight: 500;
-        line-height: 1.38;
+        line-height: 1.4;
+        letter-spacing: -0.005em;
         color: var(--sp-text-strong);
         display: -webkit-box;
         -webkit-line-clamp: 2;
@@ -558,9 +706,10 @@
       }
 
       .ag-sp-body {
-        max-height: 280px;
+        max-height: 276px;
         overflow-y: auto;
-        padding: 11px 13px;
+        padding: 12px 14px 10px;
+        background: var(--sp-card-bg);
         color: var(--sp-text);
         font-size: 13px;
         line-height: 1.56;
@@ -625,7 +774,7 @@
         font-family: var(--font-serif);
         font-size: 14px;
         line-height: 1.62;
-        letter-spacing: -0.005em;
+        letter-spacing: -0.004em;
       }
 
       .ag-sp-md > *:first-child {
@@ -637,7 +786,7 @@
       }
 
       .ag-sp-md p {
-        margin: 0 0 8px;
+        margin: 0 0 9px;
       }
 
       .ag-sp-md h3,
@@ -661,18 +810,22 @@
 
       .ag-sp-md ul,
       .ag-sp-md ol {
-        margin: 0 0 8px;
-        padding-left: 18px;
+        margin: 0 0 9px;
+        padding-left: 17px;
       }
 
       .ag-sp-md li {
-        margin-bottom: 3px;
+        margin-bottom: 4px;
+      }
+
+      .ag-sp-md li::marker {
+        color: var(--sp-text-muted);
       }
 
       .ag-sp-md blockquote {
-        margin: 6px 0 8px;
+        margin: 6px 0 9px;
         padding: 2px 0 2px 10px;
-        border-left: 2px solid var(--sp-border);
+        border-left: 2px solid var(--sp-accent);
         color: var(--sp-text-secondary);
       }
 
@@ -693,8 +846,9 @@
       }
 
       .ag-sp-md code {
-        padding: 1.5px 5px;
+        padding: 1px 5px;
         border-radius: 5px;
+        border: 1px solid var(--sp-chip-border);
         background: var(--sp-bg-chip);
         font-family: var(--font-mono);
         font-size: 11.5px;
@@ -702,8 +856,8 @@
 
       .ag-sp-md pre {
         margin: 7px 0 9px;
-        padding: 8px 10px;
-        border-radius: 9px;
+        padding: 9px 11px;
+        border-radius: 10px;
         border: 1px solid var(--sp-border-subtle);
         background: var(--sp-bg-subtle);
         overflow-x: auto;
@@ -711,6 +865,7 @@
 
       .ag-sp-md pre code {
         padding: 0;
+        border: none;
         background: transparent;
         font-family: var(--font-mono);
         font-size: 11.5px;
@@ -737,12 +892,13 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        padding: 7px 10px 8px;
-        border-top: 1px solid var(--sp-border-subtle);
-        background: var(--sp-bg);
+        padding: 6px 6px 8px;
+        border-top: 1px solid var(--sp-footer-border);
+        background: var(--sp-card-bg);
       }
 
       .ag-sp-status-hint {
+        padding-left: 8px;
         font-size: 11.5px;
         color: var(--sp-text-dim);
         white-space: nowrap;
@@ -761,7 +917,7 @@
         align-items: center;
         gap: 5px;
         height: 26px;
-        padding: 0 9px;
+        padding: 0 8px;
         margin: 0;
         border: none;
         border-radius: 8px;
@@ -790,7 +946,7 @@
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        height: 26px;
+        height: 25px;
         padding: 0 10px;
         margin: 0;
         border: 1px solid var(--sp-border);
@@ -827,14 +983,12 @@
   }
 
   function ensureShadowUI() {
+    if (!guardContextAlive()) return false;
     if (hostEl && shadowRoot && cardEl) return true;
     const mountTarget = document.documentElement || document.body;
     if (!mountTarget) return false;
 
-    const existing = document.getElementById(HOST_ID);
-    if (existing) {
-      existing.remove();
-    }
+    removeOrphanHosts();
 
     hostEl = createEl("div", null, {
       id: HOST_ID,
@@ -861,7 +1015,7 @@
 
     // Compact Input Pill Bar
     compactBarEl = createEl("div", "ag-sp-compact-bar");
-    compactBarEl.appendChild(buildGeminiSparkSvg(16));
+    compactBarEl.appendChild(buildGeminiSparkSvg(15));
 
     compactInputEl = createEl("input", "ag-sp-input", {
       type: "text",
@@ -878,14 +1032,14 @@
       disabled: "true",
     });
     compactSubmitBtn.disabled = true;
-    compactSubmitBtn.appendChild(buildIconSvg(14, "M12 19V5M6 11l6-6 6 6", { strokeWidth: 2.1 }));
+    compactSubmitBtn.appendChild(buildIconSvg(13.5, "M12 19V5M6 11l6-6 6 6", { strokeWidth: 2 }));
 
     compactCloseBtn = createEl("button", "ag-sp-icon-btn ag-sp-close-btn", {
       type: "button",
       "aria-label": "Dismiss",
       title: "Dismiss",
     });
-    compactCloseBtn.appendChild(buildIconSvg(13, "M6 6l12 12M18 6L6 18", { strokeWidth: 1.9 }));
+    compactCloseBtn.appendChild(buildIconSvg(12.5, "M6 6l12 12M18 6L6 18", { strokeWidth: 1.75 }));
 
     compactBarEl.appendChild(compactInputEl);
     compactBarEl.appendChild(compactSubmitBtn);
@@ -896,14 +1050,14 @@
 
     const headerEl = createEl("div", "ag-sp-header");
     const headerTopEl = createEl("div", "ag-sp-header-top");
-    headerTopEl.appendChild(buildGeminiSparkSvg(15));
+    headerTopEl.appendChild(buildGeminiSparkSvg(14));
     previewTextEl = createEl("div", "ag-sp-preview");
     expandedCloseBtn = createEl("button", "ag-sp-icon-btn ag-sp-close-btn", {
       type: "button",
       "aria-label": "Close",
       title: "Close",
     });
-    expandedCloseBtn.appendChild(buildIconSvg(13, "M6 6l12 12M18 6L6 18", { strokeWidth: 1.9 }));
+    expandedCloseBtn.appendChild(buildIconSvg(12.5, "M6 6l12 12M18 6L6 18", { strokeWidth: 1.75 }));
     headerTopEl.appendChild(previewTextEl);
     headerTopEl.appendChild(expandedCloseBtn);
 
@@ -979,15 +1133,30 @@
   function wireCardEvents() {
     if (!cardEl) return;
 
-    const markInteracting = () => {
-      interactingWithPopup = true;
-      setTimeout(() => {
-        interactingWithPopup = false;
-      }, 0);
+    const isSelectableTextTarget = (target) => {
+      if (!target) return false;
+      if (target === compactInputEl) return true;
+      if (mode !== "input" && answerScrollEl && (target === answerScrollEl || answerScrollEl.contains?.(target))) {
+        return true;
+      }
+      return false;
     };
 
-    cardEl.addEventListener?.("pointerdown", markInteracting);
-    cardEl.addEventListener?.("mousedown", markInteracting);
+    const onCardPointerOrMouseDown = (ev) => {
+      interactingWithPopup = true;
+      clearTimeout(interactingResetTimer);
+      interactingResetTimer = setTimeout(() => {
+        interactingWithPopup = false;
+      }, 250);
+
+      // Keep page's text selection intact unless user explicitly clicked into <input> or selectable answer prose
+      if (ev && !isSelectableTextTarget(ev.target)) {
+        ev.preventDefault?.();
+      }
+    };
+
+    cardEl.addEventListener?.("pointerdown", onCardPointerOrMouseDown);
+    cardEl.addEventListener?.("mousedown", onCardPointerOrMouseDown);
 
     // Prevent page shortcuts (e.g. YouTube Space/J/K, GitHub `/`) from hijacking typing inside our input
     for (const keyEv of ["keydown", "keyup", "keypress"]) {
@@ -1022,22 +1191,24 @@
       }
     });
 
-    compactSubmitBtn?.addEventListener?.("mousedown", (ev) => ev.preventDefault());
+    const preventPreserveSelection = (ev) => ev?.preventDefault?.();
+    for (const btn of [
+      compactSubmitBtn,
+      compactCloseBtn,
+      expandedCloseBtn,
+      stopBtn,
+      copyBtn,
+      continueBtn,
+    ]) {
+      btn?.addEventListener?.("pointerdown", preventPreserveSelection);
+      btn?.addEventListener?.("mousedown", preventPreserveSelection);
+    }
+
     compactSubmitBtn?.addEventListener?.("click", () => submitQuestion());
-
-    compactCloseBtn?.addEventListener?.("mousedown", (ev) => ev.preventDefault());
     compactCloseBtn?.addEventListener?.("click", () => dismissCompactPopup());
-
-    expandedCloseBtn?.addEventListener?.("mousedown", (ev) => ev.preventDefault());
     expandedCloseBtn?.addEventListener?.("click", () => closeAndCancel());
-
-    stopBtn?.addEventListener?.("mousedown", (ev) => ev.preventDefault());
     stopBtn?.addEventListener?.("click", () => cancelActiveStream());
-
-    copyBtn?.addEventListener?.("mousedown", (ev) => ev.preventDefault());
     copyBtn?.addEventListener?.("click", () => copyCurrentAnswer());
-
-    continueBtn?.addEventListener?.("mousedown", (ev) => ev.preventDefault());
     continueBtn?.addEventListener?.("click", () => continueInSidebar());
   }
 
@@ -1296,7 +1467,7 @@
     try {
       if (typeof range.getBoundingClientRect === "function") {
         const r = range.getBoundingClientRect();
-        if (r && (r.width > 0 || r.height > 0)) {
+        if (r && r.width > 0 && r.height > 0) {
           return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
         }
       }
@@ -1316,6 +1487,12 @@
           return { left, top, right, bottom, width: right - left, height: bottom - top };
         }
       }
+      if (typeof range.getBoundingClientRect === "function") {
+        const r = range.getBoundingClientRect();
+        if (r && (r.width > 0 || r.height > 0)) {
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        }
+      }
     } catch {}
     return { left: 24, top: 24, right: 224, bottom: 44, width: 200, height: 20 };
   }
@@ -1328,7 +1505,7 @@
 
     const measured = typeof cardEl.getBoundingClientRect === "function" ? cardEl.getBoundingClientRect() : null;
     const fallbackW = mode === "input" ? Math.min(COMPACT_MAX_WIDTH, vw - VIEWPORT_MARGIN * 2) : Math.min(EXPANDED_MAX_WIDTH, vw - VIEWPORT_MARGIN * 2);
-    const fallbackH = mode === "input" ? 40 : 180;
+    const fallbackH = mode === "input" ? 38 : 180;
 
     const cardW = measured && measured.width > 20 ? measured.width : fallbackW;
     const cardH = measured && measured.height > 20 ? measured.height : fallbackH;
@@ -1400,11 +1577,12 @@
     }
   }
 
-  function showCompactPopup(selectionText, range, anchorRect) {
+  function showCompactPopup(selectionText, range, anchorRect, sig) {
     if (!ensureShadowUI()) return;
     activeSelectionText = selectionText;
     activeRange = range;
     activeAnchorRect = anchorRect;
+    lastShownSignature = sig || "";
 
     compactInputEl.value = "";
     compactSubmitBtn.disabled = true;
@@ -1424,6 +1602,7 @@
     }
     setCardMode("hidden");
     activeRange = null;
+    lastShownSignature = "";
   }
 
   function dismissCompactPopup() {
@@ -1497,6 +1676,7 @@
   }
 
   function submitQuestion() {
+    if (!guardContextAlive()) return;
     if (!compactInputEl || mode === "streaming") return;
     const question = String(compactInputEl.value || "").trim();
     if (!question || !activeSelectionText) return;
@@ -1528,6 +1708,7 @@
 
     const port = connectRuntimePort(INLINE_PORT_NAME);
     if (!port) {
+      if (contextInvalidated) return;
       errorEl.textContent = "Antigravity extension is unavailable. Reload this tab to reconnect.";
       setCardMode("error");
       positionCard(activeAnchorRect);
@@ -1661,9 +1842,10 @@
   }
 
   async function continueInSidebar() {
-    if (!activeSessionId) return;
+    if (!guardContextAlive() || !activeSessionId) return;
     const sessionId = activeSessionId;
     const res = await sendRuntimeMessage({ type: "selection:openInSidebar", sessionId });
+    if (contextInvalidated) return;
     if (!res || res.ok === false) {
       errorEl.textContent = String(
         res?.error || "Could not open Antigravity Side Panel automatically. Click the extension icon to continue.",
@@ -1782,8 +1964,10 @@
   }
 
   async function evaluateSelection(source, sourceEvent) {
+    if (!guardContextAlive()) return;
     if (!configLoaded) {
       await configPromise;
+      if (!guardContextAlive() || isPointerDown) return;
     }
 
     if (config.policy === "block" || isElementPickerActive()) {
@@ -1803,6 +1987,8 @@
       return;
     }
 
+    const currentSig = getCurrentSelectionSignature();
+
     // Avoid reopening from a trailing selectionchange if user just dismissed this selection
     if (source === "selectionchange") {
       if (valid.text === dismissedSelectionText) return;
@@ -1812,19 +1998,46 @@
     // Do not clobber an active streaming response on accidental selectionchange
     if (mode === "streaming" && source === "selectionchange") return;
 
+    // Coalesce duplicate dblclick + pointerup on the exact same already-displayed selection
+    if (
+      (source === "dblclick" || source === "pointer") &&
+      currentSig &&
+      currentSig === lastShownSignature &&
+      valid.text === lastSentSelectionText
+    ) {
+      if (mode === "input") {
+        activeRange = valid.range;
+        activeAnchorRect = valid.rect;
+        positionCard(valid.rect);
+        return;
+      }
+      if (config.enabled === false && Date.now() - lastSentAt < 150) {
+        return;
+      }
+    }
+
     lastSentSelectionText = valid.text;
+    lastSentAt = Date.now();
     dismissedSelectionText = "";
 
     // Always sync selection to this tab's sidebar unless site policy is "block"
-    sendRuntimeMessage({
+    const sentPromise = sendRuntimeMessage({
       type: "selection:changed",
       text: valid.text,
       url: location.href,
       title: document.title || "",
     });
+    if (!configHydrated && sentPromise && typeof sentPromise.then === "function") {
+      sentPromise.then((res) => {
+        if (res && typeof res === "object" && !configHydrated) {
+          refreshConfigSilently();
+        }
+      });
+    }
 
     // If user disabled floating popup in Settings, keep sidebar tagging working without showing popup
     if (config.enabled === false) {
+      lastShownSignature = currentSig;
       if (mode === "input") hidePopupQuietly();
       return;
     }
@@ -1833,10 +2046,11 @@
     if (mode === "streaming") {
       cancelActiveStream();
     }
-    showCompactPopup(valid.text, valid.range, valid.rect);
+    showCompactPopup(valid.text, valid.range, valid.rect, currentSig);
   }
 
   function scheduleEvaluation(source, delayMs, sourceEvent) {
+    if (!guardContextAlive()) return;
     const priority = source === "selectionchange" ? 1 : 2;
     if (evalTimer && evalPriority > priority) {
       return;
@@ -1851,7 +2065,7 @@
   }
 
   // =========================================================================
-  // Config Synchronization
+  // Config Synchronization (500ms timeout fallback + silent SW-wake retry)
   // =========================================================================
 
   function applyConfigPayload(rawCfg) {
@@ -1887,35 +2101,117 @@
     }
   }
 
-  async function refreshConfig() {
-    const res = await sendRuntimeMessage({ type: "selection:getConfig" });
-    if (res && typeof res === "object") {
-      applyConfigPayload(res);
-    }
-    configLoaded = true;
+  function fetchConfigOnce() {
+    if (!guardContextAlive()) return Promise.resolve(null);
+    if (configInFlight) return configInFlight;
+    configInFlight = sendRuntimeMessage({ type: "selection:getConfig" })
+      .then((res) => {
+        if (res && typeof res === "object") {
+          configHydrated = true;
+          configLoaded = true;
+          clearTimeout(configRetryTimer);
+          configRetryTimer = null;
+          applyConfigPayload(res);
+          return res;
+        }
+        return null;
+      })
+      .finally(() => {
+        configInFlight = null;
+      });
+    return configInFlight;
   }
 
-  const configPromise = refreshConfig();
+  function scheduleSilentConfigRetry() {
+    if (configHydrated || contextInvalidated || isRuntimeContextInvalidated()) return;
+    if (configRetryTimer || configRetryCount >= MAX_CONFIG_RETRIES) return;
+    const delay = CONFIG_RETRY_DELAY_MS * (configRetryCount + 1);
+    configRetryCount += 1;
+    configRetryTimer = setTimeout(() => {
+      configRetryTimer = null;
+      refreshConfigSilently();
+    }, delay);
+  }
+
+  function refreshConfigSilently() {
+    if (configHydrated || !guardContextAlive()) return;
+    fetchConfigOnce().then((res) => {
+      if (!res && !configHydrated) {
+        scheduleSilentConfigRetry();
+      }
+    });
+  }
+
+  function loadInitialConfig() {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(configTimeoutTimer);
+        configTimeoutTimer = null;
+        configLoaded = true;
+        resolve();
+      };
+
+      configTimeoutTimer = setTimeout(() => {
+        if (!configHydrated) {
+          applyConfigPayload(DEFAULT_CONFIG_FALLBACK);
+        }
+        finish();
+      }, CONFIG_TIMEOUT_MS);
+
+      fetchConfigOnce().then((res) => {
+        if (!res && !configHydrated) {
+          applyConfigPayload(DEFAULT_CONFIG_FALLBACK);
+          scheduleSilentConfigRetry();
+        }
+        finish();
+      });
+    });
+  }
+
+  const configPromise = loadInitialConfig();
+
+  const onRuntimeMessage = (msg) => {
+    if (!guardContextAlive()) return;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "selection:configUpdated") {
+      configHydrated = true;
+      configLoaded = true;
+      clearTimeout(configRetryTimer);
+      configRetryTimer = null;
+      applyConfigPayload(msg);
+    }
+  };
 
   try {
     const rt = getChromeRuntime();
-    rt?.onMessage?.addListener?.((msg) => {
-      if (!msg || typeof msg !== "object") return;
-      if (msg.type === "selection:configUpdated") {
-        configLoaded = true;
-        applyConfigPayload(msg);
-      }
-    });
+    if (rt?.onMessage?.addListener) {
+      rt.onMessage.addListener(onRuntimeMessage);
+      listenerCleanups.push(() => {
+        try {
+          getChromeRuntime()?.onMessage?.removeListener?.(onRuntimeMessage);
+        } catch {}
+      });
+    }
   } catch {}
 
   try {
     if (typeof window.matchMedia === "function") {
       const mql = window.matchMedia("(prefers-color-scheme: dark)");
-      mql?.addEventListener?.("change", () => {
+      const onMediaChange = () => {
+        if (!guardContextAlive()) return;
         const t = String(config.theme || "").toLowerCase();
         if (t === "system" || t === "auto") {
           applyTheme();
         }
+      };
+      mql?.addEventListener?.("change", onMediaChange);
+      listenerCleanups.push(() => {
+        try {
+          mql?.removeEventListener?.("change", onMediaChange);
+        } catch {}
       });
     }
   } catch {}
@@ -1924,6 +2220,16 @@
   // Global Webpage Event Listeners
   // =========================================================================
 
+  function getNodeIdentity(node) {
+    if (!node || !nodeIdentityMap || typeof node !== "object") return "";
+    let id = nodeIdentityMap.get(node);
+    if (!id) {
+      id = nextNodeIdentity++;
+      nodeIdentityMap.set(node, id);
+    }
+    return String(id);
+  }
+
   function getCurrentSelectionSignature() {
     try {
       const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
@@ -1931,15 +2237,34 @@
       const txt = typeof sel.toString === "function" ? sel.toString().trim().slice(0, MAX_SELECTION_CHARS) : "";
       if (!txt) return "";
       const r = sel.getRangeAt(0);
-      return `${txt}::${r?.startOffset ?? ""}:${r?.endOffset ?? ""}`;
+      return `${txt}::${getNodeIdentity(r?.startContainer)}:${r?.startOffset ?? ""}:${getNodeIdentity(r?.endContainer)}:${r?.endOffset ?? ""}`;
     } catch {
       return "";
     }
   }
 
+  const hasPointerEvents = typeof window.PointerEvent === "function";
+  let lastPointerDownTs = 0;
+  let lastPointerUpTs = 0;
+  let lastHandledDownEvent = null;
+  let lastHandledUpEvent = null;
+
   const onPointerDown = (ev) => {
+    if (!guardContextAlive()) return;
+    if (ev && ev === lastHandledDownEvent) return;
+    if (ev && ev.type === "mousedown" && Date.now() - lastPointerDownTs < 16) return;
+    if (ev && ev.type === "pointerdown") lastPointerDownTs = Date.now();
+    if (ev) {
+      lastHandledDownEvent = ev;
+      Promise.resolve().then(() => {
+        if (lastHandledDownEvent === ev) lastHandledDownEvent = null;
+      });
+    }
+    if (ev && typeof ev.button === "number" && ev.button === 2) return;
+
     if (isEventInsideOwnHost(ev)) {
       interactingWithPopup = true;
+      clearTimeout(interactingResetTimer);
       pointerDownSnapshot = null;
       return;
     }
@@ -1948,32 +2273,52 @@
     pointerDownSnapshot = {
       wasVisible: mode !== "hidden",
       sig: getCurrentSelectionSignature(),
-      x: typeof ev.clientX === "number" ? ev.clientX : null,
-      y: typeof ev.clientY === "number" ? ev.clientY : null,
+      x: typeof ev?.clientX === "number" ? ev.clientX : null,
+      y: typeof ev?.clientY === "number" ? ev.clientY : null,
     };
     if (mode === "input") {
       hidePopupQuietly();
     }
   };
 
+  const finishPopupInteraction = () => {
+    clearTimeout(interactingResetTimer);
+    interactingResetTimer = setTimeout(() => {
+      interactingWithPopup = false;
+    }, 0);
+  };
+
   const onPointerUp = (ev) => {
+    if (!guardContextAlive()) return;
+    if (ev && ev === lastHandledUpEvent) return;
+    if (ev && ev.type === "mouseup" && Date.now() - lastPointerUpTs < 16) return;
+    if (ev && ev.type === "pointerup") lastPointerUpTs = Date.now();
+    if (ev) {
+      lastHandledUpEvent = ev;
+      Promise.resolve().then(() => {
+        if (lastHandledUpEvent === ev) lastHandledUpEvent = null;
+      });
+    }
+
+    const wasPointerDown = isPointerDown;
     isPointerDown = false;
+    if (ev && typeof ev.button === "number" && ev.button === 2 && !wasPointerDown) return;
+
     if (isEventInsideOwnHost(ev)) {
       pointerDownSnapshot = null;
-      setTimeout(() => {
-        interactingWithPopup = false;
-      }, 0);
+      finishPopupInteraction();
       return;
     }
+    clearTimeout(interactingResetTimer);
     interactingWithPopup = false;
     const snap = pointerDownSnapshot;
     pointerDownSnapshot = null;
 
     if (snap && snap.wasVisible) {
       const sameSig = snap.sig && snap.sig === getCurrentSelectionSignature();
-      const dx = snap.x !== null && typeof ev.clientX === "number" ? Math.abs(ev.clientX - snap.x) : 0;
-      const dy = snap.y !== null && typeof ev.clientY === "number" ? Math.abs(ev.clientY - snap.y) : 0;
-      const isMultiClick = typeof ev.detail === "number" && ev.detail >= 2;
+      const dx = snap.x !== null && typeof ev?.clientX === "number" ? Math.abs(ev.clientX - snap.x) : 0;
+      const dy = snap.y !== null && typeof ev?.clientY === "number" ? Math.abs(ev.clientY - snap.y) : 0;
+      const isMultiClick = typeof ev?.detail === "number" && ev.detail >= 2;
       if (sameSig && dx <= 4 && dy <= 4 && !isMultiClick) {
         return;
       }
@@ -1982,22 +2327,46 @@
     scheduleEvaluation("pointer", 20, ev);
   };
 
-  document.addEventListener("pointerdown", onPointerDown, true);
-  document.addEventListener("mousedown", onPointerDown, true);
-  document.addEventListener("pointerup", onPointerUp, true);
-  document.addEventListener("mouseup", onPointerUp, true);
-  document.addEventListener(
-    "pointercancel",
-    () => {
-      isPointerDown = false;
-      interactingWithPopup = false;
-    },
-    true,
-  );
+  const onPointerCancel = (ev) => {
+    if (!guardContextAlive()) return;
+    const wasPointerDown = isPointerDown;
+    isPointerDown = false;
+    clearTimeout(interactingResetTimer);
+    interactingWithPopup = false;
+    pointerDownSnapshot = null;
+    if (wasPointerDown && ev && !isEventInsideOwnHost(ev)) {
+      scheduleEvaluation("pointer", 20, ev);
+    }
+  };
 
-  document.addEventListener(
+  const onDblClick = (ev) => {
+    if (!guardContextAlive()) return;
+    if (isEventInsideOwnHost(ev)) return;
+    isPointerDown = false;
+    clearTimeout(interactingResetTimer);
+    interactingWithPopup = false;
+    pointerDownSnapshot = null;
+    dismissedSelectionText = "";
+    scheduleEvaluation("dblclick", 10, ev);
+  };
+
+  registerListener(document, "pointerdown", onPointerDown, true);
+  registerListener(window, "pointerup", onPointerUp, true);
+  registerListener(document, "pointerup", onPointerUp, true);
+  registerListener(window, "pointercancel", onPointerCancel, true);
+  registerListener(document, "pointercancel", onPointerCancel, true);
+  if (!hasPointerEvents) {
+    registerListener(document, "mousedown", onPointerDown, true);
+    registerListener(window, "mouseup", onPointerUp, true);
+    registerListener(document, "mouseup", onPointerUp, true);
+  }
+  registerListener(document, "dblclick", onDblClick, true);
+
+  registerListener(
+    document,
     "keyup",
     (ev) => {
+      if (!guardContextAlive()) return;
       if (isEventInsideOwnHost(ev) || isFocusInsidePopup()) return;
       if (ev.key === "Escape") return;
       const isSelectionKey =
@@ -2009,14 +2378,17 @@
     true,
   );
 
-  document.addEventListener("selectionchange", () => {
+  registerListener(document, "selectionchange", () => {
+    if (!guardContextAlive()) return;
     if (isPointerDown || interactingWithPopup || isFocusInsidePopup()) return;
     scheduleEvaluation("selectionchange", 140);
   });
 
-  document.addEventListener(
+  registerListener(
+    document,
     "keydown",
     (ev) => {
+      if (!guardContextAlive()) return;
       if (mode === "hidden") return;
       if (ev.key === "Escape") {
         ev.preventDefault();
@@ -2027,15 +2399,32 @@
     true,
   );
 
-  window.addEventListener("blur", () => {
+  registerListener(window, "blur", () => {
+    isPointerDown = false;
+    pointerDownSnapshot = null;
+    if (!guardContextAlive()) return;
     if (mode === "input" && !interactingWithPopup && compactInputEl && !compactInputEl.value.trim()) {
       hidePopupQuietly();
     }
   });
 
-  window.addEventListener(
+  registerListener(window, "focus", () => {
+    if (!guardContextAlive()) return;
+    if (!configHydrated) refreshConfigSilently();
+  });
+
+  registerListener(document, "visibilitychange", () => {
+    if (!guardContextAlive()) return;
+    if (document.visibilityState === "visible" && !configHydrated) {
+      refreshConfigSilently();
+    }
+  });
+
+  registerListener(
+    window,
     "scroll",
     (ev) => {
+      if (!guardContextAlive()) return;
       if (mode === "hidden") return;
       if (ev && isEventInsideOwnHost(ev)) return;
       if (mode === "input" && activeRange) {
@@ -2046,7 +2435,8 @@
     { capture: true, passive: true },
   );
 
-  window.addEventListener("resize", () => {
+  registerListener(window, "resize", () => {
+    if (!guardContextAlive()) return;
     if (mode === "hidden") return;
     if (mode === "input" && activeRange) {
       activeAnchorRect = getSelectionBoundingRect(activeRange);

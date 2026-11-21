@@ -123,6 +123,7 @@ function launchNativeHostWithRealExtension({
       index: tabs.size,
       active: Boolean(t.active),
       pinned: Boolean(t.pinned),
+      discarded: Boolean(t.discarded),
       groupId: t.groupId ?? -1,
       title: t.title ?? "Tab",
       url: t.url ?? "https://example.test/",
@@ -275,8 +276,14 @@ function launchNativeHostWithRealExtension({
       },
     },
     scripting: {
-      executeScript: async ({ target, func, args, world }) => {
-        executedScripts.push({ tabId: target?.tabId, func, args, world });
+      executeScript: async ({ target, func, files, args, world }) => {
+        executedScripts.push({
+          tabId: target?.tabId,
+          func,
+          files: Array.isArray(files) ? [...files] : undefined,
+          args,
+          world,
+        });
         const t = tabs.get(target?.tabId);
         if (!t) throw new Error(`No tab ${target?.tabId}`);
         return [
@@ -572,6 +579,10 @@ function launchNativeHostWithRealExtension({
     tabsOnReplaced,
     tabsOnUpdated,
     tabsOnRemoved,
+    tabsOnActivated,
+    runtimeOnInstalled,
+    runtimeOnStartup,
+    getLocalStorage: () => JSON.parse(JSON.stringify(localStorageMap)),
     chromeMock,
     getSidePanelBehavior: () => sidePanelBehavior,
     getGlobalSidePanelOptions: () => globalSidePanelOptions,
@@ -2379,12 +2390,25 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
   assert.ok(!sidepanelHtml.includes('id="drawer-panel-activity"'), "Activity drawer tab must be removed");
   assert.ok(!sidepanelHtml.includes('id="recording-bar"'), "Recording bar must be removed from Side Panel UI");
   assert.ok(!sidepanelHtml.includes('id="slash-popover"'), "Shortcuts popover must be removed from Side Panel UI");
+  assert.ok(!sidepanelHtml.includes("welcome-suggestions"), "#welcome-suggestions must be completely removed from sidepanel.html");
+  assert.ok(!sidepanelHtml.includes("Summarize this page"), "Canned prompt 'Summarize this page' must be removed from sidepanel.html");
+  assert.ok(!sidepanelHtml.includes("Extract key details from this tab"), "Canned prompt 'Extract key details from this tab' must be removed from sidepanel.html");
+  assert.ok(!sidepanelHtml.includes("Pick an element on this page"), "Canned prompt 'Pick an element on this page' must be removed from sidepanel.html");
+  assert.ok(!sidepanelCss.includes("welcome-suggestions") && !sidepanelCss.includes("suggestion-row"), "Dead welcome-suggestions/suggestion-row CSS must be removed");
+  assert.ok(!sidepanelJs.includes("welcome-suggestions") && !sidepanelJs.includes("quickGridEl"), "Dead welcome-suggestions JS bindings must be removed");
 
   // Strict "Devibe" + Claude Editorial Light Mode assertions
   assert.ok(!sidepanelHtml.includes("neural-orb"), "Floating neon .neural-orb blobs must be removed");
   assert.ok(!/#6366f1/i.test(sidepanelHtml), "sidepanel.html must not use #6366f1 neon indigo");
   assert.ok(!/#6366f1/i.test(sidepanelCss), "sidepanel.css must not use #6366f1 neon indigo");
+  assert.ok(!/#1a73e8/i.test(sidepanelCss), "sidepanel.css must not clash warm parchment with harsh Google-blue #1a73e8");
   assert.ok(!/#6366f1/i.test(popupCss), "popup.css must not use #6366f1 neon indigo");
+  assert.match(sidepanelCss, /--accent-warm:\s*#C96442/i, "sidepanel.css must use cohesive warm Claude terracotta #C96442 accent");
+  assert.match(
+    sidepanelJs,
+    /const THEME_STORAGE_KEY\s*=\s*"agSidePanelThemeV2"[\s\S]*?applyTheme\(activeThemePreference\)/,
+    "sidepanel.js must synchronously apply cached agSidePanelThemeV2 before bootstrap() to prevent Light->Dark flash",
+  );
   assert.ok(!sidepanelCss.includes(".composer-sheet"), "Legacy bottom-glued .composer-sheet must not exist");
   assert.ok(!sidepanelCss.includes(".mode-pill-switch"), "Dead .mode-pill-switch CSS must be cleaned up");
   assert.ok(!sidepanelJs.includes("agent-mode-active"), "Dead agent-mode-active class toggle must be removed from sidepanel.js");
@@ -5845,10 +5869,20 @@ test("Highlight Selection Inline Ask (selection-popup.js), Trusted-Types DOM Saf
           if (!docListeners.has(ev)) docListeners.set(ev, new Set());
           docListeners.get(ev).add(fn);
         },
+        removeEventListener: (ev, fn) => {
+          docListeners.get(ev)?.delete(fn);
+        },
       },
       chrome: {
         runtime: {
-          onMessage: { addListener: (fn) => runtimeListeners.push(fn) },
+          id: "ag-test-ext-id",
+          onMessage: {
+            addListener: (fn) => runtimeListeners.push(fn),
+            removeListener: (fn) => {
+              const idx = runtimeListeners.indexOf(fn);
+              if (idx !== -1) runtimeListeners.splice(idx, 1);
+            },
+          },
           sendMessage: async (msg) => {
             runtimeMessages.push(msg);
             if (msg.type === "selection:getConfig") return currentCfg;
@@ -5873,9 +5907,13 @@ test("Highlight Selection Inline Ask (selection-popup.js), Trusted-Types DOM Saf
       },
     });
     popupVm.window = popupVm;
+    popupVm.PointerEvent = function PointerEvent() {};
     popupVm.addEventListener = (ev, fn) => {
       if (!winListeners.has(ev)) winListeners.set(ev, new Set());
       winListeners.get(ev).add(fn);
+    };
+    popupVm.removeEventListener = (ev, fn) => {
+      winListeners.get(ev)?.delete(fn);
     };
     popupVm.getSelection = () => ({
       rangeCount: currentSelText ? 1 : 0,
@@ -5982,6 +6020,206 @@ test("Highlight Selection Inline Ask (selection-popup.js), Trusted-Types DOM Saf
     for (const fn of docListeners.get("pointerup") || []) fn({ target: articleP });
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(runtimeMessages.filter((m) => m.type === "selection:changed").length, countBeforeBlocked);
+
+    // Re-allow light config, test window pointerup release-outside-document, dblclick, non-input selection preservation, and invalidated-context cleanup
+    for (const fn of runtimeListeners) fn({ type: "selection:configUpdated", config: { enabled: true, policy: "allow", theme: "light" } });
+
+    // Window pointerup release outside document viewport must clear isPointerDown and mount popup
+    for (const fn of docListeners.get("pointerdown") || []) fn({ target: articleP, clientX: 100, clientY: 140, button: 0, type: "pointerdown" });
+    currentSelText = "Dragged outside document viewport";
+    for (const fn of winListeners.get("pointerup") || []) fn({ target: null, clientX: 1350, clientY: 880, button: 0, type: "pointerup" });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(card.getAttribute("data-mode"), "input", "Window pointerup release outside document must show compact popup");
+    assert.equal(
+      runtimeMessages.filter((m) => m.type === "selection:changed").at(-1)?.text,
+      "Dragged outside document viewport",
+    );
+
+    // Verify isPointerDown was NOT left stuck true (subsequent selectionchange evaluates cleanly)
+    currentSelText = "Selectionchange after window pointerup";
+    for (const fn of docListeners.get("selectionchange") || []) fn({});
+    await new Promise((r) => setTimeout(r, 175));
+    assert.equal(
+      runtimeMessages.filter((m) => m.type === "selection:changed").at(-1)?.text,
+      "Selectionchange after window pointerup",
+      "isPointerDown must reset on window pointerup so subsequent selectionchange works",
+    );
+
+    // Explicit dblclick word selection triggers popup + selection:changed
+    currentSelText = "DoubleClickedWord";
+    for (const fn of docListeners.get("dblclick") || []) fn({ target: articleP, detail: 2, type: "dblclick" });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(card.getAttribute("data-mode"), "input", "dblclick must mount compact popup");
+    assert.equal(runtimeMessages.filter((m) => m.type === "selection:changed").at(-1)?.text, "DoubleClickedWord");
+
+    // Non-input click/pointerdown on card must preventDefault to keep webpage text selected
+    let cardPrevented = false;
+    for (const fn of card.listeners.get("pointerdown") || []) {
+      fn({ target: card, preventDefault: () => { cardPrevented = true; }, stopPropagation() {} });
+    }
+    assert.equal(cardPrevented, true, "Clicking non-input popup surface must call preventDefault to preserve page selection");
+
+    // Invalidated extension context (chrome.runtime.id cleared on extension reload) must remove host & reset flag
+    popupVm.chrome.runtime.id = undefined;
+    for (const fn of docListeners.get("pointerup") || []) fn({ target: articleP, type: "pointerup" });
+    assert.equal(nodesById.get("__ag-selection-popup-host"), undefined, "Invalidated runtime must remove #__ag-selection-popup-host");
+    assert.equal(popupVm.__agSelectionPopupInstalled, false, "Invalidated runtime must clear __agSelectionPopupInstalled");
+  }
+
+  // 1b. Sleeping Service Worker 500ms config-timeout fallback in selection-popup.js
+  {
+    const nodesById = new Map();
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const runtimeMessages = [];
+    const runtimeListeners = [];
+    let selText = "";
+
+    const makeNode = (tag) => {
+      const cls = new Set();
+      let idVal = "";
+      let ownText = "";
+      const el = {
+        nodeType: 1,
+        tagName: String(tag || "div").toUpperCase(),
+        parentElement: null,
+        parentNode: null,
+        children: [],
+        style: { cssText: "", left: "", top: "", display: "", pointerEvents: "" },
+        attributes: new Map(),
+        listeners: new Map(),
+        shadowRoot: null,
+        value: "",
+        get firstChild() { return this.children[0] || null; },
+        get id() { return idVal; },
+        set id(v) {
+          if (idVal && nodesById.get(idVal) === this) nodesById.delete(idVal);
+          idVal = String(v || "");
+          if (idVal) nodesById.set(idVal, this);
+        },
+        get className() { return [...cls].join(" "); },
+        set className(v) {
+          cls.clear();
+          String(v || "").split(/\s+/).filter(Boolean).forEach((c) => cls.add(c));
+        },
+        classList: {
+          add: (...c) => c.forEach((k) => cls.add(k)),
+          remove: (...c) => c.forEach((k) => cls.delete(k)),
+          contains: (k) => cls.has(k),
+        },
+        get textContent() { return ownText + this.children.map((c) => c.textContent || "").join(""); },
+        set textContent(v) { ownText = String(v ?? ""); this.children = []; },
+        set innerHTML(_v) { throw new TypeError("TrustedHTML assignment blocked"); },
+        setAttribute(k, v) {
+          this.attributes.set(k, String(v));
+          if (k === "id") this.id = String(v);
+          if (k === "class") this.className = String(v);
+        },
+        getAttribute(k) { return this.attributes.get(k) ?? null; },
+        appendChild(c) { c.parentElement = this; c.parentNode = this; this.children.push(c); if (c.id) nodesById.set(c.id, c); return c; },
+        removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parentElement = null; c.parentNode = null; return c; },
+        remove() { if (idVal && nodesById.get(idVal) === this) nodesById.delete(idVal); if (this.parentElement) this.parentElement.removeChild(this); },
+        contains(target) { let cur = target; while (cur) { if (cur === this) return true; cur = cur.parentElement; } return false; },
+        getRootNode() { let cur = this; while (cur.parentElement) cur = cur.parentElement; return cur; },
+        attachShadow() { const sr = makeNode("shadow-root"); sr.host = this; this.shadowRoot = sr; return sr; },
+        addEventListener(ev, fn) { if (!this.listeners.has(ev)) this.listeners.set(ev, new Set()); this.listeners.get(ev).add(fn); },
+        focus() {},
+        blur() {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 300, height: 38 }),
+        querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; },
+        querySelectorAll(sel) {
+          const out = [];
+          for (const c of this.children) {
+            if (!c || c.nodeType !== 1) continue;
+            if (sel.startsWith(".") && c.classList.contains(sel.slice(1))) out.push(c);
+            else if (c.tagName.toLowerCase() === sel.toLowerCase()) out.push(c);
+            out.push(...c.querySelectorAll(sel));
+          }
+          return out;
+        },
+      };
+      return el;
+    };
+
+    const docRoot = makeNode("html");
+    const para = makeNode("p");
+    docRoot.appendChild(para);
+
+    const timeoutVm = vm.createContext({
+      window: null,
+      location: { href: "https://slow-sw.example.test/doc" },
+      innerWidth: 1200,
+      innerHeight: 800,
+      setTimeout,
+      clearTimeout,
+      Math,
+      String,
+      Number,
+      Boolean,
+      Array,
+      Object,
+      Map,
+      Set,
+      Promise,
+      RegExp,
+      PointerEvent: function PointerEvent() {},
+      crypto: { randomUUID: () => "vm-timeout-uuid" },
+      navigator: { clipboard: { writeText: async () => {} } },
+      document: {
+        title: "Slow SW",
+        documentElement: docRoot,
+        activeElement: para,
+        createElement: (t) => makeNode(t),
+        createElementNS: (_ns, t) => makeNode(t),
+        createTextNode: (txt) => ({ nodeType: 3, textContent: String(txt), parentElement: para }),
+        getElementById: (id) => nodesById.get(id) ?? null,
+        addEventListener: (ev, fn) => { if (!docListeners.has(ev)) docListeners.set(ev, new Set()); docListeners.get(ev).add(fn); },
+        removeEventListener: (ev, fn) => docListeners.get(ev)?.delete(fn),
+      },
+      chrome: {
+        runtime: {
+          id: "ag-timeout-ext-id",
+          onMessage: { addListener: (fn) => runtimeListeners.push(fn), removeListener: () => {} },
+          sendMessage: (msg) => {
+            runtimeMessages.push(msg);
+            if (msg.type === "selection:getConfig") {
+              // Hang indefinitely to simulate sleeping Service Worker
+              return new Promise(() => {});
+            }
+            return Promise.resolve({ ok: true });
+          },
+          connect: () => ({ onMessage: { addListener: () => {} }, onDisconnect: { addListener: () => {} }, postMessage: () => {}, disconnect: () => {} }),
+        },
+      },
+    });
+    timeoutVm.window = timeoutVm;
+    timeoutVm.addEventListener = (ev, fn) => { if (!winListeners.has(ev)) winListeners.set(ev, new Set()); winListeners.get(ev).add(fn); };
+    timeoutVm.removeEventListener = (ev, fn) => winListeners.get(ev)?.delete(fn);
+    timeoutVm.getSelection = () => ({
+      rangeCount: selText ? 1 : 0,
+      isCollapsed: !selText,
+      anchorNode: para,
+      focusNode: para,
+      toString: () => selText,
+      getRangeAt: () => ({ startOffset: 0, endOffset: selText.length, getBoundingClientRect: () => ({ left: 100, top: 120, right: 320, bottom: 140, width: 220, height: 20 }) }),
+    });
+
+    vm.runInContext(popupScriptSrc, timeoutVm, { filename: "extension/selection-popup.js" });
+    await new Promise((r) => setTimeout(r, 540)); // past 500ms CONFIG_TIMEOUT_MS
+    selText = "Highlight works despite sleeping SW";
+    for (const fn of docListeners.get("pointerup") || []) fn({ target: para, type: "pointerup" });
+    await new Promise((r) => setTimeout(r, 50));
+
+    const host = nodesById.get("__ag-selection-popup-host");
+    assert.ok(host, "500ms config-timeout fallback must allow popup to mount when SW stalls");
+    const card = host.shadowRoot.querySelector(".ag-sp-card");
+    assert.equal(card.getAttribute("data-theme"), "light");
+    assert.equal(card.getAttribute("data-mode"), "input");
+    assert.equal(runtimeMessages.filter((m) => m.type === "selection:changed").at(-1)?.text, "Highlight works despite sleeping SW");
+
+    // Late config push updates theme seamlessly
+    for (const fn of runtimeListeners) fn({ type: "selection:configUpdated", config: { enabled: true, policy: "allow", theme: "dark" } });
+    assert.equal(card.getAttribute("data-theme"), "dark");
   }
 
   // 2. End-to-End Real Native Host + extension/background.js Highlight Selection + Per-Tab Sidebar Tag + ag-inline-ask
@@ -6207,4 +6445,193 @@ rl.on("line", (line) => {
   blockedInlinePort.disconnect();
   port10.disconnect();
   port11.disconnect();
+});
+
+test("Legacy Theme Migration (themeDefaultVersion: 2), Persistent User Theme Across Reload, and Retroactive selection-popup.js Injection", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-theme-inject-"));
+  const sockDir1 = path.join(tmpDir, "socks-1");
+  const sockDir2 = path.join(tmpDir, "socks-2");
+  fs.mkdirSync(sockDir1, { recursive: true });
+  fs.mkdirSync(sockDir2, { recursive: true });
+
+  // 1. Boot background.js with legacy pre-existing agExtensionSettings ({ theme: "dark" }, NO themeDefaultVersion: 2)
+  //    AND pre-existing open http(s), chrome://, chromewebstore, and discarded tabs!
+  const env1 = launchNativeHostWithRealExtension({
+    sockDir: sockDir1,
+    brand: "chrome",
+    initialLocalStorage: {
+      agExtensionSettings: {
+        theme: "dark",
+        cwd: "/tmp/legacy-project",
+        customInstructions: "Keep replies concise.",
+        defaultApprovalMode: "auto",
+        inlineSelectionPopup: true,
+      },
+    },
+    extraHostEnv: {
+      AG_ACP_DEFAULT_CWD: tmpDir,
+      AG_CHROME_SESSIONS_FILE: path.join(tmpDir, "sessions.json"),
+    },
+    initialTabs: [
+      { id: 10, windowId: 1, active: true, title: "Docs Open Tab", url: "https://docs.example.test/already-open" },
+      { id: 11, windowId: 1, active: false, title: "Localhost App", url: "http://127.0.0.1:4173/dashboard" },
+      { id: 12, windowId: 1, active: false, title: "Extensions", url: "chrome://extensions" },
+      { id: 13, windowId: 1, active: false, title: "Web Store", url: "https://chromewebstore.google.com/detail/test" },
+      { id: 14, windowId: 1, active: false, discarded: true, title: "Discarded Tab", url: "https://discarded.example.test/" },
+    ],
+  });
+  let env2 = null;
+  t.after(async () => {
+    await env1.close();
+    if (env2) await env2.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  await env1.waitForSocket();
+  await new Promise((r) => setTimeout(r, 40));
+
+  // Verify boot migrated legacy theme: "dark" -> "light" + themeDefaultVersion: 2 once, preserving other settings
+  const initMigrated = await env1.sendRuntimeMessage({ type: "sidepanel:init", tabId: 10 });
+  assert.equal(initMigrated.ok, true);
+  assert.equal(initMigrated.settings?.theme, "light", "Legacy settings without themeDefaultVersion: 2 must migrate once to light");
+  assert.equal(initMigrated.settings?.themeDefaultVersion, 2);
+  assert.equal(initMigrated.settings?.cwd, "/tmp/legacy-project");
+  assert.equal(initMigrated.settings?.customInstructions, "Keep replies concise.");
+
+  const storedAfterBoot = env1.getLocalStorage().agExtensionSettings;
+  assert.equal(storedAfterBoot?.theme, "light", "Migrated light theme must persist back to chrome.storage.local");
+  assert.equal(storedAfterBoot?.themeDefaultVersion, 2);
+
+  // Verify retroactive boot injection of selection-popup.js into open http(s) tabs while skipping chrome://, webstore, discarded
+  const bootInjects = env1.executedScripts.filter(
+    (s) => Array.isArray(s.files) && s.files.includes("selection-popup.js"),
+  );
+  assert.ok(bootInjects.some((s) => s.tabId === 10), "Boot must retroactively inject selection-popup.js into open https:// tab 10");
+  assert.ok(bootInjects.some((s) => s.tabId === 11), "Boot must retroactively inject selection-popup.js into open http:// tab 11");
+  assert.equal(bootInjects.some((s) => s.tabId === 12), false, "Boot must skip chrome:// tabs");
+  assert.equal(bootInjects.some((s) => s.tabId === 13), false, "Boot must skip chromewebstore tabs");
+  assert.equal(bootInjects.some((s) => s.tabId === 14), false, "Boot must skip discarded tabs");
+
+  // Verify onInstalled injects selection-popup.js into newly-present uninjected http(s) tabs while skipping chrome:// tabs
+  env1.tabs.set(15, {
+    id: 15,
+    windowId: 1,
+    index: 5,
+    active: false,
+    pinned: false,
+    discarded: false,
+    groupId: -1,
+    title: "Post-Install Open Tab",
+    url: "https://article.example.test/post",
+    status: "complete",
+    lastAccessed: Date.now(),
+  });
+  env1.tabs.set(16, {
+    id: 16,
+    windowId: 1,
+    index: 6,
+    active: false,
+    pinned: false,
+    discarded: false,
+    groupId: -1,
+    title: "Chrome Settings",
+    url: "chrome://settings",
+    status: "complete",
+    lastAccessed: Date.now(),
+  });
+  const countBeforeInstall = env1.executedScripts.length;
+  env1.runtimeOnInstalled.emit({ reason: "update" });
+  await new Promise((r) => setTimeout(r, 40));
+  const installInjects = env1.executedScripts
+    .slice(countBeforeInstall)
+    .filter((s) => Array.isArray(s.files) && s.files.includes("selection-popup.js"));
+  assert.ok(installInjects.some((s) => s.tabId === 15), "onInstalled must inject selection-popup.js into uninjected https:// tab 15");
+  assert.equal(installInjects.some((s) => s.tabId === 16), false, "onInstalled must skip chrome:// tab 16");
+
+  // Verify tabs.onActivated lazily injects selection-popup.js into uninjected/reloading http(s) tabs while skipping chrome:// tabs
+  env1.tabs.set(17, {
+    id: 17,
+    windowId: 1,
+    index: 7,
+    active: false,
+    pinned: false,
+    discarded: false,
+    groupId: -1,
+    title: "Activated Tab",
+    url: "https://news.example.test/story",
+    status: "complete",
+    lastAccessed: Date.now(),
+  });
+  const countBeforeActivateChrome = env1.executedScripts.length;
+  env1.tabsOnActivated.emit({ tabId: 16, windowId: 1 });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(
+    env1.executedScripts.slice(countBeforeActivateChrome).filter((s) => s.tabId === 16 && s.files?.includes("selection-popup.js")).length,
+    0,
+    "tabs.onActivated must skip chrome:// tabs",
+  );
+
+  const countBeforeActivateHttp = env1.executedScripts.length;
+  env1.tabsOnActivated.emit({ tabId: 17, windowId: 1 });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(
+    env1.executedScripts.slice(countBeforeActivateHttp).filter((s) => s.tabId === 17 && s.files?.includes("selection-popup.js")).length,
+    1,
+    "tabs.onActivated must inject selection-popup.js into uninjected https:// tab 17",
+  );
+
+  // Re-activating same tab without reload deduplicates; status: "loading" clears tracking so next activate re-injects
+  const countBeforeReactivate = env1.executedScripts.length;
+  env1.tabsOnActivated.emit({ tabId: 17, windowId: 1 });
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(
+    env1.executedScripts.slice(countBeforeReactivate).filter((s) => s.tabId === 17 && s.files?.includes("selection-popup.js")).length,
+    0,
+    "tabs.onActivated must not redundantly re-inject already-injected tab",
+  );
+
+  env1.tabsOnUpdated.emit(17, { status: "loading" }, { ...env1.tabs.get(17) });
+  const countAfterLoading = env1.executedScripts.length;
+  env1.tabsOnActivated.emit({ tabId: 17, windowId: 1 });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(
+    env1.executedScripts.slice(countAfterLoading).filter((s) => s.tabId === 17 && s.files?.includes("selection-popup.js")).length,
+    1,
+    "tabs.onUpdated status=loading must clear injection tracking so tabs.onActivated can inject after navigation",
+  );
+
+  // 2. Subsequent sidepanel:saveSettings({ theme: "dark" }) persists "dark" across Service Worker reload!
+  const saveDarkRes = await env1.sendRuntimeMessage({
+    type: "sidepanel:saveSettings",
+    settings: { theme: "dark" },
+  });
+  assert.equal(saveDarkRes.ok, true);
+  assert.equal(saveDarkRes.settings?.theme, "dark");
+  assert.equal(saveDarkRes.settings?.themeDefaultVersion, 2);
+
+  const persistedStorageBeforeReload = env1.getLocalStorage();
+  assert.equal(persistedStorageBeforeReload.agExtensionSettings?.theme, "dark");
+  assert.equal(persistedStorageBeforeReload.agExtensionSettings?.themeDefaultVersion, 2);
+
+  await env1.close();
+
+  // Reload fresh background.js instance using persisted chrome.storage.local
+  env2 = launchNativeHostWithRealExtension({
+    sockDir: sockDir2,
+    brand: "chrome",
+    initialLocalStorage: persistedStorageBeforeReload,
+    extraHostEnv: {
+      AG_ACP_DEFAULT_CWD: tmpDir,
+      AG_CHROME_SESSIONS_FILE: path.join(tmpDir, "sessions.json"),
+    },
+    initialTabs: [
+      { id: 20, windowId: 1, active: true, title: "Reloaded Tab", url: "https://docs.example.test/reloaded" },
+    ],
+  });
+  await env2.waitForSocket();
+
+  const initAfterReload = await env2.sendRuntimeMessage({ type: "sidepanel:init", tabId: 20 });
+  assert.equal(initAfterReload.ok, true);
+  assert.equal(initAfterReload.settings?.theme, "dark", "User-chosen dark theme with themeDefaultVersion: 2 must persist across reload");
+  assert.equal(initAfterReload.settings?.themeDefaultVersion, 2);
 });
