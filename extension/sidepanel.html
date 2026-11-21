@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -53,12 +53,12 @@
       <!-- Drag & Drop Attachment Overlay -->
       <div class="dropzone-overlay hidden" id="dropzone-overlay" aria-hidden="true">
         <div class="dropzone-card">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.65">
             <path d="M12 16V5m0 0l-4 4m4-4l4 4" stroke-linecap="round" stroke-linejoin="round" />
             <path d="M4 15.5v1.7A2.8 2.8 0 0 0 6.8 20h10.4a2.8 2.8 0 0 0 2.8-2.8v-1.7" stroke-linecap="round" />
           </svg>
-          <div class="dropzone-title">Drop files or images to attach</div>
-          <div class="dropzone-sub">PNG, JPEG, WebP, Markdown, JSON, CSV, or code files</div>
+          <div class="dropzone-title">Drop files to attach</div>
+          <div class="dropzone-sub">Images, Markdown, JSON, CSV, or code</div>
         </div>
       </div>
 
@@ -69,15 +69,15 @@
             type="button"
             class="icon-btn"
             id="history-btn"
-            title="Threads, skills, schedules &amp; activity"
-            aria-label="Open navigation drawer"
+            title="Threads"
+            aria-label="Open threads"
           >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65">
               <path d="M4 8.5h16M4 15.5h11" stroke-linecap="round" />
             </svg>
           </button>
 
-          <svg class="topbar-brand-spark" viewBox="0 0 32 32" width="20" height="20" aria-hidden="true">
+          <svg class="topbar-brand-spark" viewBox="0 0 32 32" width="19" height="19" aria-hidden="true">
             <use href="#gemini-spark-4c" />
           </svg>
         </div>
@@ -87,19 +87,19 @@
             type="button"
             class="companion-pill"
             id="bridge-status-pill"
-            title="Desktop bridge &amp; browser activity"
-            aria-label="Desktop bridge status"
+            title="Bridge offline — click to reconnect"
+            aria-label="Bridge offline"
           >
             <span class="companion-dot" id="bridge-dot"></span>
-            <span id="bridge-pill-text">Live</span>
+            <span id="bridge-pill-text">Offline</span>
           </button>
 
           <button
             type="button"
             class="icon-btn"
             id="new-chat-btn"
-            title="New thread"
-            aria-label="Start new thread"
+            title="New chat"
+            aria-label="New chat"
           >
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65">
               <path
@@ -116,147 +116,34 @@
 
           <button
             type="button"
-            class="icon-btn topbar-open-app-btn"
-            id="header-open-app-btn"
-            title="Open thread in Antigravity Desktop App"
-            aria-label="Open in Antigravity app"
-          >
-            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
-              <path d="M11.5 4.5h4v4M15.5 4.5L8.2 11.8" stroke-linecap="round" stroke-linejoin="round" />
-              <path
-                d="M9 5.5H5.8A1.8 1.8 0 0 0 4 7.3v6.9A1.8 1.8 0 0 0 5.8 16h6.9a1.8 1.8 0 0 0 1.8-1.8V11"
-                stroke-linecap="round"
-              />
-            </svg>
-            <span class="topbar-open-app-label">Open app</span>
-          </button>
-
-          <button
-            type="button"
             class="icon-btn"
             id="settings-btn"
-            title="Site access, workspace &amp; custom instructions"
-            aria-label="Browser control settings"
+            title="Settings"
+            aria-label="Settings"
           >
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65">
               <path d="M4 7h9M17 7h3M13 4.8v4.4M4 17h4M12 17h8M8 14.8v4.4" stroke-linecap="round" />
             </svg>
-            <span class="settings-active-dot hidden" id="settings-workspace-dot" aria-hidden="true"></span>
           </button>
         </div>
       </header>
 
-      <!-- Top-Right Dropdown: Site Access Governance, Workspace (cwd), Instructions & Theme -->
-      <div class="glass-popover top-right-popover hidden" id="settings-popover" role="dialog" aria-label="Browser Control Settings">
-        <div class="popover-section-header">
-          <span>Site access</span>
-          <span class="host-pill" id="settings-current-host">Current site</span>
-        </div>
-        <div class="segmented-control" id="site-policy-segmented" role="radiogroup" aria-label="Site permission">
-          <button type="button" class="seg-btn active" data-site-policy="allow">Allow</button>
-          <button type="button" class="seg-btn" data-site-policy="ask">Ask</button>
-          <button type="button" class="seg-btn" data-site-policy="block">Block</button>
-        </div>
-        <div class="configured-sites-list hidden" id="configured-sites-list"></div>
-
-        <div class="popover-divider"></div>
-        <div class="popover-section-header">
-          <span>Workspace directory</span>
-        </div>
-        <input
-          type="text"
-          class="glass-input"
-          id="settings-cwd-input"
-          placeholder="Optional local repo path (cwd)"
-          autocomplete="off"
-        />
-
-        <div class="popover-section-header" style="margin-top: 8px">
-          <span>Custom instructions</span>
-        </div>
-        <textarea
-          class="glass-textarea"
-          id="settings-instructions-input"
-          rows="2"
-          placeholder="Preferences or browser rules for Antigravity…"
-        ></textarea>
-
-        <div class="popover-divider" style="margin-top: 10px"></div>
-        <div class="popover-row-between" style="margin-top: 6px">
-          <div class="segmented-control compact" id="theme-segmented" role="radiogroup" aria-label="Theme">
-            <button type="button" class="seg-btn" data-theme-choice="system">Auto</button>
-            <button type="button" class="seg-btn active" data-theme-choice="dark">Dark</button>
-            <button type="button" class="seg-btn" data-theme-choice="light">Light</button>
-          </div>
-          <button type="button" class="primary-pill-btn compact" id="save-settings-btn">Save</button>
-        </div>
-      </div>
-
-      <!-- Subtle Onboarding / Offline Notice Card -->
+      <!-- Subtle Offline / CLI Setup Notice Strip (Hidden When Healthy) -->
       <section class="notice-card hidden" id="setup-banner">
         <div class="notice-card-header">
-          <span class="notice-title" id="setup-banner-title">Finish connecting Antigravity</span>
+          <span class="notice-title" id="setup-banner-title">Bridge disconnected</span>
           <button type="button" class="tonal-btn compact hidden" id="banner-reconnect-btn">Reconnect</button>
         </div>
         <p class="notice-desc" id="setup-banner-desc"></p>
       </section>
 
-      <!-- Live Browser Control & Expandable Activity Bar -->
-      <section class="live-control-bar hidden" id="desktop-activity-bar">
-        <div class="live-control-row">
-          <button type="button" class="live-control-summary" id="toggle-activity-stream-btn">
-            <span class="live-pulse"></span>
-            <span class="live-control-label" id="desktop-activity-text">Controlling browser tab</span>
-            <svg
-              class="chevron-xs"
-              viewBox="0 0 20 20"
-              width="12"
-              height="12"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-            >
-              <path d="M5.5 7.75L10 12.25l4.5-4.5" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-          <div class="live-control-actions">
-            <button type="button" class="take-control-btn subtle hidden" id="close-agent-tabs-btn">
-              Close agent tabs
-            </button>
-            <button type="button" class="take-control-btn" id="detach-all-btn">Take control</button>
-          </div>
-        </div>
-        <div class="inline-activity-drawer hidden" id="inline-activity-drawer">
-          <div class="inline-activity-header">
-            <span>Recent browser actions</span>
-            <button type="button" class="text-link-btn" id="clear-inline-activity-btn">Clear</button>
-          </div>
-          <div class="inline-activity-list" id="inline-activity-list"></div>
-        </div>
-      </section>
-
-      <!-- Live Workflow Demonstration Recorder Banner -->
-      <section class="recording-banner hidden" id="recording-bar">
-        <div class="recording-info">
-          <span class="rec-dot"></span>
-          <div class="recording-copy">
-            <span class="recording-title" id="recording-status-text">Recording workflow · 1/120</span>
-            <span class="recording-sub" id="recording-step-preview">Click or type on the active tab…</span>
-          </div>
-        </div>
-        <div class="recording-actions">
-          <button type="button" class="primary-pill-btn compact" id="stop-recording-btn">Save skill</button>
-          <button type="button" class="tonal-btn compact" id="cancel-recording-btn">Cancel</button>
-        </div>
-      </section>
-
-      <!-- Active Webpage Element Picker Banner -->
+      <!-- Active Webpage Element Picker Strip (Shown Only While Picking) -->
       <section class="picker-banner hidden" id="element-picker-bar">
         <div class="recording-info">
           <span class="picker-dot"></span>
           <div class="recording-copy">
-            <span class="recording-title">Pick element on page</span>
-            <span class="recording-sub">Click any element on the active tab · Esc to cancel</span>
+            <span class="recording-title">Pick an element on this page</span>
+            <span class="recording-sub">Click any element · Esc to cancel</span>
           </div>
         </div>
         <div class="recording-actions">
@@ -264,107 +151,207 @@
         </div>
       </section>
 
-      <!-- Unified Navigation Drawer (Threads · Skills · Scheduled · Activity) -->
-      <aside class="sheet-view hidden" id="history-drawer" aria-label="Workspace drawer">
+      <!-- Full-Panel Threads Drawer (Clean, Focused, Zero Clutter) -->
+      <aside class="sheet-view hidden" id="history-drawer" aria-label="Threads">
         <div class="sheet-header">
-          <div class="segmented-control drawer-tabs" id="drawer-tabs-group" role="tablist">
-            <button type="button" class="seg-btn active" id="tab-btn-chats" data-drawer-tab="chats">Threads</button>
-            <button type="button" class="seg-btn" id="tab-btn-skills" data-drawer-tab="skills">Skills</button>
-            <button type="button" class="seg-btn" id="tab-btn-schedules" data-drawer-tab="schedules">Scheduled</button>
-            <button type="button" class="seg-btn" id="tab-btn-activity" data-drawer-tab="activity">Activity</button>
+          <div class="sheet-header-left">
+            <span class="sheet-heading">Threads</span>
           </div>
-          <button type="button" class="icon-btn" id="close-history-btn" aria-label="Close drawer">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75">
-              <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
-            </svg>
-          </button>
+          <div class="sheet-header-right">
+            <button type="button" class="icon-btn" id="drawer-new-chat-btn" title="New chat" aria-label="New chat">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65">
+                <path d="M12 5v14M5 12h14" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button type="button" class="icon-btn" id="close-history-btn" aria-label="Close threads">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65">
+                <path d="M6 6l12 12M18 6L6 18" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
         </div>
 
-        <!-- Drawer Panel 1: Threads -->
         <div class="drawer-panel" id="drawer-panel-chats">
-          <div class="drawer-search-row">
+          <div class="drawer-search-wrap">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.8" />
+              <path d="M20 20l-4.2-4.2" stroke-linecap="round" />
+            </svg>
             <input
               type="search"
-              class="glass-input"
+              class="drawer-search-input"
               id="history-search-input"
-              placeholder="Filter threads…"
+              placeholder="Search threads…"
               autocomplete="off"
             />
-            <button type="button" class="tonal-btn compact" id="open-desktop-btn" title="Open in Antigravity.app">Open app ↗</button>
           </div>
           <div class="sheet-list" id="history-list"></div>
         </div>
 
-        <!-- Drawer Panel 2: Skills & Recorded Workflows -->
-        <div class="drawer-panel hidden" id="drawer-panel-skills">
-          <div class="drawer-subbar">
-            <p class="sheet-subtitle">Shortcuts</p>
-            <div class="drawer-subbar-actions">
-              <button type="button" class="tonal-btn compact" id="drawer-record-btn">Record</button>
-              <button type="button" class="tonal-btn compact" id="drawer-new-skill-btn">+ New</button>
-            </div>
+        <div class="sheet-footer">
+          <button type="button" class="sheet-footer-link" id="open-desktop-btn">
+            <span>Open Antigravity app</span>
+            <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7">
+              <path d="M11.5 4.5h4v4M15.5 4.5L8.2 11.8" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M9 5.5H5.8A1.8 1.8 0 0 0 4 7.3v6.9A1.8 1.8 0 0 0 5.8 16h6.9a1.8 1.8 0 0 0 1.8-1.8V11" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Full-Panel Calm Settings View (Auto-Saving, Zero Overlapping Popover) -->
+      <aside class="sheet-view hidden" id="settings-popover" role="dialog" aria-label="Settings">
+        <div class="sheet-header">
+          <div class="sheet-header-left">
+            <button type="button" class="icon-btn" id="close-settings-btn" aria-label="Back">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M15 6l-6 6 6 6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <span class="sheet-heading">Settings</span>
           </div>
-          <div class="tonal-form-card hidden" id="drawer-shortcut-form">
-            <div class="form-row-split">
-              <input type="text" class="glass-input" id="drawer-sc-cmd" placeholder="/command (e.g. triage)" />
-              <input type="text" class="glass-input" id="drawer-sc-title" placeholder="Title" />
+          <span class="settings-saved-pill" id="settings-saved-status" aria-live="polite"></span>
+        </div>
+
+        <div class="settings-scroll">
+          <section class="settings-group">
+            <div class="settings-inline-row">
+              <span class="settings-label">Theme</span>
+              <div class="segmented-control compact settings-seg-inline" id="theme-segmented" role="radiogroup" aria-label="Theme">
+                <button type="button" class="seg-btn" data-theme-choice="system">Auto</button>
+                <button type="button" class="seg-btn active" data-theme-choice="light">Light</button>
+                <button type="button" class="seg-btn" data-theme-choice="dark">Dark</button>
+              </div>
             </div>
+          </section>
+
+          <section class="settings-group">
+            <div class="settings-group-head">
+              <span class="settings-label">Site access</span>
+              <span class="host-pill" id="settings-current-host">This tab</span>
+            </div>
+            <div class="segmented-control" id="site-policy-segmented" role="radiogroup" aria-label="Site permission">
+              <button type="button" class="seg-btn active" data-site-policy="allow">Allow</button>
+              <button type="button" class="seg-btn" data-site-policy="ask">Ask</button>
+              <button type="button" class="seg-btn" data-site-policy="block">Block</button>
+            </div>
+            <div class="configured-sites-list hidden" id="configured-sites-list"></div>
+          </section>
+
+          <section class="settings-group">
+            <div class="settings-group-head">
+              <span class="settings-label">Tool approval</span>
+            </div>
+            <div class="segmented-control" id="settings-approval-segmented" role="radiogroup" aria-label="Default approval">
+              <button type="button" class="seg-btn active" data-perm="auto">Auto</button>
+              <button type="button" class="seg-btn" data-perm="ask">Ask</button>
+              <button type="button" class="seg-btn" data-perm="full">Full</button>
+            </div>
+            <p class="settings-hint" id="settings-approval-hint">
+              Auto approves safe page reads and prompts before modifying state.
+            </p>
+          </section>
+
+          <section class="settings-group">
+            <div class="settings-inline-row">
+              <label class="settings-label" for="settings-inline-popup-toggle">Highlight popup</label>
+              <input
+                type="checkbox"
+                role="switch"
+                aria-checked="true"
+                class="settings-switch-input"
+                id="settings-inline-popup-toggle"
+                checked
+              />
+            </div>
+            <p class="settings-hint">
+              Show an inline Ask bar when highlighting text on a webpage.
+            </p>
+          </section>
+
+          <section class="settings-group">
+            <label class="settings-label" for="settings-cwd-input">Workspace folder</label>
+            <input
+              type="text"
+              class="settings-input"
+              id="settings-cwd-input"
+              placeholder="Optional local directory (cwd)"
+              autocomplete="off"
+            />
+          </section>
+
+          <section class="settings-group">
+            <label class="settings-label" for="settings-instructions-input">Custom instructions</label>
             <textarea
-              class="glass-textarea"
-              id="drawer-sc-prompt"
+              class="settings-textarea"
+              id="settings-instructions-input"
               rows="3"
-              placeholder="Prompt or workflow steps…"
+              placeholder="Preferences or rules for Antigravity…"
             ></textarea>
-            <div class="popover-row-between">
-              <div class="segmented-control compact" id="drawer-sc-mode-group">
-                <button type="button" class="seg-btn active" data-sc-mode="chat">Chat</button>
-                <button type="button" class="seg-btn" data-sc-mode="agent">Task</button>
+          </section>
+
+          <section class="settings-group settings-bridge-section">
+            <div class="settings-inline-row">
+              <span class="settings-label">Companion bridge</span>
+              <div class="settings-bridge-right">
+                <span class="settings-bridge-state" id="settings-bridge-state">Connected</span>
+                <button type="button" class="tonal-btn compact hidden" id="settings-reconnect-btn">Reconnect</button>
               </div>
-              <button type="button" class="primary-pill-btn compact" id="drawer-save-sc-btn">Save</button>
             </div>
-          </div>
-          <div class="sheet-list" id="drawer-skills-list"></div>
+          </section>
         </div>
 
-        <!-- Drawer Panel 3: Scheduled Tasks -->
-        <div class="drawer-panel hidden" id="drawer-panel-schedules">
-          <div class="drawer-subbar">
-            <p class="sheet-subtitle">Schedules</p>
-            <button type="button" class="tonal-btn compact" id="drawer-new-sched-btn">+ New</button>
+        <div class="sheet-footer">
+          <button type="button" class="sheet-footer-link" id="settings-open-app-btn">
+            <span>Open Antigravity app</span>
+            <svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7">
+              <path d="M11.5 4.5h4v4M15.5 4.5L8.2 11.8" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M9 5.5H5.8A1.8 1.8 0 0 0 4 7.3v6.9A1.8 1.8 0 0 0 5.8 16h6.9a1.8 1.8 0 0 0 1.8-1.8V11" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Full-Panel Page Context Inspector (Clean Sheet — Zero Overlap Over Hero) -->
+      <aside class="sheet-view hidden" id="page-preview-popover" role="dialog" aria-label="Page context">
+        <div class="sheet-header">
+          <div class="sheet-header-left">
+            <button type="button" class="icon-btn" id="close-page-preview-btn" aria-label="Back">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75">
+                <path d="M15 6l-6 6 6 6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <span class="sheet-heading">Page context</span>
           </div>
-          <form class="tonal-form-card hidden" id="schedule-form">
-            <input type="text" class="glass-input" id="sched-name" placeholder="Task title (e.g. PR &amp; deploy check)" required />
-            <input type="url" class="glass-input" id="sched-url" placeholder="Optional page URL (https://…)" />
-            <textarea class="glass-textarea" id="sched-prompt" rows="2" placeholder="What should Antigravity do?" required></textarea>
-
-            <div class="popover-inline-row" style="padding: 0">
-              <span class="popover-inline-label">Repeat</span>
-              <div class="segmented-control compact" id="sched-interval-group" role="group" aria-label="Frequency">
-                <button type="button" class="seg-btn" data-interval="15">15m</button>
-                <button type="button" class="seg-btn active" data-interval="60">1h</button>
-                <button type="button" class="seg-btn" data-interval="360">6h</button>
-                <button type="button" class="seg-btn" data-interval="1440">Daily</button>
-              </div>
-            </div>
-
-            <div class="popover-row-between">
-              <div class="segmented-control compact" id="sched-mode-group" role="group" aria-label="Mode">
-                <button type="button" class="seg-btn active" data-sched-mode="chat">Chat</button>
-                <button type="button" class="seg-btn" data-sched-mode="agent">Task</button>
-              </div>
-              <button type="submit" class="primary-pill-btn compact">Create</button>
-            </div>
-          </form>
-          <div class="sheet-list" id="schedules-list"></div>
         </div>
 
-        <!-- Drawer Panel 4: Chronological Browser Activity Stream -->
-        <div class="drawer-panel hidden" id="drawer-panel-activity">
-          <div class="drawer-subbar">
-            <p class="sheet-subtitle">Session log</p>
-            <button type="button" class="tonal-btn compact" id="drawer-clear-activity-btn">Clear</button>
-          </div>
-          <div class="sheet-list" id="drawer-activity-list"></div>
+        <div class="settings-scroll">
+          <section class="settings-group">
+            <div class="preview-page-title" id="preview-page-title">Inspecting tab…</div>
+            <div class="preview-page-url" id="preview-page-url"></div>
+            <div class="preview-stats-row" id="preview-stats-row"></div>
+          </section>
+
+          <section class="settings-group">
+            <div class="settings-inline-row">
+              <span class="settings-label">Site access</span>
+              <div class="segmented-control compact settings-seg-inline" id="preview-site-policy-group">
+                <button type="button" class="seg-btn active" data-site-policy="allow">Allow</button>
+                <button type="button" class="seg-btn" data-site-policy="ask">Ask</button>
+                <button type="button" class="seg-btn" data-site-policy="block">Block</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-group hidden" id="preview-selection-box">
+            <span class="settings-label">Selection</span>
+            <blockquote class="preview-quote" id="preview-selection-text"></blockquote>
+          </section>
+
+          <section class="settings-group preview-excerpt-group">
+            <span class="settings-label">Excerpt shared with model</span>
+            <pre class="preview-excerpt" id="preview-excerpt-text">Loading readable text…</pre>
+          </section>
         </div>
       </aside>
 
@@ -378,7 +365,7 @@
           <div class="messages-list" id="messages-list"></div>
         </main>
 
-        <!-- Capsule Composer Dock + Upward Popovers + Floating Context Shelf + Borderless Mode Toggle -->
+        <!-- Capsule Composer Dock + Popovers + Borderless Context Strip -->
         <footer class="composer-dock" id="composer-dock">
           <input
             type="file"
@@ -388,7 +375,7 @@
             accept="image/*,.txt,.md,.json,.csv,.tsv,.js,.mjs,.ts,.tsx,.jsx,.py,.html,.css,.xml,.yaml,.yml,.log,.sh"
           />
 
-          <!-- Inline Model + Reasoning Effort + Approval Popover (Compact, Borderless, Zero Slop) -->
+          <!-- Model, Effort & Access Popover -->
           <div class="glass-popover upward-popover model-popover hidden" id="model-popover" role="menu">
             <div class="model-options-list" id="model-options-list"></div>
 
@@ -397,10 +384,10 @@
               <div class="popover-inline-row">
                 <span class="popover-inline-label">Effort</span>
                 <div class="segmented-control compact" id="thought-level-segmented" role="radiogroup" aria-label="Reasoning effort">
-                  <button type="button" class="seg-btn" data-thought="low" data-thought-level="low">Low</button>
-                  <button type="button" class="seg-btn" data-thought="medium" data-thought-level="medium">Med</button>
-                  <button type="button" class="seg-btn" data-thought="high" data-thought-level="high">High</button>
-                  <button type="button" class="seg-btn active" data-thought="xhigh" data-thought-level="xhigh">XHigh</button>
+                  <button type="button" class="seg-btn" data-thought-level="low" data-thought="low">Low</button>
+                  <button type="button" class="seg-btn active" data-thought-level="medium" data-thought="medium">Med</button>
+                  <button type="button" class="seg-btn" data-thought-level="high" data-thought="high">High</button>
+                  <button type="button" class="seg-btn" data-thought-level="xhigh" data-thought="xhigh">XHigh</button>
                 </div>
               </div>
             </div>
@@ -408,22 +395,12 @@
             <div class="popover-divider"></div>
             <div class="popover-inline-row">
               <span class="popover-inline-label">Access</span>
-              <div class="segmented-control compact" id="permission-segmented" role="radiogroup" aria-label="Approval mode">
-                <button type="button" class="seg-btn active" data-perm="auto">Auto</button>
-                <button type="button" class="seg-btn" data-perm="ask">Ask</button>
-                <button type="button" class="seg-btn" data-perm="full">Full</button>
+              <div class="segmented-control compact" id="permission-segmented" role="radiogroup" aria-label="Default approval mode">
+                <button type="button" class="seg-btn active" data-perm="auto" title="Auto-approve safe browser reads">Auto</button>
+                <button type="button" class="seg-btn" data-perm="ask" title="Prompt before running tools">Ask</button>
+                <button type="button" class="seg-btn" data-perm="full" title="Auto-approve all tools">Full</button>
               </div>
             </div>
-
-            <button
-              type="button"
-              class="popover-workspace-row hidden"
-              id="popover-workspace-row"
-              title="Edit workspace directory"
-            >
-              <span class="popover-workspace-label">Workspace</span>
-              <span class="workspace-mini-tag hidden" id="workspace-mini-tag"></span>
-            </button>
 
             <div class="bridge-popover-row hidden" id="bridge-reconnect-row">
               <span class="bridge-status-caption" id="bridge-label">Offline</span>
@@ -431,40 +408,7 @@
             </div>
           </div>
 
-          <!-- Upward Popover: Bounded Page Context Preview Card -->
-          <div class="glass-popover upward-popover page-preview-popover hidden" id="page-preview-popover">
-            <div class="picker-header">
-              <span class="picker-title">Page context</span>
-              <button type="button" class="icon-btn xs" id="close-page-preview-btn" aria-label="Close preview">
-                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75">
-                  <path d="M4 4l8 8M12 4l-8 8" stroke-linecap="round" />
-                </svg>
-              </button>
-            </div>
-            <div class="preview-meta-box">
-              <div class="preview-page-title" id="preview-page-title">Inspecting tab…</div>
-              <div class="preview-page-url" id="preview-page-url"></div>
-              <div class="preview-stats-row" id="preview-stats-row"></div>
-            </div>
-            <div class="popover-divider"></div>
-            <div class="preview-site-access-row">
-              <span class="preview-access-label">Site access</span>
-              <div class="segmented-control compact" id="preview-site-policy-group">
-                <button type="button" class="seg-btn active" data-site-policy="allow">Allow</button>
-                <button type="button" class="seg-btn" data-site-policy="ask">Ask</button>
-                <button type="button" class="seg-btn" data-site-policy="block">Block</button>
-              </div>
-            </div>
-            <div class="preview-selection-box hidden" id="preview-selection-box">
-              <div class="preview-sub-label">Selection</div>
-              <blockquote id="preview-selection-text"></blockquote>
-            </div>
-            <div class="popover-divider"></div>
-            <div class="preview-sub-label">Excerpt</div>
-            <pre class="preview-excerpt" id="preview-excerpt-text">Loading readable text…</pre>
-          </div>
-
-          <!-- Upward Popover: + Unified Master Menu (Crisp Single-Line Rows) -->
+          <!-- + Attachment Menu (Focused 4-Item Context Menu) -->
           <div class="glass-popover upward-popover add-menu hidden" id="add-menu-popover" role="menu">
             <button type="button" class="menu-action-item" id="menu-attach-file-btn">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
@@ -503,54 +447,9 @@
               <span class="menu-action-title">Reference tabs</span>
               <span class="menu-action-kbd">@</span>
             </button>
-
-            <button type="button" class="menu-action-item" id="menu-record-btn">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
-                <circle cx="12" cy="12" r="8.2" />
-                <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
-              </svg>
-              <span class="menu-action-title">Record workflow</span>
-            </button>
-
-            <button type="button" class="menu-action-item" id="menu-shortcuts-btn">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
-                <path d="M6.5 4.5h11a1.5 1.5 0 0 1 1.5 1.5v14l-7-4.2L5 20V6a1.5 1.5 0 0 1 1.5-1.5Z" stroke-linejoin="round" />
-              </svg>
-              <span class="menu-action-title">Shortcuts</span>
-              <span class="menu-action-kbd">/</span>
-            </button>
-
-            <button type="button" class="menu-action-item" id="schedules-btn">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65">
-                <circle cx="12" cy="12" r="8.2" />
-                <path d="M12 7.6v4.6l3 1.8" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              <span class="menu-action-title">Schedules</span>
-            </button>
           </div>
 
-          <!-- Upward Popover: / Shortcuts & Skills -->
-          <div class="glass-popover upward-popover picker-popover hidden" id="slash-popover">
-            <div class="picker-header">
-              <span class="picker-title">Shortcuts</span>
-              <button type="button" class="text-link-btn" id="open-save-shortcut-btn">+ New</button>
-            </div>
-            <div class="tonal-subform hidden" id="save-shortcut-box">
-              <input type="text" class="glass-input" id="custom-sc-cmd" placeholder="Shortcut name (e.g. brief)" />
-              <input type="text" class="glass-input" id="custom-sc-title" placeholder="Short description" />
-              <textarea class="glass-textarea" id="custom-sc-prompt" rows="2" placeholder="Prompt instructions…"></textarea>
-              <div class="popover-row-between">
-                <div class="segmented-control compact" id="custom-sc-mode-group">
-                  <button type="button" class="seg-btn active" data-sc-mode="chat">Chat</button>
-                  <button type="button" class="seg-btn" data-sc-mode="agent">Task</button>
-                </div>
-                <button type="button" class="primary-pill-btn compact" id="save-custom-sc-btn">Save</button>
-              </div>
-            </div>
-            <div class="picker-list" id="slash-list"></div>
-          </div>
-
-          <!-- Upward Popover: @ Open Tabs Picker -->
+          <!-- @ Open Tabs Picker -->
           <div class="glass-popover upward-popover picker-popover hidden" id="tabs-popover">
             <div class="picker-header">
               <span class="picker-title">Open tabs</span>
@@ -562,9 +461,9 @@
           <!-- Subtle Inline Composer Notice Toast -->
           <div class="composer-inline-notice hidden" id="composer-notice" role="status" aria-live="polite"></div>
 
-          <!-- Floating Borderless Context & Attachment Strip (Directly Above Composer Capsule) -->
+          <!-- Quiet Borderless Context Strip (Directly Above Composer Capsule) -->
           <div class="context-shelf" id="context-shelf">
-            <div class="shared-page-chip" id="active-tab-chip" title="Click to preview bounded page context &amp; site access">
+            <div class="shared-page-chip" id="active-tab-chip" title="Inspect page context &amp; site access">
               <button type="button" class="shared-page-inspect-btn" id="inspect-active-tab-btn">
                 <img class="tab-favicon hidden" id="active-tab-favicon" alt="" width="12" height="12" />
                 <svg
@@ -590,8 +489,8 @@
                 type="button"
                 class="chip-dismiss-btn"
                 id="unshare-active-tab-btn"
-                title="Stop sharing current page"
-                aria-label="Stop sharing current page"
+                title="Exclude page context"
+                aria-label="Exclude page context"
               >
                 <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.85">
                   <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke-linecap="round" />
@@ -603,19 +502,19 @@
               <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.85">
                 <path d="M8 3.2v9.6M3.2 8h9.6" stroke-linecap="round" />
               </svg>
-              <span>Share active tab</span>
+              <span>Share this tab</span>
             </button>
 
             <!-- Live Webpage Highlighted Selection Chip -->
-            <div class="selection-quote-chip hidden" id="selection-chip" title="Quoted text from active tab">
-              <span class="quote-mark">❝</span>
+            <div class="selection-quote-chip hidden" id="selection-chip" title="Quoted text from this tab">
+              <span class="quote-mark">“</span>
               <span class="selection-chip-text" id="selection-chip-text"></span>
               <button
                 type="button"
                 class="chip-dismiss-btn"
                 id="dismiss-selection-btn"
-                title="Exclude highlighted selection"
-                aria-label="Exclude highlighted selection"
+                title="Exclude selection"
+                aria-label="Exclude selection"
               >
                 <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.85">
                   <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke-linecap="round" />
@@ -626,7 +525,7 @@
             <div class="extra-chips-wrap" id="attachment-chips"></div>
           </div>
 
-          <!-- Single-Row Full-Pill Capsule Composer -->
+          <!-- Single-Row Full-Pill Capsule Composer (Clean: + · Input · Model · Send) -->
           <div class="composer-pill-card" id="composer-card">
             <div class="neural-thinking-wave hidden" id="thinking-wave" aria-hidden="true"></div>
 
@@ -634,8 +533,8 @@
               type="button"
               class="composer-icon-btn"
               id="add-menu-btn"
-              title="Attach files, screenshot, pick element, @tabs, or record workflow"
-              aria-label="Add attachments or tools"
+              title="Attach files, screenshot, pick element, or @tabs"
+              aria-label="Add context"
             >
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65">
                 <path d="M12 5v14M5 12h14" stroke-linecap="round" />
@@ -646,91 +545,62 @@
               id="prompt-input"
               rows="1"
               placeholder="Ask Antigravity"
-              aria-label="Prompt Antigravity"
+              aria-label="Ask Antigravity"
             ></textarea>
 
-            <div class="composer-trailing">
+            <div class="composer-right-controls">
               <button
                 type="button"
                 class="inline-model-trigger"
                 id="model-menu-btn"
-                aria-haspopup="true"
+                aria-haspopup="menu"
                 aria-expanded="false"
-                title="Switch model, reasoning effort &amp; approval"
+                title="Model, effort &amp; approval"
               >
-                <span class="model-dot" aria-hidden="true"></span>
-                <span class="model-trigger-name" id="model-current-label">Neon</span>
-                <span class="model-effort-tag" id="model-effort-tag">XHigh</span>
+                <span class="model-trigger-name" id="model-current-label">Hydrogen</span>
+                <span class="model-effort-tag" id="model-effort-tag">High</span>
                 <svg
                   class="chevron-xs"
                   viewBox="0 0 20 20"
-                  width="11"
-                  height="11"
+                  width="12"
+                  height="12"
                   fill="none"
                   stroke="currentColor"
-                  stroke-width="1.8"
-                  aria-hidden="true"
+                  stroke-width="1.75"
                 >
                   <path d="M5.5 7.75L10 12.25l4.5-4.5" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
               </button>
 
-              <div class="composer-action-slot">
-                <button
-                  type="button"
-                  class="composer-icon-btn"
-                  id="voice-btn"
-                  title="Voice input"
-                  aria-label="Dictate prompt"
-                >
-                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65">
-                    <rect x="9" y="3.5" width="6" height="11" rx="3" />
-                    <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3" stroke-linecap="round" />
-                  </svg>
-                </button>
-
-                <button type="button" class="send-fab" id="send-btn" title="Send" aria-label="Send" disabled>
-                  <svg
-                    id="send-icon"
-                    viewBox="0 0 24 24"
-                    width="16"
-                    height="16"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2.1"
-                  >
-                    <path d="M12 19V5M5.5 11.5L12 5l6.5 6.5" stroke-linecap="round" stroke-linejoin="round" />
-                  </svg>
-                  <svg
-                    id="stop-icon"
-                    class="hidden"
-                    viewBox="0 0 24 24"
-                    width="12"
-                    height="12"
-                    fill="currentColor"
-                  >
-                    <rect x="6" y="6" width="12" height="12" rx="2.6" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Floating Borderless Mode Toggle Below Capsule -->
-          <div class="mode-toggle-row">
-            <div class="mode-pill-switch" id="mode-switch-group" role="radiogroup" aria-label="Interaction mode">
-              <button type="button" class="mode-pill-opt active" id="mode-chat-btn" data-mode="chat">Chat</button>
-              <button type="button" class="mode-pill-opt" id="agent-mode-toggle" data-mode="agent">Task</button>
+              <button
+                type="button"
+                class="send-fab"
+                id="send-btn"
+                title="Send message"
+                aria-label="Send message"
+                disabled
+              >
+                <svg id="send-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1">
+                  <path d="M12 19V6M6.5 11.5L12 6l5.5 5.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <svg id="stop-icon" class="hidden" viewBox="0 0 24 24" width="13" height="13" fill="currentColor">
+                  <rect x="6" y="6" width="12" height="12" rx="2.5" />
+                </svg>
+              </button>
             </div>
           </div>
         </footer>
 
-        <!-- 3 Left-Aligned Borderless Monochrome Suggestion Rows (Empty State Only) -->
-        <div class="welcome-suggestions" id="welcome-suggestions" aria-label="Suggested prompts">
-          <button type="button" class="suggestion-row workflow-chip" data-shortcut="summarize">
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <!-- Left-Aligned Borderless Monochrome Starter Prompts (Empty State Only) -->
+        <div class="welcome-suggestions" id="welcome-suggestions">
+          <button
+            type="button"
+            class="suggestion-row"
+            data-prompt="Summarize the key points from this page concisely."
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65">
               <path
-                d="M10 5.5c-1.8-1.2-4.2-1.4-6.2-.8v9.8c2-.6 4.4-.4 6.2.8m0-9.8c1.8-1.2 4.2-1.4 6.2-.8v9.8c-2-.6-4.4-.4-6.2.8m0-9.8v9.8"
+                d="M12 6.5c-2.2-1.5-5-1.8-8-1.2v12.4c3-.6 5.8-.3 8 1.2m0-12.4c2.2-1.5 5-1.8 8-1.2v12.4c-3-.6-5.8-.3-8 1.2m0-12.4v12.4"
                 stroke-linecap="round"
                 stroke-linejoin="round"
               />
@@ -738,18 +608,22 @@
             <span>Summarize this page</span>
           </button>
 
-          <button type="button" class="suggestion-row workflow-chip" data-shortcut="extract-table">
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-              <path d="M3.5 13.5l4.2-4.2 3.1 3.1 5.7-6" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M12.5 6.4h4v4" stroke-linecap="round" stroke-linejoin="round" />
+          <button
+            type="button"
+            class="suggestion-row"
+            data-prompt="Extract the important data, links, or structured details from this tab."
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65">
+              <path d="M4 16.5l5.5-5.5 4 4L20 8.5M15.5 8.5H20V13" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
             <span>Extract key details from this tab</span>
           </button>
 
-          <button type="button" class="suggestion-row workflow-chip" data-action="pick-element">
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-              <circle cx="10" cy="10" r="5.5" />
-              <path d="M10 2.6v2.2M10 15.2v2.2M2.6 10h2.2M15.2 10h2.2" stroke-linecap="round" />
+          <button type="button" class="suggestion-row" data-action="pick-element">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65">
+              <circle cx="12" cy="12" r="6.5" />
+              <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21" stroke-linecap="round" />
+              <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
             </svg>
             <span>Pick an element on this page</span>
           </button>

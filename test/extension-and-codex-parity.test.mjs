@@ -199,6 +199,14 @@ function launchNativeHostWithRealExtension({
   };
   const executedScripts = [];
 
+  const tabsOnCreated = makeEvent();
+  const tabsOnReplaced = makeEvent();
+  const sidePanelOptionsByTab = new Map();
+  const sidePanelOpenCalls = [];
+  const tabMessagesSent = [];
+  let failNextSidePanelOpen = false;
+  let globalSidePanelOptions = null;
+
   const chromeMock = {
     runtime: {
       id: "cnipmpbdggdeocaigfifflifphanoiic",
@@ -218,6 +226,20 @@ function launchNativeHostWithRealExtension({
     sidePanel: {
       setPanelBehavior: async (opts) => {
         sidePanelBehavior = opts;
+      },
+      setOptions: async (opts = {}) => {
+        if (opts && opts.tabId != null) {
+          sidePanelOptionsByTab.set(Number(opts.tabId), { ...opts });
+        } else {
+          globalSidePanelOptions = { ...opts };
+        }
+      },
+      open: async (opts = {}) => {
+        if (failNextSidePanelOpen) {
+          failNextSidePanelOpen = false;
+          throw new Error("sidePanel.open blocked without user gesture");
+        }
+        sidePanelOpenCalls.push({ ...opts });
       },
     },
     offscreen: {
@@ -325,6 +347,7 @@ function launchNativeHostWithRealExtension({
           lastAccessed: Date.now(),
         };
         tabs.set(id, tab);
+        tabsOnCreated.emit({ ...tab });
         return { ...tab };
       },
       update: async (tabId, props = {}) => {
@@ -377,6 +400,12 @@ function launchNativeHostWithRealExtension({
       },
       captureVisibleTab: async () =>
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      sendMessage: async (tabId, message) => {
+        tabMessagesSent.push({ tabId, message });
+        return { ok: true };
+      },
+      onCreated: tabsOnCreated,
+      onReplaced: tabsOnReplaced,
       onRemoved: tabsOnRemoved,
       onUpdated: tabsOnUpdated,
       onActivated: tabsOnActivated,
@@ -539,18 +568,29 @@ function launchNativeHostWithRealExtension({
     createdAlarms,
     executedScripts,
     alarmsOnAlarm,
+    tabsOnCreated,
+    tabsOnReplaced,
     tabsOnUpdated,
+    tabsOnRemoved,
+    chromeMock,
     getSidePanelBehavior: () => sidePanelBehavior,
+    getGlobalSidePanelOptions: () => globalSidePanelOptions,
+    getSidePanelOptionsByTab: () => sidePanelOptionsByTab,
+    sidePanelOpenCalls,
+    tabMessagesSent,
+    setFailNextSidePanelOpen: (flag) => {
+      failNextSidePanelOpen = Boolean(flag);
+    },
     sendRuntimeMessage(msg, sender = {}) {
       return new Promise((resolve) => {
         runtimeOnMessage.emit(msg, sender, resolve);
       });
     },
-    connectSidePanelPort() {
+    connectSidePanelPort(tabId = null) {
       const msgListeners = new Set();
       const discListeners = new Set();
       const portForBg = {
-        name: "ag-sidepanel",
+        name: tabId ? `ag-sidepanel:${tabId}` : "ag-sidepanel",
         postMessage: (m) => {
           for (const fn of [...msgListeners]) fn(m);
         },
@@ -561,6 +601,35 @@ function launchNativeHostWithRealExtension({
       return {
         onMessage(fn) {
           msgListeners.add(fn);
+        },
+        disconnect() {
+          for (const fn of [...discListeners]) fn();
+        },
+      };
+    },
+    connectInlineAskPort(tabId = null) {
+      const outListeners = new Set();
+      const inListeners = new Set();
+      const discListeners = new Set();
+      const tabObj = tabId != null ? tabs.get(tabId) : null;
+      const portForBg = {
+        name: "ag-inline-ask",
+        sender: tabId
+          ? { tab: { id: tabId, url: tabObj?.url || "https://example.test/", title: tabObj?.title || "Page" } }
+          : undefined,
+        postMessage: (m) => {
+          for (const fn of [...outListeners]) fn(m);
+        },
+        onMessage: { addListener: (fn) => inListeners.add(fn) },
+        onDisconnect: { addListener: (fn) => discListeners.add(fn) },
+      };
+      runtimeOnConnect.emit(portForBg);
+      return {
+        onMessage(fn) {
+          outListeners.add(fn);
+        },
+        postMessage(m) {
+          for (const fn of [...inListeners]) fn(m);
         },
         disconnect() {
           for (const fn of [...discListeners]) fn();
@@ -615,18 +684,29 @@ test("Manifest, Antigravity Plugin Schema, and Browser Safety & CAPTCHA Policy v
   assert.equal(extManifest.name, "Antigravity in Chrome");
   assert.equal(extManifest.version, "3.0.0");
   assert.ok(extManifest.key && extManifest.key.length > 100, "MV3 manifest must embed deterministic public key");
-  assert.equal(extManifest.side_panel?.default_path, "sidepanel.html", "MV3 manifest must declare side_panel.default_path");
+  assert.equal(
+    extManifest.side_panel?.default_path,
+    undefined,
+    "MV3 manifest must omit global side_panel.default_path so each tab gets its own independent contextual Side Panel via chrome.sidePanel.setOptions({ tabId, path })",
+  );
   assert.equal(
     extManifest.action?.default_popup,
     undefined,
     "MV3 action must omit default_popup so toolbar click opens the docked Side Panel via openPanelOnActionClick",
   );
-  for (const sidePanelFile of ["sidepanel.html", "sidepanel.css", "sidepanel.js"]) {
+  for (const sidePanelFile of ["sidepanel.html", "sidepanel.css", "sidepanel.js", "selection-popup.js"]) {
     assert.ok(
       fs.existsSync(path.join(PROJECT_ROOT, "extension", sidePanelFile)),
-      `Missing Side Panel asset ${sidePanelFile}`,
+      `Missing Side Panel / extension asset ${sidePanelFile}`,
     );
   }
+  const selectionScriptEntry = (extManifest.content_scripts || []).find(
+    (c) => Array.isArray(c.js) && c.js.includes("selection-popup.js"),
+  );
+  assert.ok(selectionScriptEntry, "manifest.json must register selection-popup.js in content_scripts");
+  assert.deepEqual(selectionScriptEntry.matches, ["http://*/*", "https://*/*"]);
+  assert.equal(selectionScriptEntry.run_at, "document_idle");
+  assert.equal(selectionScriptEntry.all_frames, false);
   for (const perm of [
     "sidePanel",
     "activeTab",
@@ -2258,57 +2338,78 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
   const popupCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "popup.css"), "utf8");
   const backgroundJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "background.js"), "utf8");
 
-  // Must have obsidian + midnight-cobalt Gemini canvas, single-row capsule composer with inline model trigger, floating Chat/Task toggle, Element Picker in + menu, and light/dark tokens
+  // Must default to Warm Editorial Light Mode + Always-Task single-row capsule composer with inline model trigger, Element Picker in + menu, full-panel Settings & Threads sheets, and light/dark tokens
+  assert.match(sidepanelHtml, /<html[^>]*data-theme="light"/, 'sidepanel.html must default to data-theme="light"');
+  assert.match(
+    sidepanelHtml,
+    /id="theme-segmented"[\s\S]*?<button[^>]*class="seg-btn active"[^>]*data-theme-choice="light"/,
+    "#theme-segmented must mark Light active by default",
+  );
   for (const requiredId of [
     'class="neural-canvas"',
     'id="model-menu-btn"',
-    'id="header-open-app-btn"',
     'id="settings-btn"',
     'id="settings-popover"',
+    'id="close-settings-btn"',
+    'id="settings-approval-segmented"',
+    'id="settings-inline-popup-toggle"',
     'id="dropzone-overlay"',
     'id="page-preview-popover"',
     'id="selection-chip"',
     'id="permission-segmented"',
-    'id="mode-switch-group"',
-    'id="recording-bar"',
     'id="element-picker-bar"',
     'id="cancel-element-picker-btn"',
     'id="menu-pick-element-btn"',
-    'id="desktop-activity-bar"',
-    'id="inline-activity-drawer"',
     'class="composer-pill-card"',
     'id="thinking-wave"',
   ]) {
     assert.ok(sidepanelHtml.includes(requiredId), `sidepanel.html missing required element ${requiredId}`);
   }
+  assert.ok(!sidepanelHtml.includes('id="mode-switch-group"'), "Chat/Task #mode-switch-group must be removed (Always-Task)");
+  assert.ok(!sidepanelHtml.includes('id="mode-chat-btn"'), "Chat mode button #mode-chat-btn must be removed");
+  assert.ok(!sidepanelHtml.includes('id="agent-mode-toggle"'), "Legacy #agent-mode-toggle must be removed");
+  assert.ok(!sidepanelHtml.includes('class="mode-toggle-row"'), "Legacy .mode-toggle-row must be removed");
   assert.ok(!sidepanelHtml.includes('id="approval-cycle-btn"'), "Duplicate composer #approval-cycle-btn must be removed (approval lives in #model-popover)");
   assert.ok(!sidepanelHtml.includes('id="pick-element-btn"'), "Duplicate composer #pick-element-btn must be removed (picker lives in + menu)");
+  assert.ok(!sidepanelHtml.includes('class="model-dot"'), "Blue model-dot beside model selector must be removed");
+  assert.ok(!sidepanelHtml.includes('id="voice-btn"'), "Non-working dictation #voice-btn must be removed");
+  assert.ok(!sidepanelHtml.includes('id="desktop-activity-bar"'), "Confusing Take Control / 1 tab #desktop-activity-bar must be removed");
+  assert.ok(!sidepanelHtml.includes('id="drawer-panel-skills"'), "Skills drawer tab must be removed");
+  assert.ok(!sidepanelHtml.includes('id="drawer-panel-schedules"'), "Scheduled drawer tab must be removed");
+  assert.ok(!sidepanelHtml.includes('id="drawer-panel-activity"'), "Activity drawer tab must be removed");
+  assert.ok(!sidepanelHtml.includes('id="recording-bar"'), "Recording bar must be removed from Side Panel UI");
+  assert.ok(!sidepanelHtml.includes('id="slash-popover"'), "Shortcuts popover must be removed from Side Panel UI");
 
-  // Strict "Devibe" assertions: zero floating neon orbs, zero #6366f1 Tailwind indigo across HTML/CSS
+  // Strict "Devibe" + Claude Editorial Light Mode assertions
   assert.ok(!sidepanelHtml.includes("neural-orb"), "Floating neon .neural-orb blobs must be removed");
   assert.ok(!/#6366f1/i.test(sidepanelHtml), "sidepanel.html must not use #6366f1 neon indigo");
   assert.ok(!/#6366f1/i.test(sidepanelCss), "sidepanel.css must not use #6366f1 neon indigo");
   assert.ok(!/#6366f1/i.test(popupCss), "popup.css must not use #6366f1 neon indigo");
   assert.ok(!sidepanelCss.includes(".composer-sheet"), "Legacy bottom-glued .composer-sheet must not exist");
+  assert.ok(!sidepanelCss.includes(".mode-pill-switch"), "Dead .mode-pill-switch CSS must be cleaned up");
+  assert.ok(!sidepanelJs.includes("agent-mode-active"), "Dead agent-mode-active class toggle must be removed from sidepanel.js");
+  assert.ok(!sidepanelJs.includes("Chat · ") && !sidepanelJs.includes("Task · "), "Threads drawer must omit Chat/Task prefix clutter");
   assert.match(sidepanelCss, /\.composer-pill-card\s*\{[\s\S]*?border-radius:\s*28px/);
   assert.match(sidepanelCss, /html\[data-theme="dark"\][\s\S]*?--bg-canvas:\s*#0f1012/i);
-  assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--bg-canvas:\s*#ffffff/i);
-  assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--composer-bg:\s*#f0f4f9/i);
+  assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--bg-canvas:\s*#FAF9F5/i);
+  assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--composer-bg:\s*#FFFFFF/i);
+  assert.match(sidepanelCss, /html\[data-theme="light"\][\s\S]*?--text-primary:\s*#1F1E1D/i);
+  assert.match(sidepanelCss, /--font-serif:\s*"Charter"/);
+  assert.match(sidepanelCss, /\.welcome-title\s*\{[\s\S]*?font-family:\s*var\(--font-serif\)/);
+  assert.match(sidepanelCss, /\.md-body\s*\{[\s\S]*?font-family:\s*var\(--font-serif\)/);
   assert.ok(popupHtml.includes('id="popup-site-policy"'), "popup.html must expose per-site access governance");
+  assert.match(popupCss, /html\[data-theme="light"\][\s\S]*?--bg:\s*#FAF9F5/i, "popup.css must default to warm alabaster light theme");
   assert.match(popupCss, /\.ambient-glow\s*\{[^}]*background:\s*var\(--glow-bg\)/, "popup.css must enable .ambient-glow radial background");
   assert.doesNotMatch(popupCss, /\.ambient-glow\s*\{[^}]*display:\s*none/, "popup.css must not hide .ambient-glow with display: none");
 
-  // Ensure #model-menu-btn lives inline INSIDE .composer-pill-card (not topbar) and #mode-switch-group (Chat/Task) floats BELOW .composer-pill-card
+  // Ensure #model-menu-btn lives inline INSIDE .composer-pill-card (not topbar) and always locks interactionMode to "agent"
   const composerCardIdx = sidepanelHtml.indexOf('class="composer-pill-card"');
   const modelMenuBtnIdx = sidepanelHtml.indexOf('id="model-menu-btn"');
-  const modeSwitchIdx = sidepanelHtml.indexOf('id="mode-switch-group"');
   assert.ok(
-    composerCardIdx > 0 && modelMenuBtnIdx > composerCardIdx && modeSwitchIdx > modelMenuBtnIdx,
-    "Inline #model-menu-btn must live inside .composer-pill-card and #mode-switch-group must float below .composer-pill-card",
+    composerCardIdx > 0 && modelMenuBtnIdx > composerCardIdx,
+    "Inline #model-menu-btn must live inside .composer-pill-card",
   );
-  const modeSwitchSlice = sidepanelHtml.slice(modeSwitchIdx, sidepanelHtml.indexOf("</div>", modeSwitchIdx));
-  assert.match(modeSwitchSlice, />Chat</, "#mode-switch-group must include Chat button");
-  assert.match(modeSwitchSlice, />Task</, "#mode-switch-group must include Task button");
+  assert.match(sidepanelJs, /function setInteractionMode[\s\S]*?state\.interactionMode\s*=\s*"agent"/);
 
   // Trusted Types CSP safety & Pill-Free Shimmer contract in background.js:
   // Zero .innerHTML, zero floating pills/banners, open ShadowRoot GPU perimeter shimmers
@@ -3682,14 +3783,9 @@ test("Hierarchical Subdomain Site Governance, Standalone-Safe Popup Runtime, and
     "Topbar must not house #model-menu-btn (it lives inline inside .composer-pill-card)",
   );
   const modelPopoverStart = spHtml.indexOf('id="model-popover"');
-  const modelPopoverEnd = spHtml.indexOf('id="page-preview-popover"', modelPopoverStart);
+  const modelPopoverEnd = spHtml.indexOf('id="add-menu-popover"', modelPopoverStart);
   assert.ok(modelPopoverStart > 0 && modelPopoverEnd > modelPopoverStart, "Could not locate #model-popover block in sidepanel.html");
   const modelPopoverSlice = spHtml.slice(modelPopoverStart, modelPopoverEnd);
-  assert.match(
-    modelPopoverSlice,
-    /id="popover-workspace-row"[\s\S]*?id="workspace-mini-tag"/,
-    "Active workspace badge must live cleanly inside #model-popover",
-  );
   assert.doesNotMatch(
     modelPopoverSlice,
     /id="header-title"/,
@@ -3704,6 +3800,15 @@ test("Hierarchical Subdomain Site Governance, Standalone-Safe Popup Runtime, and
     modelPopoverSlice,
     /data-thought-level="xhigh"/,
     "#model-popover reasoning effort bar must support XHigh",
+  );
+  const settingsSheetStart = spHtml.indexOf('id="settings-popover"');
+  const settingsSheetEnd = spHtml.indexOf('id="page-preview-popover"', settingsSheetStart);
+  assert.ok(settingsSheetStart > 0 && settingsSheetEnd > settingsSheetStart, "Could not locate #settings-popover sheet in sidepanel.html");
+  const settingsSheetSlice = spHtml.slice(settingsSheetStart, settingsSheetEnd);
+  assert.match(
+    settingsSheetSlice,
+    /id="settings-cwd-input"[\s\S]*?id="settings-instructions-input"/,
+    "Full-panel Settings sheet must house Workspace folder and Custom instructions cleanly",
   );
   assert.match(
     spCss,
@@ -5275,4 +5380,831 @@ test("Side Panel UI Contract (2g): renderSlashPopover filter-before-slice, resto
     false,
     "finalizeAssistantTurnDOM must remove .is-streaming from thoughtToggleBtn",
   );
+});
+
+test("Per-Tab Contextual Side Panels: Independent Open State, Event Routing, Session Binding, Draft Isolation, and Cleanup", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-pertab-sp-"));
+  const sockDir = path.join(tmpDir, "socks");
+  fs.mkdirSync(sockDir, { recursive: true });
+  const chromeSessionsFile = path.join(tmpDir, "chrome-sessions.json");
+  const mockAgyPath = path.join(tmpDir, "mock-agy");
+
+  const mockAgyScript = `#!/usr/bin/env node
+if (process.argv[2] === "models") {
+  process.stdout.write("gemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n");
+  process.exit(0);
+}
+const readline = require("readline");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let seq = 1;
+const sessions = new Map();
+function send(obj) { process.stdout.write(JSON.stringify(obj) + "\\n"); }
+
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  const { id, method, params } = msg;
+  if (method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: "Mock Per-Tab ACP", version: "1.0.0" },
+        agentCapabilities: { loadSession: true, promptCapabilities: { image: true, embeddedContext: true } },
+      },
+    });
+    return;
+  }
+  if (method === "session/new") {
+    const sid = "chrome-pertab-sess-" + (seq++);
+    sessions.set(sid, { messages: [] });
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        sessionId: sid,
+        models: {
+          currentModelId: "gemini-4-hydrogen-high",
+          availableModels: [{ modelId: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" }],
+        },
+        modes: { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }, { id: "default", name: "Ask" }] },
+      },
+    });
+    return;
+  }
+  if (method === "session/resume" || method === "session/set_mode" || method === "session/set_model" || method === "session/set_config_option") {
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+  if (method === "session/load") {
+    const sid = params.sessionId;
+    const s = sessions.get(sid);
+    if (!s) {
+      send({ jsonrpc: "2.0", id, error: { code: -32004, message: "Not found" } });
+      return;
+    }
+    send({ jsonrpc: "2.0", id, result: { sessionId: sid } });
+    return;
+  }
+  if (method === "session/prompt") {
+    const sid = params.sessionId;
+    const textBlock = (params.prompt || []).find((p) => p.type === "text")?.text || "";
+    const reply = "Reply for " + sid + ": " + textBlock.slice(0, 40);
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Thinking for " + sid } },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: sid,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: { stopReason: "end_turn", usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30 } },
+    });
+  }
+});
+`;
+  fs.writeFileSync(mockAgyPath, mockAgyScript, { mode: 0o755 });
+  fs.chmodSync(mockAgyPath, 0o755);
+
+  const bridgeEnv = launchNativeHostWithRealExtension({
+    sockDir,
+    brand: "chrome",
+    extraHostEnv: {
+      AGY_BIN: mockAgyPath,
+      AG_ACP_APP_DATA_DIR: "antigravity",
+      AG_ACP_DEFAULT_CWD: tmpDir,
+      AG_CHROME_SESSIONS_FILE: chromeSessionsFile,
+    },
+    initialTabs: [
+      { id: 10, windowId: 1, active: true, title: "Docs Tab", url: "https://docs.example.test/guide" },
+      { id: 11, windowId: 1, active: false, title: "Issues Tab", url: "https://issues.example.test/board" },
+    ],
+  });
+
+  t.after(async () => {
+    await bridgeEnv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  await bridgeEnv.waitForSocket();
+
+  // 1. Global side panel must be disabled and every open tab must get its own contextual sidepanel.html?tabId=<id>
+  assert.deepEqual(
+    bridgeEnv.getGlobalSidePanelOptions(),
+    { enabled: false },
+    "Global side panel must be explicitly disabled so sidebars never leak across tabs",
+  );
+  const perTabOpts = bridgeEnv.getSidePanelOptionsByTab();
+  assert.equal(perTabOpts.get(10)?.path, "sidepanel.html?tabId=10");
+  assert.equal(perTabOpts.get(10)?.enabled, true);
+  assert.equal(perTabOpts.get(11)?.path, "sidepanel.html?tabId=11");
+  assert.equal(perTabOpts.get(11)?.enabled, true);
+
+  // 2. Creating a brand-new tab must automatically configure its own contextual side panel
+  const createdTab = await bridgeEnv.chromeMock.tabs.create({ url: "https://mail.example.test/inbox", active: false });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(perTabOpts.get(createdTab.id)?.path, `sidepanel.html?tabId=${createdTab.id}`);
+  assert.equal(perTabOpts.get(createdTab.id)?.enabled, true);
+
+  // 3. Connect two separate per-tab Side Panel ports (Tab 10 and Tab 11)
+  const tab10Events = [];
+  const tab11Events = [];
+  const port10 = bridgeEnv.connectSidePanelPort(10);
+  const port11 = bridgeEnv.connectSidePanelPort(11);
+  port10.onMessage((m) => tab10Events.push(m));
+  port11.onMessage((m) => tab11Events.push(m));
+
+  // Persist independent draft/mode state for Tab 11 before sending a prompt in Tab 10
+  // Even if an old caller sends interactionMode: "chat", background.js locks per-tab state to "agent" (Always-Task)
+  const saveTab11 = await bridgeEnv.sendRuntimeMessage({
+    type: "sidepanel:setTabState",
+    tabId: 11,
+    state: { draftText: "Investigate flaky CI run", interactionMode: "chat", includeActiveTab: false },
+  });
+  assert.equal(saveTab11.ok, true);
+  assert.equal(saveTab11.tabState?.interactionMode, "agent", "updateTabPanelState must always lock interactionMode to agent");
+
+  // 4. Run a turn in Tab 10 (omitting interactionMode -> defaults to "agent") — events MUST route ONLY to port10, ZERO leak into port11!
+  const turn10 = await bridgeEnv.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      requestId: "req-tab10-1",
+      tabId: 10,
+      sessionId: null,
+      userText: "Summarize the Docs Tab",
+      permissionMode: "auto",
+      modelId: "gemini-4-hydrogen-high",
+      includeActiveTab: true,
+      activeTabId: 10,
+    },
+  });
+  assert.equal(turn10.ok, true);
+  assert.equal(turn10.sessionId, "chrome-pertab-sess-1");
+
+  assert.ok(
+    tab10Events.some((e) => e.type === "sidepanel:agentEvent" && e.payload?.requestId === "req-tab10-1"),
+    "Tab 10 port must receive Tab 10 agent events",
+  );
+  assert.ok(
+    tab10Events.some((e) => e.type === "sidepanel:turnEnded" && e.requestId === "req-tab10-1"),
+    "Tab 10 port must receive Tab 10 turnEnded event",
+  );
+  assert.equal(
+    tab11Events.filter((e) => (e.requestId || e.payload?.requestId) === "req-tab10-1").length,
+    0,
+    "Tab 11 port must receive ZERO events from Tab 10's turn",
+  );
+
+  // 5. Re-initializing each tab's Side Panel restores ONLY that tab's bound session & draft state and reports defaultInteractionMode === "agent"
+  const init10 = await bridgeEnv.sendRuntimeMessage({ type: "sidepanel:init", tabId: 10 });
+  assert.equal(init10.ok, true);
+  assert.equal(init10.boundTabId, 10);
+  assert.equal(init10.defaultInteractionMode, "agent");
+  assert.equal(init10.settings?.theme, "light", "Default theme in background settings must be light");
+  assert.equal(init10.settings?.inlineSelectionPopup, true, "inlineSelectionPopup must default to true");
+  assert.equal(init10.tabState?.sessionId, "chrome-pertab-sess-1");
+  assert.equal(init10.tabState?.interactionMode, "agent");
+  assert.equal(init10.boundSession?.sessionId, "chrome-pertab-sess-1");
+
+  const init11 = await bridgeEnv.sendRuntimeMessage({ type: "sidepanel:init", tabId: 11 });
+  assert.equal(init11.ok, true);
+  assert.equal(init11.boundTabId, 11);
+  assert.equal(init11.defaultInteractionMode, "agent");
+  assert.equal(init11.tabState?.sessionId, null);
+  assert.equal(init11.boundSession, null);
+  assert.equal(init11.tabState?.draftText, "Investigate flaky CI run");
+  assert.equal(init11.tabState?.interactionMode, "agent");
+  assert.equal(init11.tabState?.includeActiveTab, false);
+  assert.deepEqual(init11.activeTurns, []);
+
+  // 6. Run an independent turn in Tab 11 (omitting interactionMode -> defaults to "agent") — events MUST route ONLY to port11, ZERO leak into port10!
+  const tab10CountBefore = tab10Events.length;
+  const turn11 = await bridgeEnv.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      requestId: "req-tab11-1",
+      tabId: 11,
+      sessionId: null,
+      userText: "Triage open issues",
+      permissionMode: "auto",
+      modelId: "gemini-4-hydrogen-high",
+      includeActiveTab: false,
+      activeTabId: 11,
+    },
+  });
+  assert.equal(turn11.ok, true);
+  assert.equal(turn11.sessionId, "chrome-pertab-sess-2");
+  assert.ok(
+    tab11Events.some((e) => e.type === "sidepanel:agentEvent" && e.payload?.requestId === "req-tab11-1"),
+    "Tab 11 port must receive Tab 11 agent events",
+  );
+  assert.equal(
+    tab10Events.slice(tab10CountBefore).filter((e) => (e.requestId || e.payload?.requestId) === "req-tab11-1").length,
+    0,
+    "Tab 10 port must receive ZERO events from Tab 11's turn",
+  );
+
+  // 7. tabs.onReplaced cleans up removedTabId state and registers addedTabId contextual Side Panel
+  bridgeEnv.tabs.set(99, {
+    id: 99,
+    windowId: 1,
+    index: 3,
+    active: false,
+    pinned: false,
+    groupId: -1,
+    title: "Replaced Tab",
+    url: "https://replaced.example.test/",
+    status: "complete",
+    lastAccessed: Date.now(),
+  });
+  bridgeEnv.tabsOnReplaced.emit(99, createdTab.id);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(perTabOpts.get(99)?.path, "sidepanel.html?tabId=99");
+  assert.equal(perTabOpts.get(99)?.enabled, true);
+
+  // 8. Closing Tab 10 cleans up its per-tab state without affecting Tab 11
+  await bridgeEnv.chromeMock.tabs.remove(10);
+  await new Promise((r) => setTimeout(r, 20));
+  const init10AfterClose = await bridgeEnv.sendRuntimeMessage({ type: "sidepanel:init", tabId: 10 });
+  assert.equal(init10AfterClose.tabState, null, "Closed tab state must be cleaned up on tabs.onRemoved");
+  const init11AfterClose = await bridgeEnv.sendRuntimeMessage({ type: "sidepanel:init", tabId: 11 });
+  assert.equal(init11AfterClose.boundSession?.sessionId, "chrome-pertab-sess-2", "Tab 11 bound session must remain intact after Tab 10 closes");
+
+  port10.disconnect();
+  port11.disconnect();
+});
+
+test("Highlight Selection Inline Ask (selection-popup.js), Trusted-Types DOM Safety, Site Governance, ag-inline-ask Streaming, and Per-Tab Sidebar Tag", async (t) => {
+  // 1. Static safety & strict Trusted-Types DOM VM verification of extension/selection-popup.js
+  const popupScriptSrc = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "selection-popup.js"), "utf8");
+  assert.ok(!/\.innerHTML\s*=/.test(popupScriptSrc), "selection-popup.js must have ZERO .innerHTML assignments");
+  assert.ok(!/\.outerHTML\s*=/.test(popupScriptSrc), "selection-popup.js must have ZERO .outerHTML assignments");
+  assert.ok(!popupScriptSrc.includes("insertAdjacentHTML"), "selection-popup.js must not call insertAdjacentHTML");
+  assert.ok(!/#6366f1/i.test(popupScriptSrc), "selection-popup.js must not use #6366f1 neon indigo");
+  assert.match(popupScriptSrc, /--sp-bg:\s*#FAF9F5/, "selection-popup.js light mode must use warm alabaster #FAF9F5");
+  assert.match(popupScriptSrc, /--font-serif:\s*"Charter"/, "selection-popup.js must use Claude-inspired Charter editorial serif");
+
+  {
+    const nodesById = new Map();
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const runtimeMessages = [];
+    const runtimeListeners = [];
+    let currentCfg = { ok: true, enabled: true, policy: "allow", theme: "light", tabId: 10 };
+    let currentSelText = "";
+    let currentAnchorNode = null;
+    let currentFocusNode = null;
+    let currentRangeRect = { left: 120, top: 140, right: 340, bottom: 162, width: 220, height: 22 };
+    let focusCalls = 0;
+    let mockInlinePort = null;
+
+    const makeStrictNode = (tag) => {
+      const cls = new Set();
+      let idVal = "";
+      let ownText = "";
+      const el = {
+        nodeType: 1,
+        tagName: String(tag || "div").toUpperCase(),
+        parentElement: null,
+        parentNode: null,
+        children: [],
+        style: { cssText: "", left: "", top: "", display: "", pointerEvents: "" },
+        attributes: new Map(),
+        listeners: new Map(),
+        shadowRoot: null,
+        value: "",
+        disabled: false,
+        scrollHeight: 120,
+        scrollTop: 0,
+        clientHeight: 120,
+        get firstChild() {
+          return this.children[0] || null;
+        },
+        get id() {
+          return idVal;
+        },
+        set id(v) {
+          if (idVal && nodesById.get(idVal) === this) nodesById.delete(idVal);
+          idVal = String(v || "");
+          if (idVal) nodesById.set(idVal, this);
+        },
+        get className() {
+          return [...cls].join(" ");
+        },
+        set className(v) {
+          cls.clear();
+          String(v || "")
+            .split(/\s+/)
+            .filter(Boolean)
+            .forEach((c) => cls.add(c));
+        },
+        classList: {
+          add: (...c) => c.forEach((k) => cls.add(k)),
+          remove: (...c) => c.forEach((k) => cls.delete(k)),
+          delete: (k) => cls.delete(k),
+          contains: (k) => cls.has(k),
+        },
+        get textContent() {
+          return ownText + this.children.map((c) => c.textContent || "").join("");
+        },
+        set textContent(v) {
+          ownText = String(v ?? "");
+          this.children = [];
+        },
+        set innerHTML(_v) {
+          throw new TypeError("TrustedHTML assignment blocked");
+        },
+        setAttribute(k, v) {
+          this.attributes.set(k, String(v));
+          if (k === "id") this.id = String(v);
+          if (k === "class") this.className = String(v);
+        },
+        getAttribute(k) {
+          return this.attributes.get(k) ?? null;
+        },
+        removeAttribute(k) {
+          this.attributes.delete(k);
+        },
+        appendChild(c) {
+          c.parentElement = this;
+          c.parentNode = this;
+          this.children.push(c);
+          if (c.id) nodesById.set(c.id, c);
+          return c;
+        },
+        removeChild(c) {
+          this.children = this.children.filter((x) => x !== c);
+          c.parentElement = null;
+          c.parentNode = null;
+          return c;
+        },
+        remove() {
+          if (idVal && nodesById.get(idVal) === this) nodesById.delete(idVal);
+          if (this.parentElement) this.parentElement.removeChild(this);
+        },
+        contains(target) {
+          let cur = target;
+          while (cur) {
+            if (cur === this) return true;
+            cur = cur.parentElement;
+          }
+          return false;
+        },
+        getRootNode() {
+          let cur = this;
+          while (cur.parentElement) cur = cur.parentElement;
+          return cur;
+        },
+        attachShadow(opts) {
+          assert.equal(opts?.mode, "open");
+          const sr = makeStrictNode("shadow-root");
+          sr.host = this;
+          sr.activeElement = null;
+          this.shadowRoot = sr;
+          return sr;
+        },
+        addEventListener(ev, fn) {
+          if (!this.listeners.has(ev)) this.listeners.set(ev, new Set());
+          this.listeners.get(ev).add(fn);
+        },
+        dispatch(ev, payload = {}) {
+          for (const fn of this.listeners.get(ev) || []) {
+            fn({ preventDefault() {}, stopPropagation() {}, ...payload });
+          }
+        },
+        focus() {
+          focusCalls++;
+        },
+        blur() {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 310, height: 38 }),
+        querySelector(sel) {
+          return this.querySelectorAll(sel)[0] ?? null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          for (const c of this.children) {
+            if (!c || c.nodeType !== 1) continue;
+            if (sel.startsWith(".") && c.classList.contains(sel.slice(1))) out.push(c);
+            else if (c.tagName.toLowerCase() === sel.toLowerCase()) out.push(c);
+            out.push(...c.querySelectorAll(sel));
+          }
+          return out;
+        },
+      };
+      return el;
+    };
+
+    const docRoot = makeStrictNode("html");
+    const articleP = makeStrictNode("p");
+    docRoot.appendChild(articleP);
+    const inputEl = makeStrictNode("input");
+    docRoot.appendChild(inputEl);
+    currentAnchorNode = articleP;
+    currentFocusNode = articleP;
+
+    const popupVm = vm.createContext({
+      window: null,
+      location: { href: "https://docs.example.test/editorial" },
+      innerWidth: 1200,
+      innerHeight: 800,
+      setTimeout,
+      clearTimeout,
+      Math,
+      String,
+      Number,
+      Boolean,
+      Array,
+      Object,
+      Map,
+      Set,
+      Promise,
+      RegExp,
+      crypto: { randomUUID: () => "vm-uuid-1" },
+      navigator: { clipboard: { writeText: async () => {} } },
+      document: {
+        title: "Editorial Spec",
+        documentElement: docRoot,
+        activeElement: articleP,
+        createElement: (t) => makeStrictNode(t),
+        createElementNS: (_ns, t) => makeStrictNode(t),
+        createTextNode: (txt) => ({ nodeType: 3, textContent: String(txt), parentElement: articleP }),
+        getElementById: (id) => nodesById.get(id) ?? null,
+        addEventListener: (ev, fn) => {
+          if (!docListeners.has(ev)) docListeners.set(ev, new Set());
+          docListeners.get(ev).add(fn);
+        },
+      },
+      chrome: {
+        runtime: {
+          onMessage: { addListener: (fn) => runtimeListeners.push(fn) },
+          sendMessage: async (msg) => {
+            runtimeMessages.push(msg);
+            if (msg.type === "selection:getConfig") return currentCfg;
+            if (msg.type === "selection:openInSidebar") return { ok: true };
+            return { ok: true };
+          },
+          connect: ({ name }) => {
+            assert.equal(name, "ag-inline-ask");
+            const msgHandlers = [];
+            const discHandlers = [];
+            mockInlinePort = {
+              posted: [],
+              postMessage: (m) => mockInlinePort.posted.push(m),
+              onMessage: { addListener: (fn) => msgHandlers.push(fn) },
+              onDisconnect: { addListener: (fn) => discHandlers.push(fn) },
+              disconnect: () => {},
+              emit: (m) => msgHandlers.forEach((fn) => fn(m)),
+            };
+            return mockInlinePort;
+          },
+        },
+      },
+    });
+    popupVm.window = popupVm;
+    popupVm.addEventListener = (ev, fn) => {
+      if (!winListeners.has(ev)) winListeners.set(ev, new Set());
+      winListeners.get(ev).add(fn);
+    };
+    popupVm.getSelection = () => ({
+      rangeCount: currentSelText ? 1 : 0,
+      isCollapsed: !currentSelText,
+      anchorNode: currentAnchorNode,
+      focusNode: currentFocusNode,
+      toString: () => currentSelText,
+      getRangeAt: () => ({
+        startOffset: 0,
+        endOffset: currentSelText.length,
+        getBoundingClientRect: () => currentRangeRect,
+      }),
+    });
+
+    vm.runInContext(popupScriptSrc, popupVm, { filename: "extension/selection-popup.js" });
+    assert.equal(popupVm.__agSelectionPopupInstalled, true);
+    // Re-running must be idempotent
+    vm.runInContext(popupScriptSrc, popupVm, { filename: "extension/selection-popup.js" });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(runtimeMessages.filter((m) => m.type === "selection:getConfig").length, 1);
+
+    // Reject < 2 non-whitespace chars
+    currentSelText = " a ";
+    for (const fn of docListeners.get("pointerup") || []) fn({ target: articleP });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(nodesById.get("__ag-selection-popup-host"), undefined, "< 2 chars must not mount popup");
+
+    // Reject editable <input> selection
+    currentSelText = "Inside input field";
+    currentAnchorNode = inputEl;
+    currentFocusNode = inputEl;
+    for (const fn of docListeners.get("pointerup") || []) fn({ target: inputEl });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(nodesById.get("__ag-selection-popup-host"), undefined, "Editable input must not mount popup");
+
+    // Valid webpage selection -> emits selection:changed, mounts ShadowRoot in light mode, does NOT steal focus
+    currentAnchorNode = articleP;
+    currentFocusNode = articleP;
+    currentSelText = "X".repeat(2600);
+    for (const fn of docListeners.get("pointerup") || []) fn({ target: articleP });
+    await new Promise((r) => setTimeout(r, 50));
+
+    const host = nodesById.get("__ag-selection-popup-host");
+    assert.ok(host, "Valid selection must mount #__ag-selection-popup-host");
+    assert.equal(host.getAttribute("data-ag-cua-overlay"), "1");
+    assert.match(host.style.cssText, /pointer-events:\s*none/);
+    const card = host.shadowRoot.querySelector(".ag-sp-card");
+    assert.equal(card.getAttribute("data-theme"), "light", "Highlight popup must default to light theme");
+    assert.equal(card.getAttribute("data-mode"), "input");
+    assert.equal(focusCalls, 0, "Compact popup must NEVER steal focus when appearing");
+    const sentChanged = runtimeMessages.filter((m) => m.type === "selection:changed").at(-1);
+    assert.equal(sentChanged.text.length, 2400, "selection:changed must cap selection text at 2400 chars");
+
+    // Config enabled: false suppresses popup while STILL sending selection:changed
+    for (const fn of runtimeListeners) fn({ type: "selection:configUpdated", config: { enabled: false, policy: "allow", theme: "dark" } });
+    assert.equal(card.getAttribute("data-mode"), "hidden", "Disabling inline popup must hide floating card");
+    currentSelText = "Sidebar still receives tag when popup disabled";
+    const beforeDisabledCount = runtimeMessages.filter((m) => m.type === "selection:changed").length;
+    for (const fn of docListeners.get("pointerup") || []) fn({ target: articleP });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(
+      runtimeMessages.filter((m) => m.type === "selection:changed").length,
+      beforeDisabledCount + 1,
+      "Disabling inline popup must still emit selection:changed for sidebar tag",
+    );
+    assert.equal(card.getAttribute("data-mode"), "hidden");
+
+    // Re-enable popup & submit question via ag-inline-ask + pure-DOM markdown XSS safety check
+    for (const fn of runtimeListeners) fn({ type: "selection:configUpdated", config: { enabled: true, policy: "allow", theme: "dark" } });
+    currentSelText = "Explain Chrome per-tab sidePanel";
+    for (const fn of docListeners.get("pointerup") || []) fn({ target: articleP });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(card.getAttribute("data-theme"), "dark");
+    const compactInput = host.shadowRoot.querySelector(".ag-sp-input");
+    const submitBtn = host.shadowRoot.querySelector(".ag-sp-send-btn");
+    compactInput.value = "How does it isolate tabs?";
+    submitBtn.dispatch("click");
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.ok(runtimeMessages.some((m) => m.type === "selection:inlineUsed"), "Submitting inline ask must notify background selection:inlineUsed");
+    assert.equal(mockInlinePort.posted[0].type, "ask");
+    mockInlinePort.emit({ type: "thinking", requestId: mockInlinePort.posted[0].requestId });
+    mockInlinePort.emit({
+      type: "delta",
+      requestId: mockInlinePort.posted[0].requestId,
+      text: "Use `setOptions` **safely** <img src=x onerror=alert(1)>.",
+    });
+    mockInlinePort.emit({
+      type: "done",
+      requestId: mockInlinePort.posted[0].requestId,
+      sessionId: "inline-sess-vm-1",
+      fullText: "Use `setOptions` **safely** <img src=x onerror=alert(1)>.",
+    });
+    assert.equal(card.getAttribute("data-mode"), "answer");
+    const mdNode = host.shadowRoot.querySelector(".ag-sp-md");
+    assert.equal(mdNode.querySelectorAll("img").length, 0, "Pure-DOM markdown renderer must never inject raw HTML tags");
+    assert.match(mdNode.textContent, /<img src=x onerror=alert\(1\)>/);
+
+    // Block policy must suppress all selection:changed calls and hide popup
+    for (const fn of runtimeListeners) fn({ type: "selection:configUpdated", config: { enabled: true, policy: "block", theme: "light" } });
+    assert.equal(card.getAttribute("data-mode"), "hidden");
+    const countBeforeBlocked = runtimeMessages.filter((m) => m.type === "selection:changed").length;
+    currentSelText = "Blocked host text";
+    for (const fn of docListeners.get("pointerup") || []) fn({ target: articleP });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(runtimeMessages.filter((m) => m.type === "selection:changed").length, countBeforeBlocked);
+  }
+
+  // 2. End-to-End Real Native Host + extension/background.js Highlight Selection + Per-Tab Sidebar Tag + ag-inline-ask
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-highlight-inline-"));
+  const sockDir = path.join(tmpDir, "socks");
+  fs.mkdirSync(sockDir, { recursive: true });
+  const mockAgyPath = path.join(tmpDir, "mock-agy");
+  const mockAgyScript = `#!/usr/bin/env node
+if (process.argv[2] === "models") {
+  process.stdout.write("gemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n");
+  process.exit(0);
+}
+const readline = require("readline");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let seq = 1;
+const sessions = new Map();
+function send(obj) { process.stdout.write(JSON.stringify(obj) + "\\n"); }
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") {
+    send({ jsonrpc: "2.0", id, result: { protocolVersion: 1, agentInfo: { name: "Mock Inline ACP", version: "1.0" }, agentCapabilities: { loadSession: true } } });
+    return;
+  }
+  if (method === "session/new") {
+    const sid = "inline-acp-sess-" + (seq++);
+    sessions.set(sid, { history: [] });
+    send({ jsonrpc: "2.0", id, result: { sessionId: sid } });
+    return;
+  }
+  if (method === "session/load") {
+    const s = sessions.get(params.sessionId);
+    if (!s) {
+      send({ jsonrpc: "2.0", id, error: { code: -32004, message: "Not found" } });
+      return;
+    }
+    for (const h of s.history) {
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: h.q } } } });
+      send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: h.a } } } });
+    }
+    send({ jsonrpc: "2.0", id, result: { sessionId: params.sessionId } });
+    return;
+  }
+  if (method === "session/resume" || method === "session/set_mode" || method === "session/set_model" || method === "session/set_config_option") {
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+  if (method === "session/prompt") {
+    const sid = params.sessionId;
+    const text = (params.prompt || []).map((b) => b.text || "").join("\\n");
+    const answer = "Inline answer: **Always-Task** keeps tabs isolated.";
+    sessions.get(sid)?.history.push({ q: text, a: answer });
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Reading highlight..." } } } });
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } } } });
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+});
+`;
+  fs.writeFileSync(mockAgyPath, mockAgyScript, { mode: 0o755 });
+  fs.chmodSync(mockAgyPath, 0o755);
+
+  const env = launchNativeHostWithRealExtension({
+    sockDir,
+    brand: "chrome",
+    extraHostEnv: {
+      AGY_BIN: mockAgyPath,
+      AG_ACP_APP_DATA_DIR: "antigravity",
+      AG_ACP_DEFAULT_CWD: tmpDir,
+      AG_CHROME_SESSIONS_FILE: path.join(tmpDir, "sessions.json"),
+    },
+    initialTabs: [
+      { id: 10, windowId: 1, active: true, title: "Docs Tab", url: "https://docs.example.test/guide" },
+      { id: 11, windowId: 1, active: false, title: "Issues Tab", url: "https://issues.example.test/board" },
+      { id: 12, windowId: 1, active: false, title: "Blocked Bank", url: "https://bank.example.test/vault" },
+    ],
+  });
+  t.after(async () => {
+    await env.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+  await env.waitForSocket();
+
+  const port10Events = [];
+  const port11Events = [];
+  const port10 = env.connectSidePanelPort(10);
+  const port11 = env.connectSidePanelPort(11);
+  port10.onMessage((m) => port10Events.push(m));
+  port11.onMessage((m) => port11Events.push(m));
+
+  // Block bank.example.test
+  const blockRes = await env.sendRuntimeMessage({ type: "sidepanel:setSitePermission", host: "bank.example.test", policy: "block" });
+  assert.equal(blockRes.ok, true);
+
+  // selection:getConfig reflects default light theme + site policy
+  const cfg10 = await env.sendRuntimeMessage({ type: "selection:getConfig" }, { tab: { id: 10, url: "https://docs.example.test/guide" } });
+  assert.equal(cfg10.ok, true);
+  assert.equal(cfg10.enabled, true);
+  assert.equal(cfg10.policy, "allow");
+  assert.equal(cfg10.theme, "light");
+  const cfg12 = await env.sendRuntimeMessage({ type: "selection:getConfig" }, { tab: { id: 12, url: "https://bank.example.test/vault" } });
+  assert.equal(cfg12.policy, "block");
+
+  // selection:changed on Tab 10 routes ONLY to Tab 10 port + populates Tab 10 init.initialSelection (zero leak to Tab 11)
+  const selRes10 = await env.sendRuntimeMessage(
+    { type: "selection:changed", text: "Per-tab sidePanel keeps drafts isolated", url: "https://docs.example.test/guide", title: "Docs Tab" },
+    { tab: { id: 10, url: "https://docs.example.test/guide" } },
+  );
+  assert.equal(selRes10.ok, true);
+  assert.ok(port10Events.some((e) => e.type === "sidepanel:selectionChanged" && e.text === "Per-tab sidePanel keeps drafts isolated"));
+  assert.equal(port11Events.filter((e) => e.type === "sidepanel:selectionChanged").length, 0, "Tab 11 must not receive Tab 10 selection");
+
+  const init10Sel = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 10 });
+  const init11Sel = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 11 });
+  assert.equal(init10Sel.initialSelection, "Per-tab sidePanel keeps drafts isolated");
+  assert.equal(init11Sel.initialSelection, "");
+
+  // Blocked site selection:changed is rejected with blocked: true
+  const selBlocked = await env.sendRuntimeMessage(
+    { type: "selection:changed", text: "Secret balance", url: "https://bank.example.test/vault" },
+    { tab: { id: 12, url: "https://bank.example.test/vault" } },
+  );
+  assert.equal(selBlocked.ok, false);
+  assert.equal(selBlocked.blocked, true);
+
+  // selection:inlineUsed clears Tab 10 selection tag
+  const usedRes = await env.sendRuntimeMessage({ type: "selection:inlineUsed" }, { tab: { id: 10 } });
+  assert.equal(usedRes.ok, true);
+  assert.ok(port10Events.some((e) => e.type === "sidepanel:selectionChanged" && e.clearedByInline === true));
+  const init10AfterUse = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 10 });
+  assert.equal(init10AfterUse.initialSelection, "");
+
+  // ag-inline-ask port streams answer ONLY to inline port (zero leak to port10/port11, zero debugger attach)
+  const port10CountBeforeInline = port10Events.length;
+  const inlineEvents = [];
+  const inlinePort = env.connectInlineAskPort(10);
+  const inlineDone = new Promise((resolve) => {
+    inlinePort.onMessage((m) => {
+      inlineEvents.push(m);
+      if (m.type === "done" || m.type === "error") resolve(m);
+    });
+  });
+  inlinePort.postMessage({
+    type: "ask",
+    requestId: "req-inline-e2e-1",
+    question: "Summarize what this does",
+    selectionText: "Per-tab sidePanel keeps drafts isolated",
+    pageUrl: "https://docs.example.test/guide",
+    pageTitle: "Docs Tab",
+  });
+  const doneMsg = await inlineDone;
+  assert.equal(doneMsg.type, "done");
+  assert.equal(doneMsg.sessionId, "inline-acp-sess-1");
+  assert.match(doneMsg.fullText, /Always-Task/);
+  assert.ok(inlineEvents.some((e) => e.type === "thinking"));
+  assert.ok(inlineEvents.some((e) => e.type === "delta"));
+  assert.equal(env.attachedTargets.size, 0, "ag-inline-ask must NEVER attach chrome.debugger");
+  assert.equal(
+    port10Events.slice(port10CountBeforeInline).filter((e) => e.type === "sidepanel:agentEvent").length,
+    0,
+    "ag-inline-ask must not stream agentEvents into Side Panel ports",
+  );
+  assert.equal(
+    port11Events.filter((e) => e.type === "sidepanel:agentEvent").length,
+    0,
+  );
+
+  // Blocked site ag-inline-ask emits error
+  const blockedInlinePort = env.connectInlineAskPort(12);
+  const blockedInlineDone = new Promise((resolve) => {
+    blockedInlinePort.onMessage((m) => {
+      if (m.type === "error" || m.type === "done") resolve(m);
+    });
+  });
+  blockedInlinePort.postMessage({
+    type: "ask",
+    requestId: "req-inline-blocked",
+    question: "Read vault",
+    selectionText: "1234",
+    pageUrl: "https://bank.example.test/vault",
+  });
+  const blockedOutcome = await blockedInlineDone;
+  assert.equal(blockedOutcome.type, "error");
+  assert.match(blockedOutcome.error, /blocked/i);
+
+  // selection:openInSidebar calls sidePanel.open({ tabId: 10 }), binds Tab 10 to inline session, emits sidepanel:loadSessionFromInline ONLY to Tab 10
+  const openSidebarRes = await env.sendRuntimeMessage(
+    { type: "selection:openInSidebar", sessionId: doneMsg.sessionId },
+    { tab: { id: 10 } },
+  );
+  assert.equal(openSidebarRes.ok, true);
+  assert.ok(env.sidePanelOpenCalls.some((c) => c.tabId === 10));
+  assert.ok(port10Events.some((e) => e.type === "sidepanel:loadSessionFromInline" && e.sessionId === doneMsg.sessionId));
+  assert.equal(port11Events.filter((e) => e.type === "sidepanel:loadSessionFromInline").length, 0);
+  const loadedInline = await env.sendRuntimeMessage({ type: "sidepanel:loadSession", sessionId: doneMsg.sessionId });
+  assert.equal(loadedInline.ok, true);
+  assert.equal(loadedInline.session.messages[0].text, "Summarize what this does");
+
+  // Same-URL reload clears liveSelectionByTabId & notifies Tab 10
+  await env.sendRuntimeMessage(
+    { type: "selection:changed", text: "Reloaded away", url: "https://docs.example.test/guide" },
+    { tab: { id: 10 } },
+  );
+  const countBeforeReload = port10Events.length;
+  env.tabsOnUpdated.emit(10, { status: "loading" }, { ...env.tabs.get(10) });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(
+    port10Events.slice(countBeforeReload).some((e) => e.type === "sidepanel:selectionChanged" && e.clearedByInline === true),
+    "Same-URL reload must clear stale selection tag",
+  );
+
+  // Toggling inlineSelectionPopup to false broadcasts selection:configUpdated to safe tabs
+  const msgCountBeforeSettings = env.tabMessagesSent.length;
+  const saveDisablePopup = await env.sendRuntimeMessage({
+    type: "sidepanel:saveSettings",
+    settings: { inlineSelectionPopup: false },
+  });
+  assert.equal(saveDisablePopup.ok, true);
+  await new Promise((r) => setTimeout(r, 20));
+  const cfgPush = env.tabMessagesSent.slice(msgCountBeforeSettings).find((m) => m.tabId === 10 && m.message?.type === "selection:configUpdated");
+  assert.equal(cfgPush?.message?.config?.enabled, false);
+
+  inlinePort.disconnect();
+  blockedInlinePort.disconnect();
+  port10.disconnect();
+  port11.disconnect();
 });

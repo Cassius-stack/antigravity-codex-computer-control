@@ -354,6 +354,15 @@ openSidepanelBtn.addEventListener("click", async () => {
   const winId = currentActiveTab?.windowId || currentWindowId;
   try {
     if (currentActiveTab?.id) {
+      if (typeof sidePanelApi.setOptions === "function") {
+        Promise.resolve(
+          sidePanelApi.setOptions({
+            tabId: currentActiveTab.id,
+            path: `sidepanel.html?tabId=${currentActiveTab.id}`,
+            enabled: true,
+          }),
+        ).catch(() => {});
+      }
       await sidePanelApi.open({ tabId: currentActiveTab.id });
       window.close();
       return;

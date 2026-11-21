@@ -26,7 +26,7 @@ const BUILTIN_SHORTCUTS = [
     description: "Concise executive summary, key takeaways, and action items from the current tab.",
     prompt:
       "Summarize this webpage clearly: give a 2-sentence TL;DR, bulleted key takeaways, and any notable numbers, links, or caveats.",
-    interactionMode: "chat",
+    interactionMode: "agent",
     builtin: true,
   },
   {
@@ -36,7 +36,7 @@ const BUILTIN_SHORTCUTS = [
     description: "Pull tables, prices, specs, or lists on this page into clean Markdown / JSON.",
     prompt:
       "Extract the main structured data, items, tables, or metrics from this page into a clean Markdown table (and compact JSON block if helpful).",
-    interactionMode: "chat",
+    interactionMode: "agent",
     builtin: true,
   },
   {
@@ -46,7 +46,7 @@ const BUILTIN_SHORTCUTS = [
     description: "Explain or fact-check the text currently selected on the active tab.",
     prompt:
       "Explain the selected text on this page in plain, clear language, including how it relates to the surrounding page context.",
-    interactionMode: "chat",
+    interactionMode: "agent",
     builtin: true,
   },
   {
@@ -56,7 +56,7 @@ const BUILTIN_SHORTCUTS = [
     description: "Compare pricing, docs, or specs across the active tab and @-mentioned tabs.",
     prompt:
       "Compare the active tab and all attached @-mentioned tabs side-by-side in a clear comparison table with pros, cons, and a recommendation.",
-    interactionMode: "chat",
+    interactionMode: "agent",
     builtin: true,
   },
   {
@@ -91,8 +91,16 @@ let browserIdentityPromise = null;
 let nextExtRpcId = 1;
 const pendingNativeRpcs = new Map(); // rpcId -> { resolve, reject, timer }
 
-// Live Side Panel UI Ports
+// Live Side Panel UI Ports & Per-Tab Contextual Side Panel State
 const sidepanelPorts = new Set();
+const sidepanelPortMeta = new Map(); // port -> { tabId: number | null }
+const configuredSidePanelTabIds = new Set();
+// Per-tab independent sidebar state: tabId -> { sessionId, draftText, interactionMode, includeActiveTab, modelId, thoughtLevel, permissionMode, updatedAt }
+const tabPanelStateByTabId = new Map();
+// Per-tab live highlighted webpage selection pushed by selection-popup.js or contextMenus
+const liveSelectionByTabId = new Map(); // tabId -> { text, url, title, ts }
+const removedTabIdsDuringRestore = new Set();
+const eagerSessionOnlyTabIds = new Set();
 
 // Desktop MCP Bridge telemetry
 let desktopBridgeInfo = {
@@ -143,8 +151,9 @@ const sitePermissions = new Map();
 let extensionSettings = {
   cwd: "",
   customInstructions: "",
-  theme: "system", // "system" | "dark" | "light"
+  theme: "light", // "light" | "dark" | "system"
   defaultApprovalMode: "auto", // "auto" | "ask" | "full"
+  inlineSelectionPopup: true,
 };
 
 // Codex in Chrome parity: chronological Browser Activity Stream (ring buffer)
@@ -372,6 +381,32 @@ function getSitePermissionsSnapshot() {
   return out;
 }
 
+function buildSelectionConfigForUrl(rawUrl = "", tabId = null) {
+  return {
+    ok: true,
+    enabled: extensionSettings.inlineSelectionPopup !== false,
+    policy: getSitePolicyForUrl(rawUrl),
+    theme: extensionSettings.theme || "light",
+    tabId: Number.isInteger(Number(tabId)) && Number(tabId) > 0 ? Number(tabId) : null,
+  };
+}
+
+async function broadcastSelectionConfigToTabs() {
+  try {
+    if (!chrome.tabs?.query || !chrome.tabs?.sendMessage) return;
+    const tabs = await chrome.tabs.query({}).catch(() => []);
+    for (const t of Array.isArray(tabs) ? tabs : []) {
+      if (!t?.id) continue;
+      const url = t.url || t.pendingUrl || "";
+      if (!isSafeInjectableUrl(url)) continue;
+      const config = buildSelectionConfigForUrl(url, t.id);
+      Promise.resolve(
+        chrome.tabs.sendMessage(t.id, { type: "selection:configUpdated", config }),
+      ).catch(() => {});
+    }
+  } catch {}
+}
+
 async function setSitePermissionForHost(rawHost, rawPolicy) {
   await ensureLocalStateLoaded();
   const host = normalizeSiteHost(rawHost);
@@ -395,10 +430,20 @@ async function setSitePermissionForHost(rawHost, rawPolicy) {
       await chrome.storage.local.set({ agSitePermissions: snapshot });
     }
   } catch {}
+  for (const [tid, sel] of Array.from(liveSelectionByTabId.entries())) {
+    if (sel?.url && getSitePolicyForUrl(sel.url) === "block") {
+      liveSelectionByTabId.delete(tid);
+      broadcastToSidePanels(
+        { type: "sidepanel:selectionChanged", tabId: tid, text: "", clearedByInline: true },
+        { tabId: tid },
+      );
+    }
+  }
   broadcastToSidePanels({
     type: "sidepanel:sitePermissionsUpdated",
     permissions: snapshot,
   });
+  broadcastSelectionConfigToTabs().catch(() => {});
   return { ok: true, host, policy: effectivePolicy, permissions: snapshot };
 }
 
@@ -411,6 +456,9 @@ async function saveExtensionSettings(patch = {}) {
   if (["auto", "ask", "full"].includes(patch.defaultApprovalMode)) {
     next.defaultApprovalMode = patch.defaultApprovalMode;
   }
+  if (typeof patch.inlineSelectionPopup === "boolean") {
+    next.inlineSelectionPopup = patch.inlineSelectionPopup;
+  }
   extensionSettings = next;
   try {
     if (chrome.storage?.local?.set) {
@@ -421,6 +469,7 @@ async function saveExtensionSettings(patch = {}) {
     type: "sidepanel:settingsUpdated",
     settings: { ...extensionSettings },
   });
+  broadcastSelectionConfigToTabs().catch(() => {});
   return { ok: true, settings: { ...extensionSettings } };
 }
 
@@ -509,10 +558,35 @@ function isSafeInjectableUrl(rawUrl) {
   return true;
 }
 
+async function configureSidePanelForTab(tabId) {
+  const tid = Number(tabId);
+  if (!Number.isInteger(tid) || tid <= 0 || !chrome.sidePanel?.setOptions) return;
+  try {
+    await chrome.sidePanel.setOptions({
+      tabId: tid,
+      path: `sidepanel.html?tabId=${tid}`,
+      enabled: true,
+    });
+    if (!removedTabIdsDuringRestore.has(tid)) {
+      configuredSidePanelTabIds.add(tid);
+    }
+  } catch {}
+}
+
 async function configureSidePanelBehavior() {
   try {
     if (chrome.sidePanel?.setPanelBehavior) {
       await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+    }
+    // Disable global window-wide panel so every tab gets its own independent contextual sidebar
+    if (chrome.sidePanel?.setOptions) {
+      await chrome.sidePanel.setOptions({ enabled: false }).catch?.(() => {});
+      if (chrome.tabs?.query) {
+        const allTabs = await chrome.tabs.query({}).catch(() => []);
+        await Promise.allSettled(
+          (Array.isArray(allTabs) ? allTabs : []).map((t) => (t?.id ? configureSidePanelForTab(t.id) : Promise.resolve())),
+        );
+      }
     }
   } catch {}
 }
@@ -537,14 +611,80 @@ function setupContextMenus() {
   } catch {}
 }
 
-function broadcastToSidePanels(msg) {
+function hasConnectedSidePanelForTab(tabId = null) {
+  const tid = Number.isInteger(Number(tabId)) && Number(tabId) > 0 ? Number(tabId) : null;
+  if (tid === null) return sidepanelPorts.size > 0;
+  for (const port of sidepanelPorts) {
+    const meta = sidepanelPortMeta.get(port);
+    if (!meta || meta.tabId === null || meta.tabId === tid) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function broadcastToSidePanels(msg, opts = {}) {
+  const rawTabId = opts?.tabId;
+  const targetTabId = Number.isInteger(Number(rawTabId)) && Number(rawTabId) > 0 ? Number(rawTabId) : null;
   for (const port of Array.from(sidepanelPorts)) {
+    if (targetTabId !== null) {
+      const meta = sidepanelPortMeta.get(port);
+      if (meta && meta.tabId !== null && meta.tabId !== targetTabId) {
+        continue;
+      }
+    }
     try {
       port.postMessage(msg);
     } catch {
       sidepanelPorts.delete(port);
+      sidepanelPortMeta.delete(port);
     }
   }
+}
+
+async function persistTabPanelStates() {
+  try {
+    if (!chrome.storage?.session) return;
+    if (!sessionStateRestoredDone) {
+      await restoreSessionState();
+    }
+    const entries = Array.from(tabPanelStateByTabId.entries()).slice(-100);
+    await chrome.storage.session.set({ agTabPanelState: entries });
+  } catch {}
+}
+
+function updateTabPanelState(tabId, patch = {}) {
+  const tid = Number(tabId);
+  if (!Number.isInteger(tid) || tid <= 0 || !patch || typeof patch !== "object") return null;
+  const prev = tabPanelStateByTabId.get(tid) || {
+    sessionId: null,
+    draftText: "",
+    interactionMode: "agent",
+    includeActiveTab: true,
+    modelId: null,
+    thoughtLevel: null,
+    permissionMode: null,
+  };
+  const next = {
+    ...prev,
+    ...(patch.sessionId !== undefined ? { sessionId: patch.sessionId ? String(patch.sessionId) : null } : {}),
+    ...(patch.draftText !== undefined ? { draftText: String(patch.draftText || "").slice(0, 12_000) } : {}),
+    interactionMode: "agent",
+    ...(patch.includeActiveTab !== undefined ? { includeActiveTab: Boolean(patch.includeActiveTab) } : {}),
+    ...(patch.modelId !== undefined ? { modelId: patch.modelId ? String(patch.modelId) : null } : {}),
+    ...(patch.thoughtLevel !== undefined ? { thoughtLevel: patch.thoughtLevel ? String(patch.thoughtLevel) : null } : {}),
+    ...(patch.permissionMode !== undefined
+      ? { permissionMode: patch.permissionMode ? String(patch.permissionMode) : null }
+      : {}),
+    updatedAt: Date.now(),
+  };
+  tabPanelStateByTabId.set(tid, next);
+  if (tabPanelStateByTabId.size > 100) {
+    const oldest = tabPanelStateByTabId.keys().next().value;
+    if (oldest !== undefined) tabPanelStateByTabId.delete(oldest);
+  }
+  persistTabPanelStates().catch(() => {});
+  return next;
 }
 
 async function ensureLocalStateLoaded() {
@@ -577,6 +717,7 @@ async function ensureLocalStateLoaded() {
       extensionSettings = {
         ...extensionSettings,
         ...data.agExtensionSettings,
+        inlineSelectionPopup: data.agExtensionSettings.inlineSelectionPopup !== false,
       };
     }
   } catch {}
@@ -608,7 +749,7 @@ function getChromeSessionsSummaryList() {
       title: s.title || "Browser Chat",
       createdAt: s.createdAt || 0,
       updatedAt: s.updatedAt || 0,
-      interactionMode: s.interactionMode || "chat",
+      interactionMode: s.interactionMode || "agent",
       permissionMode: s.permissionMode || "auto",
       modelId: s.modelId || "",
       originUrl: s.originUrl || "",
@@ -655,30 +796,74 @@ async function persistSessionState() {
   } catch {}
 }
 
+let sessionStateRestoredPromise = null;
+let sessionStateRestoredDone = false;
 async function restoreSessionState() {
-  try {
-    if (!chrome.storage?.session) return;
-    const data = await chrome.storage.session.get(["agOwnership", "agSessions"]);
-    if (Array.isArray(data?.agOwnership)) {
-      for (const [tabId, info] of data.agOwnership) {
-        if (typeof tabId === "number" && info && typeof info === "object") {
-          tabOwnership.set(tabId, info);
+  if (sessionStateRestoredPromise) return sessionStateRestoredPromise;
+  sessionStateRestoredPromise = (async () => {
+    try {
+      if (!chrome.storage?.session) return;
+      const data = await chrome.storage.session.get(["agOwnership", "agSessions", "agTabPanelState"]);
+      if (Array.isArray(data?.agOwnership)) {
+        for (const [tabId, info] of data.agOwnership) {
+          if (
+            typeof tabId === "number" &&
+            !removedTabIdsDuringRestore.has(tabId) &&
+            info &&
+            typeof info === "object" &&
+            !tabOwnership.has(tabId)
+          ) {
+            tabOwnership.set(tabId, info);
+          }
         }
       }
-    }
-    if (Array.isArray(data?.agSessions)) {
-      for (const [sid, raw] of data.agSessions) {
-        if (sid && raw && typeof raw === "object") {
-          sessionMeta.set(sid, {
-            sessionId: sid,
-            title: raw.title || "Antigravity",
-            color: normalizeGroupColor(raw.color || "cyan"),
-            groupsByWindow: new Map(Array.isArray(raw.groupsByWindow) ? raw.groupsByWindow : []),
-          });
+      if (Array.isArray(data?.agSessions)) {
+        for (const [sid, raw] of data.agSessions) {
+          if (sid && raw && typeof raw === "object" && !sessionMeta.has(sid)) {
+            sessionMeta.set(sid, {
+              sessionId: sid,
+              title: raw.title || "Antigravity",
+              color: normalizeGroupColor(raw.color || "cyan"),
+              groupsByWindow: new Map(Array.isArray(raw.groupsByWindow) ? raw.groupsByWindow : []),
+            });
+          }
         }
       }
+      if (Array.isArray(data?.agTabPanelState)) {
+        for (const [tid, st] of data.agTabPanelState) {
+          if (
+            typeof tid === "number" &&
+            tid > 0 &&
+            !removedTabIdsDuringRestore.has(tid) &&
+            st &&
+            typeof st === "object"
+          ) {
+            const existing = tabPanelStateByTabId.get(tid);
+            if (!existing) {
+              tabPanelStateByTabId.set(tid, {
+                ...st,
+                interactionMode: "agent",
+              });
+            } else if (eagerSessionOnlyTabIds.has(tid)) {
+              tabPanelStateByTabId.set(tid, {
+                ...st,
+                ...existing,
+                sessionId: existing.sessionId,
+                draftText: st.draftText || existing.draftText || "",
+                includeActiveTab:
+                  typeof st.includeActiveTab === "boolean" ? st.includeActiveTab : existing.includeActiveTab,
+                interactionMode: "agent",
+              });
+              eagerSessionOnlyTabIds.delete(tid);
+            }
+          }
+        }
+      }
+    } catch {} finally {
+      sessionStateRestoredDone = true;
     }
-  } catch {}
+  })();
+  return sessionStateRestoredPromise;
 }
 
 async function detectBrowserIdentity() {
@@ -1454,21 +1639,26 @@ function describeToolCallForActivity(toolCall) {
 function handleAgentStreamEvent(params = {}) {
   const { event, requestId, sessionId, update } = params;
   const turn = requestId ? activeTurnByRequest.get(requestId) : null;
+  const turnTabId = turn?.tabId || null;
+  const isInlineTurn = Boolean(turn?.isInlineAsk);
 
   if (event === "permission_request") {
     const permId = params.permRequestId ? String(params.permRequestId) : "";
-    if (sidepanelPorts.size === 0) {
+    if (isInlineTurn || !hasConnectedSidePanelForTab(turnTabId)) {
       const denyOptionId = pickDenyPermissionOptionId(params.options);
       const toolDesc = describeToolCallForActivity(params.toolCall);
       if (turn) {
         turn.backgroundPermissionDenied = toolDesc;
       }
-      recordBrowserActivity({
-        kind: "permission",
-        title: `Auto-denied ${toolDesc} in background`,
-        detail: "Open Side Panel to approve privileged tools",
-        source: "sidepanel",
-      });
+      if (!isInlineTurn) {
+        recordBrowserActivity({
+          kind: "permission",
+          title: `Auto-denied ${toolDesc} in background`,
+          detail: "Open Side Panel to approve privileged tools",
+          tabId: turnTabId,
+          source: "sidepanel",
+        });
+      }
       if (permId) {
         callNativeAgentRpc(
           "agent.respondPermission",
@@ -1487,6 +1677,7 @@ function handleAgentStreamEvent(params = {}) {
         requestId: requestId || null,
         permRequestId: permId,
         sessionId: sessionId || turn?.sessionId || null,
+        tabId: turnTabId,
         toolCall: params.toolCall || null,
         options: Array.isArray(params.options) ? params.options : [],
         ts: Date.now(),
@@ -1496,16 +1687,20 @@ function handleAgentStreamEvent(params = {}) {
     if (params.permRequestId) {
       pendingPermissionRequests.delete(String(params.permRequestId));
     }
+    if (isInlineTurn) return;
   } else if (event === "session_created" && sessionId) {
     if (turn) {
       turn.sessionId = sessionId;
+      if (turn.tabId && !isInlineTurn) {
+        updateTabPanelState(turn.tabId, { sessionId });
+      }
       const now = Date.now();
       const record = {
         sessionId,
         title: turn.initialTitle || "New Browser Chat",
         createdAt: now,
         updatedAt: now,
-        interactionMode: turn.interactionMode || "chat",
+        interactionMode: turn.interactionMode || "agent",
         permissionMode: turn.permissionMode || "auto",
         modelId: turn.modelId || "",
         cwd: turn.cwd || "",
@@ -1525,6 +1720,7 @@ function handleAgentStreamEvent(params = {}) {
       chromeSessions.set(sessionId, record);
       schedulePersistChromeSessions();
     }
+    if (isInlineTurn) return;
   } else if (event === "session_update" && sessionId && update) {
     const rec = chromeSessions.get(sessionId);
     if (rec) {
@@ -1554,23 +1750,50 @@ function handleAgentStreamEvent(params = {}) {
               status: update.status || "in_progress",
               kind: update.kind || "other",
             });
-            recordBrowserActivity({
-              kind: "tool",
-              title: toolTitle,
-              detail: update.name || "agent tool",
-              source: "sidepanel",
-            });
+            if (!isInlineTurn) {
+              recordBrowserActivity({
+                kind: "tool",
+                title: toolTitle,
+                detail: update.name || "agent tool",
+                tabId: turnTabId,
+                source: "sidepanel",
+              });
+            }
           }
         }
         schedulePersistChromeSessions();
       }
     }
+    if (isInlineTurn) {
+      if (update.sessionUpdate === "agent_thought_chunk" && update.content?.text && !turn.inlineHasThoughtOrDelta) {
+        turn.inlineHasThoughtOrDelta = true;
+        try {
+          turn.inlinePort?.postMessage({ type: "thinking", requestId });
+        } catch {}
+      } else if (update.sessionUpdate === "agent_message_chunk" && update.content?.text) {
+        turn.inlineFullText = (turn.inlineFullText || "") + update.content.text;
+        turn.inlineHasThoughtOrDelta = true;
+        try {
+          turn.inlinePort?.postMessage({
+            type: "delta",
+            requestId,
+            text: update.content.text,
+          });
+        } catch {}
+      }
+      return;
+    }
   }
 
-  broadcastToSidePanels({
-    type: "sidepanel:agentEvent",
-    payload: params,
-  });
+  if (isInlineTurn) return;
+
+  broadcastToSidePanels(
+    {
+      type: "sidepanel:agentEvent",
+      payload: turnTabId ? { ...params, tabId: turnTabId } : params,
+    },
+    { tabId: turnTabId },
+  );
 }
 
 async function checkTabSiteAccessOrPrompt(tabId, confirmedHostsSet) {
@@ -1609,8 +1832,9 @@ async function checkTabSiteAccessOrPrompt(tabId, confirmedHostsSet) {
 async function runSidePanelPrompt({
   requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   sessionId = null,
+  tabId = null,
   userText = "",
-  interactionMode = "chat",
+  interactionMode = "agent",
   permissionMode = "auto",
   autoApprovePermissions = false,
   modelId = null,
@@ -1627,8 +1851,13 @@ async function runSidePanelPrompt({
   customInstructions = null,
   siteAccessConfirmedHosts = [],
   scheduledTaskName = null,
+  isInlineAsk = false,
+  inlinePort = null,
+  inlinePageUrl = "",
+  inlinePageTitle = "",
 } = {}) {
-  await ensureLocalStateLoaded();
+  await Promise.all([restoreSessionState(), ensureLocalStateLoaded()]);
+  const effectiveInteractionMode = interactionMode === "chat" ? "chat" : "agent";
   const ident = await detectBrowserIdentity();
   const browserFamily = ident.browserFamily || "chrome";
 
@@ -1647,22 +1876,23 @@ async function runSidePanelPrompt({
       .filter(Boolean),
   );
 
-  let resolvedActiveTabId = activeTabId;
-  if ((includeActiveTab || interactionMode === "agent") && !resolvedActiveTabId) {
+  let resolvedActiveTabId =
+    activeTabId || (Number.isInteger(Number(tabId)) && Number(tabId) > 0 ? Number(tabId) : null);
+  if (!isInlineAsk && (includeActiveTab || effectiveInteractionMode === "agent") && !resolvedActiveTabId) {
     try {
       const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
       if (active?.id) resolvedActiveTabId = active.id;
     } catch {}
   }
 
-  if ((includeActiveTab || interactionMode === "agent") && resolvedActiveTabId) {
+  if (!isInlineAsk && (includeActiveTab || effectiveInteractionMode === "agent") && resolvedActiveTabId) {
     const gate = await checkTabSiteAccessOrPrompt(resolvedActiveTabId, confirmedHostsSet);
     if (gate) return gate;
   }
 
-  const uniqueMentions = Array.from(
-    new Set((mentionedTabIds || []).map(Number).filter((n) => n > 0 && n !== resolvedActiveTabId)),
-  );
+  const uniqueMentions = isInlineAsk
+    ? []
+    : Array.from(new Set((mentionedTabIds || []).map(Number).filter((n) => n > 0 && n !== resolvedActiveTabId)));
   for (const mTabId of uniqueMentions.slice(0, 6)) {
     const gate = await checkTabSiteAccessOrPrompt(mTabId, confirmedHostsSet);
     if (gate) return gate;
@@ -1670,10 +1900,16 @@ async function runSidePanelPrompt({
 
   const contextSections = [];
   const attachments = [];
-  let originUrl = "";
-  let originTitle = "";
+  let originUrl = isInlineAsk ? String(inlinePageUrl || "").slice(0, 2000) : "";
+  let originTitle = isInlineAsk ? String(inlinePageTitle || "").slice(0, 300) : "";
 
-  if (includeActiveTab && resolvedActiveTabId) {
+  if (isInlineAsk && (originTitle || originUrl)) {
+    contextSections.push(
+      `### Source Webpage\n- Title: ${sanitizeForContextEnvelope(originTitle || "(Untitled)")}\n- URL: ${sanitizeForContextEnvelope(originUrl || "(empty)")}`,
+    );
+  }
+
+  if (!isInlineAsk && includeActiveTab && resolvedActiveTabId) {
     const activeCtx = await extractReadableTabContext(resolvedActiveTabId, { maxChars: 14_000 });
     if (activeCtx) {
       originUrl = activeCtx.url || "";
@@ -1785,7 +2021,7 @@ async function runSidePanelPrompt({
   }
 
   const modeBanner =
-    interactionMode === "agent"
+    effectiveInteractionMode === "agent"
       ? `[Interaction Mode: Agent / Browser Control — Call call_mcp_tool(ServerName: "computer-use", ToolName: "browser_tab_state" | "browser_tab_action" | "browser_open_tab" | "browser_manage", Arguments: { tab_id: "ext-tab-...", ... }) directly to inspect and act on the live ${ident.browserName} browser without reading JSON schema files first.]`
       : `[Interaction Mode: Chat / Read-Only — Answer directly using the live page/tab context below without mutating browser tabs unless asked to switch to Agent Mode.]`;
 
@@ -1821,7 +2057,7 @@ async function runSidePanelPrompt({
   if (sessionId && chromeSessions.has(sessionId)) {
     const rec = chromeSessions.get(sessionId);
     rec.updatedAt = now;
-    rec.interactionMode = interactionMode;
+    rec.interactionMode = effectiveInteractionMode;
     rec.permissionMode = permissionMode;
     if (modelId) rec.modelId = modelId;
     if (effectiveCwd) rec.cwd = effectiveCwd;
@@ -1838,13 +2074,35 @@ async function runSidePanelPrompt({
     schedulePersistChromeSessions();
   }
 
+  const ownerTabId = isInlineAsk
+    ? null
+    : Number.isInteger(Number(tabId)) && Number(tabId) > 0
+      ? Number(tabId)
+      : Number.isInteger(Number(resolvedActiveTabId)) && Number(resolvedActiveTabId) > 0
+        ? Number(resolvedActiveTabId)
+        : null;
+
+  if (ownerTabId) {
+    updateTabPanelState(ownerTabId, {
+      ...(sessionId ? { sessionId } : {}),
+      draftText: "",
+      interactionMode: effectiveInteractionMode,
+      includeActiveTab,
+    });
+  }
+
   activeTurnByRequest.set(requestId, {
     requestId,
     sessionId,
+    tabId: ownerTabId,
+    isInlineAsk: Boolean(isInlineAsk),
+    inlinePort: inlinePort || null,
+    inlineFullText: "",
+    inlineHasThoughtOrDelta: false,
     userText: cleanText,
     attachments,
     initialTitle,
-    interactionMode,
+    interactionMode: effectiveInteractionMode,
     permissionMode,
     modelId: modelId || "",
     cwd: effectiveCwd || "",
@@ -1854,7 +2112,7 @@ async function runSidePanelPrompt({
     assistantMsg,
   });
 
-  if (interactionMode === "agent") {
+  if (!isInlineAsk && effectiveInteractionMode === "agent") {
     recordBrowserActivity({
       kind: "agent",
       title: "Started Agent turn",
@@ -1866,8 +2124,13 @@ async function runSidePanelPrompt({
 
   const normPerm = String(permissionMode || extensionSettings.defaultApprovalMode || "auto").toLowerCase();
   const effectiveModeId = normPerm === "ask" || normPerm === "default" ? "default" : "auto";
-  const effectiveAutoApprove =
-    normPerm === "full" ? true : normPerm === "ask" || normPerm === "default" ? false : Boolean(autoApprovePermissions);
+  const effectiveAutoApprove = isInlineAsk
+    ? false
+    : normPerm === "full"
+      ? true
+      : normPerm === "ask" || normPerm === "default"
+        ? false
+        : Boolean(autoApprovePermissions);
 
   let turnError = null;
   let finalResult = null;
@@ -1895,6 +2158,7 @@ async function runSidePanelPrompt({
       type: "sidepanel:sessionsUpdated",
       sessions: getChromeSessionsSummaryList(),
     });
+    const activeTurnSnap = activeTurnByRequest.get(requestId);
     finalResult = {
       ok: true,
       requestId,
@@ -1902,7 +2166,8 @@ async function runSidePanelPrompt({
       title: res?.title || chromeSessions.get(finalSessionId)?.title || initialTitle,
       stopReason: res?.stopReason || "end_turn",
       usage: res?.usage || null,
-      backgroundPermissionDenied: activeTurnByRequest.get(requestId)?.backgroundPermissionDenied || null,
+      backgroundPermissionDenied: activeTurnSnap?.backgroundPermissionDenied || null,
+      ...(isInlineAsk ? { inlineFullText: activeTurnSnap?.inlineFullText || activeTurnSnap?.assistantMsg?.text || "" } : {}),
     };
     return finalResult;
   } catch (err) {
@@ -1911,20 +2176,30 @@ async function runSidePanelPrompt({
   } finally {
     const activeTurn = activeTurnByRequest.get(requestId);
     const endedSid = finalResult?.sessionId || activeTurn?.sessionId || sessionId || null;
+    const endedTabId = activeTurn?.tabId || ownerTabId || null;
+    if (!isInlineAsk && endedTabId && endedSid) {
+      updateTabPanelState(endedTabId, { sessionId: endedSid });
+    }
     for (const [permId, perm] of Array.from(pendingPermissionRequests.entries())) {
       if (perm.requestId === requestId || (endedSid && perm.sessionId === endedSid)) {
         pendingPermissionRequests.delete(permId);
       }
     }
     activeTurnByRequest.delete(requestId);
-    broadcastToSidePanels({
-      type: "sidepanel:turnEnded",
-      requestId,
-      sessionId: endedSid,
-      title: finalResult?.title || null,
-      stopReason: finalResult?.stopReason || (turnError ? "error" : "end_turn"),
-      error: turnError,
-    });
+    if (!isInlineAsk) {
+      broadcastToSidePanels(
+        {
+          type: "sidepanel:turnEnded",
+          requestId,
+          tabId: endedTabId,
+          sessionId: endedSid,
+          title: finalResult?.title || null,
+          stopReason: finalResult?.stopReason || (turnError ? "error" : "end_turn"),
+          error: turnError,
+        },
+        { tabId: endedTabId },
+      );
+    }
   }
 }
 
@@ -2496,12 +2771,23 @@ async function startElementPicker({ tabId = null } = {}) {
   if (!isSafeInjectableUrl(url)) {
     throw new Error("Element picker is only available on standard http/https webpages.");
   }
-  if (pickerState.active && pickerState.tabId) {
-    await removeElementPickerFromTab(pickerState.tabId).catch(() => {});
+  const prevPickerTabId = pickerState.active ? pickerState.tabId : null;
+  if (prevPickerTabId) {
+    await removeElementPickerFromTab(prevPickerTabId).catch(() => {});
   }
   const injected = await injectElementPickerIntoTab(resolvedTabId);
   if (!injected) {
     throw new Error("Could not activate the element picker on this tab.");
+  }
+  if (prevPickerTabId && Number(prevPickerTabId) !== resolvedTabId) {
+    broadcastToSidePanels(
+      {
+        type: "sidepanel:pickerState",
+        picker: { active: false, tabId: null, startedAt: 0 },
+        tabId: prevPickerTabId,
+      },
+      { tabId: prevPickerTabId },
+    );
   }
   pickerState = {
     active: true,
@@ -2509,16 +2795,21 @@ async function startElementPicker({ tabId = null } = {}) {
     startedAt: Date.now(),
   };
   const snapshot = getPickerSnapshot();
-  broadcastToSidePanels({
-    type: "sidepanel:pickerState",
-    picker: snapshot,
-  });
+  broadcastToSidePanels(
+    {
+      type: "sidepanel:pickerState",
+      picker: snapshot,
+      tabId: resolvedTabId,
+    },
+    { tabId: resolvedTabId },
+  );
   return { ok: true, picker: snapshot };
 }
 
 async function cancelElementPicker() {
-  if (pickerState.active && pickerState.tabId) {
-    await removeElementPickerFromTab(pickerState.tabId).catch(() => {});
+  const prevTabId = pickerState.tabId;
+  if (pickerState.active && prevTabId) {
+    await removeElementPickerFromTab(prevTabId).catch(() => {});
   }
   pickerState = {
     active: false,
@@ -2526,10 +2817,14 @@ async function cancelElementPicker() {
     startedAt: 0,
   };
   const snapshot = getPickerSnapshot();
-  broadcastToSidePanels({
-    type: "sidepanel:pickerState",
-    picker: snapshot,
-  });
+  broadcastToSidePanels(
+    {
+      type: "sidepanel:pickerState",
+      picker: snapshot,
+      tabId: prevTabId,
+    },
+    { tabId: prevTabId },
+  );
   return { ok: true, picker: snapshot };
 }
 
@@ -2715,7 +3010,7 @@ async function getStoredShortcuts() {
   };
 }
 
-async function saveCustomShortcut({ id, command, title, description, prompt, interactionMode = "chat" } = {}) {
+async function saveCustomShortcut({ id, command, title, description, prompt, interactionMode = "agent" } = {}) {
   const cleanCmd = String(command || "")
     .trim()
     .replace(/^\/+/, "")
@@ -2732,7 +3027,7 @@ async function saveCustomShortcut({ id, command, title, description, prompt, int
     title: String(title || `/${cleanCmd}`).trim(),
     description: String(description || prompt).trim().slice(0, 140),
     prompt: String(prompt).trim(),
-    interactionMode: interactionMode === "agent" ? "agent" : "chat",
+    interactionMode: interactionMode === "chat" ? "chat" : "agent",
     builtin: false,
   };
   const idx = custom.findIndex((c) => c.id === nextId || c.command === cleanCmd);
@@ -2801,7 +3096,7 @@ async function saveScheduledTask({
   prompt,
   targetUrl = "",
   intervalMinutes = 60,
-  interactionMode = "chat",
+  interactionMode = "agent",
   enabled = true,
 } = {}) {
   if (!name || !prompt) {
@@ -2816,7 +3111,7 @@ async function saveScheduledTask({
     prompt: String(prompt).trim(),
     targetUrl: String(targetUrl || "").trim(),
     intervalMinutes: Math.max(1, Number(intervalMinutes) || 60),
-    interactionMode: interactionMode === "agent" ? "agent" : "chat",
+    interactionMode: interactionMode === "chat" ? "chat" : "agent",
     enabled: Boolean(enabled),
     lastRunAt: existing?.lastRunAt || null,
     lastSessionId: existing?.lastSessionId || null,
@@ -2881,7 +3176,7 @@ async function executeScheduledTask(taskId) {
   try {
     const res = await runSidePanelPrompt({
       userText: task.prompt,
-      interactionMode: task.interactionMode || "chat",
+      interactionMode: task.interactionMode || "agent",
       permissionMode: task.permissionMode || "auto",
       autoApprovePermissions: false,
       includeActiveTab: Boolean(targetTabId),
@@ -3735,10 +4030,61 @@ chrome.downloads.onChanged.addListener((delta) => {
   });
 });
 
-// Tab Lifecycle Notifications
+// Tab Lifecycle Notifications & Per-Tab Contextual Side Panel Registration
+if (chrome.tabs?.onCreated?.addListener) {
+  chrome.tabs.onCreated.addListener((tab) => {
+    if (tab?.id) {
+      removedTabIdsDuringRestore.delete(tab.id);
+      eagerSessionOnlyTabIds.delete(tab.id);
+      configureSidePanelForTab(tab.id).catch(() => {});
+    }
+  });
+}
+
+if (chrome.tabs?.onReplaced?.addListener) {
+  chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
+    if (removedTabId) {
+      removedTabIdsDuringRestore.add(removedTabId);
+      eagerSessionOnlyTabIds.delete(removedTabId);
+      attachedTabs.delete(removedTabId);
+      releasedScratchTabIds.delete(removedTabId);
+      configuredSidePanelTabIds.delete(removedTabId);
+      liveSelectionByTabId.delete(removedTabId);
+      if (tabPanelStateByTabId.delete(removedTabId)) {
+        persistTabPanelStates().catch(() => {});
+      }
+    }
+    if (addedTabId) {
+      removedTabIdsDuringRestore.delete(addedTabId);
+      eagerSessionOnlyTabIds.delete(addedTabId);
+      configureSidePanelForTab(addedTabId).catch(() => {});
+    }
+  });
+}
+
 chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
+  removedTabIdsDuringRestore.add(tabId);
+  eagerSessionOnlyTabIds.delete(tabId);
   attachedTabs.delete(tabId);
   releasedScratchTabIds.delete(tabId);
+  configuredSidePanelTabIds.delete(tabId);
+  liveSelectionByTabId.delete(tabId);
+  for (const key of Array.from(lastCdpActivityByKey.keys())) {
+    if (key.startsWith(`${tabId}:`)) {
+      lastCdpActivityByKey.delete(key);
+    }
+  }
+  if (tabPanelStateByTabId.delete(tabId)) {
+    persistTabPanelStates().catch(() => {});
+  } else if (sessionStateRestoredPromise) {
+    restoreSessionState()
+      .then(() => {
+        if (tabPanelStateByTabId.delete(tabId)) {
+          persistTabPanelStates().catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }
   if (tabOwnership.delete(tabId)) {
     persistSessionState();
   }
@@ -3751,10 +4097,14 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
   }
   if (pickerState.active && Number(tabId) === Number(pickerState.tabId)) {
     pickerState = { active: false, tabId: null, startedAt: 0 };
-    broadcastToSidePanels({
-      type: "sidepanel:pickerState",
-      picker: getPickerSnapshot(),
-    });
+    broadcastToSidePanels(
+      {
+        type: "sidepanel:pickerState",
+        picker: getPickerSnapshot(),
+        tabId,
+      },
+      { tabId },
+    );
   }
   emitNotification("tabRemoved", {
     tabId,
@@ -3765,6 +4115,22 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (!configuredSidePanelTabIds.has(tabId)) {
+    configureSidePanelForTab(tabId).catch(() => {});
+  }
+  if (changeInfo.url || changeInfo.status === "loading") {
+    if (liveSelectionByTabId.delete(tabId)) {
+      broadcastToSidePanels(
+        {
+          type: "sidepanel:selectionChanged",
+          tabId,
+          text: "",
+          clearedByInline: true,
+        },
+        { tabId },
+      );
+    }
+  }
   if (changeInfo.status || changeInfo.url || changeInfo.title || changeInfo.groupId !== undefined) {
     emitNotification("tabUpdated", {
       tabId,
@@ -3808,19 +4174,27 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     const nextUrl = changeInfo.url || tab?.url || "";
     if (nextUrl && (!isSafeInjectableUrl(nextUrl) || getSitePolicyForUrl(nextUrl) === "block")) {
       pickerState = { active: false, tabId: null, startedAt: 0 };
-      broadcastToSidePanels({
-        type: "sidepanel:pickerState",
-        picker: getPickerSnapshot(),
-      });
+      broadcastToSidePanels(
+        {
+          type: "sidepanel:pickerState",
+          picker: getPickerSnapshot(),
+          tabId,
+        },
+        { tabId },
+      );
     } else if (changeInfo.status === "complete") {
       injectElementPickerIntoTab(tabId)
         .then((ok) => {
           if (!ok && pickerState.active && Number(pickerState.tabId) === Number(tabId)) {
             pickerState = { active: false, tabId: null, startedAt: 0 };
-            broadcastToSidePanels({
-              type: "sidepanel:pickerState",
-              picker: getPickerSnapshot(),
-            });
+            broadcastToSidePanels(
+              {
+                type: "sidepanel:pickerState",
+                picker: getPickerSnapshot(),
+                tabId,
+              },
+              { tabId },
+            );
           }
         })
         .catch(() => {});
@@ -3832,6 +4206,9 @@ if (chrome.tabs?.onActivated?.addListener) {
   chrome.tabs.onActivated.addListener((activeInfo) => {
     if (typeof activeInfo?.windowId === "number" && activeInfo.windowId > 0) {
       lastFocusedWindowId = activeInfo.windowId;
+    }
+    if (activeInfo?.tabId) {
+      configureSidePanelForTab(activeInfo.tabId).catch(() => {});
     }
     broadcastToSidePanels({ type: "sidepanel:tabsChanged", tabId: activeInfo.tabId, windowId: activeInfo?.windowId || null });
   });
@@ -3851,6 +4228,12 @@ if (chrome.contextMenus?.onClicked?.addListener) {
     try {
       if (chrome.sidePanel?.open) {
         if (tab?.id) {
+          chrome.sidePanel.setOptions?.({
+            tabId: tab.id,
+            path: `sidepanel.html?tabId=${tab.id}`,
+            enabled: true,
+          })?.catch?.(() => {});
+          configuredSidePanelTabIds.add(tab.id);
           chrome.sidePanel.open({ tabId: tab.id }).catch?.(() => {
             if (tab?.windowId) chrome.sidePanel.open({ windowId: tab.windowId }).catch?.(() => {});
           });
@@ -3858,24 +4241,38 @@ if (chrome.contextMenus?.onClicked?.addListener) {
           chrome.sidePanel.open({ windowId: tab.windowId }).catch?.(() => {});
         }
       }
-      if (
-        info?.menuItemId === "ag-ask-selection" &&
-        info.selectionText &&
-        getSitePolicyForUrl(tab?.url || info.pageUrl || "") !== "block"
-      ) {
-        setTimeout(() => {
-          broadcastToSidePanels({
-            type: "sidepanel:quoteSelection",
-            selectionText: String(info.selectionText || "").trim().slice(0, 4000),
-            tabId: tab?.id || null,
-          });
-        }, 160);
+      if (info?.menuItemId === "ag-ask-selection" && info.selectionText) {
+        const quoted = String(info.selectionText || "").trim().slice(0, 4000);
+        const targetTabId = tab?.id || null;
+        const rawUrl = tab?.url || info.pageUrl || "";
+        (async () => {
+          await ensureLocalStateLoaded();
+          if (!quoted || getSitePolicyForUrl(rawUrl) === "block") return;
+          if (targetTabId) {
+            liveSelectionByTabId.set(targetTabId, {
+              text: quoted,
+              url: rawUrl,
+              title: tab?.title || "",
+              ts: Date.now(),
+            });
+          }
+          setTimeout(() => {
+            broadcastToSidePanels(
+              {
+                type: "sidepanel:quoteSelection",
+                selectionText: quoted,
+                tabId: targetTabId,
+              },
+              { tabId: targetTabId },
+            );
+          }, 160);
+        })().catch(() => {});
       }
     } catch {}
   });
 }
 
-// Offscreen Keepalive & Side Panel Live Ports
+// Offscreen Keepalive, Inline Selection Ask & Per-Tab Side Panel Live Ports
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name === "ag-offscreen-keepalive") {
     port.onMessage.addListener(() => {
@@ -3885,10 +4282,134 @@ chrome.runtime.onConnect.addListener((port) => {
     });
     return;
   }
-  if (port.name === "ag-sidepanel") {
+  if (port.name === "ag-inline-ask") {
+    const portTabId =
+      Number.isInteger(Number(port.sender?.tab?.id)) && Number(port.sender.tab.id) > 0
+        ? Number(port.sender.tab.id)
+        : null;
+    const activePortRequests = new Set();
+    let portDisconnected = false;
+
+    const safePost = (payload) => {
+      if (portDisconnected) return;
+      try {
+        port.postMessage(payload);
+      } catch {
+        portDisconnected = true;
+      }
+    };
+
+    port.onDisconnect.addListener(() => {
+      portDisconnected = true;
+      for (const reqId of Array.from(activePortRequests)) {
+        const turn = activeTurnByRequest.get(reqId);
+        if (turn && turn.isInlineAsk) {
+          turn.inlinePort = null;
+          callNativeAgentRpc(
+            "agent.cancel",
+            { sessionId: turn.sessionId || null, requestId: reqId },
+            4_000,
+          ).catch(() => {});
+        }
+      }
+      activePortRequests.clear();
+    });
+
+    port.onMessage.addListener((msg) => {
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "cancel") {
+        const reqId = msg.requestId ? String(msg.requestId) : "";
+        if (reqId && activePortRequests.has(reqId)) {
+          const turn = activeTurnByRequest.get(reqId);
+          callNativeAgentRpc(
+            "agent.cancel",
+            { sessionId: turn?.sessionId || null, requestId: reqId },
+            8_000,
+          ).catch(() => {});
+        }
+        return;
+      }
+      if (msg.type === "ask") {
+        const reqId = String(
+          msg.requestId || `inline-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        );
+        const question = String(msg.question || "").trim();
+        const selectionText = String(msg.selectionText || "").trim().slice(0, 2400);
+        const msgPageUrl = String(msg.pageUrl || "").trim().slice(0, 2000);
+        const msgPageTitle = String(msg.pageTitle || "").trim().slice(0, 300);
+        if (!question) {
+          safePost({ type: "error", requestId: reqId, error: "Please enter a question." });
+          return;
+        }
+        activePortRequests.add(reqId);
+        safePost({ type: "thinking", requestId: reqId });
+        (async () => {
+          try {
+            await ensureLocalStateLoaded();
+            let trustedUrl = port.sender?.tab?.url || port.sender?.url || "";
+            let trustedTitle = port.sender?.tab?.title || "";
+            if (!trustedUrl && portTabId) {
+              try {
+                const t = await chrome.tabs.get(portTabId);
+                trustedUrl = t?.url || t?.pendingUrl || "";
+                if (!trustedTitle) trustedTitle = t?.title || "";
+              } catch {}
+            }
+            const policyUrl = trustedUrl || msgPageUrl;
+            const host = normalizeHostFromUrl(policyUrl);
+            if (host && getSitePolicyForHost(host) === "block") {
+              safePost({
+                type: "error",
+                requestId: reqId,
+                error: `Site access is blocked for ${host} by Antigravity in Chrome site permissions.`,
+              });
+              return;
+            }
+            const res = await runSidePanelPrompt({
+              requestId: reqId,
+              sessionId: null,
+              tabId: portTabId,
+              userText: question,
+              interactionMode: "chat",
+              permissionMode: "auto",
+              autoApprovePermissions: false,
+              includeActiveTab: false,
+              includeSelection: Boolean(selectionText),
+              selectionOverride: selectionText || null,
+              isInlineAsk: true,
+              inlinePort: { postMessage: safePost },
+              inlinePageUrl: policyUrl,
+              inlinePageTitle: msgPageTitle || trustedTitle,
+            });
+            safePost({
+              type: "done",
+              requestId: reqId,
+              sessionId: res?.sessionId || null,
+              fullText: res?.inlineFullText || "",
+              stopReason: res?.stopReason || "end_turn",
+            });
+          } catch (err) {
+            safePost({
+              type: "error",
+              requestId: reqId,
+              error: err?.message || String(err) || "Inline ask failed.",
+            });
+          } finally {
+            activePortRequests.delete(reqId);
+          }
+        })();
+      }
+    });
+    return;
+  }
+  const spMatch = /^ag-sidepanel(?::(\d+))?$/.exec(String(port.name || ""));
+  if (spMatch) {
+    const boundTabId = spMatch[1] ? Number(spMatch[1]) : null;
     sidepanelPorts.add(port);
+    sidepanelPortMeta.set(port, { tabId: Number.isInteger(boundTabId) && boundTabId > 0 ? boundTabId : null });
     port.onDisconnect.addListener(() => {
       sidepanelPorts.delete(port);
+      sidepanelPortMeta.delete(port);
     });
   }
 });
@@ -3974,8 +4495,161 @@ async function buildPopupStatus() {
   };
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return false;
+  const senderTabId =
+    Number.isInteger(Number(sender?.tab?.id)) && Number(sender.tab.id) > 0
+      ? Number(sender.tab.id)
+      : Number.isInteger(Number(msg.tabId)) && Number(msg.tabId) > 0
+        ? Number(msg.tabId)
+        : null;
+
+  // Highlight Selection Inline Ask & Auto Sidebar Tag RPCs
+  if (msg.type === "selection:getConfig") {
+    (async () => {
+      await ensureLocalStateLoaded();
+      let pageUrl = sender?.tab?.url || sender?.url || "";
+      if (!pageUrl && senderTabId) {
+        try {
+          const t = await chrome.tabs.get(senderTabId);
+          pageUrl = t?.url || t?.pendingUrl || "";
+        } catch {}
+      }
+      sendResponse(buildSelectionConfigForUrl(pageUrl || msg.url || "", senderTabId));
+    })();
+    return true;
+  }
+
+  if (msg.type === "selection:changed") {
+    (async () => {
+      await ensureLocalStateLoaded();
+      let pageUrl = sender?.tab?.url || sender?.url || "";
+      let pageTitle = sender?.tab?.title || String(msg.title || "").slice(0, 300);
+      if (!pageUrl && senderTabId) {
+        try {
+          const t = await chrome.tabs.get(senderTabId);
+          pageUrl = t?.url || t?.pendingUrl || "";
+          if (!pageTitle) pageTitle = t?.title || "";
+        } catch {}
+      }
+      const effectiveUrl = pageUrl || String(msg.url || "").slice(0, 2000);
+      if (getSitePolicyForUrl(effectiveUrl) === "block") {
+        if (senderTabId) liveSelectionByTabId.delete(senderTabId);
+        sendResponse({ ok: false, blocked: true });
+        return;
+      }
+      const cleanText = String(msg.text || "").trim().slice(0, 2400);
+      if (senderTabId) {
+        if (cleanText) {
+          liveSelectionByTabId.set(senderTabId, {
+            text: cleanText,
+            url: effectiveUrl,
+            title: pageTitle,
+            ts: Date.now(),
+          });
+          broadcastToSidePanels(
+            {
+              type: "sidepanel:selectionChanged",
+              tabId: senderTabId,
+              text: cleanText,
+              url: effectiveUrl,
+              title: pageTitle,
+            },
+            { tabId: senderTabId },
+          );
+        } else {
+          liveSelectionByTabId.delete(senderTabId);
+        }
+      }
+      sendResponse({ ok: true, tabId: senderTabId, text: cleanText });
+    })();
+    return true;
+  }
+
+  if (msg.type === "selection:inlineUsed") {
+    if (senderTabId) {
+      liveSelectionByTabId.delete(senderTabId);
+      broadcastToSidePanels(
+        {
+          type: "sidepanel:selectionChanged",
+          tabId: senderTabId,
+          text: "",
+          clearedByInline: true,
+        },
+        { tabId: senderTabId },
+      );
+    }
+    sendResponse({ ok: true, tabId: senderTabId });
+    return true;
+  }
+
+  if (msg.type === "selection:openInSidebar") {
+    const targetTabId = senderTabId;
+    const sid = msg.sessionId ? String(msg.sessionId).trim() : null;
+    if (targetTabId && sid) {
+      if (!tabPanelStateByTabId.has(targetTabId)) {
+        eagerSessionOnlyTabIds.add(targetTabId);
+      }
+      updateTabPanelState(targetTabId, { sessionId: sid });
+    }
+    let openPromise = null;
+    let syncOpenError = null;
+    if (targetTabId) {
+      try {
+        if (chrome.sidePanel?.setOptions) {
+          Promise.resolve(
+            chrome.sidePanel.setOptions({
+              tabId: targetTabId,
+              path: `sidepanel.html?tabId=${targetTabId}`,
+              enabled: true,
+            }),
+          ).catch(() => {});
+          configuredSidePanelTabIds.add(targetTabId);
+        }
+        if (chrome.sidePanel?.open) {
+          openPromise = Promise.resolve(chrome.sidePanel.open({ tabId: targetTabId }));
+        }
+      } catch (err) {
+        syncOpenError = err?.message || String(err);
+      }
+    }
+    (async () => {
+      await restoreSessionState();
+      if (targetTabId) eagerSessionOnlyTabIds.delete(targetTabId);
+      if (targetTabId && sid) {
+        updateTabPanelState(targetTabId, { sessionId: sid });
+      }
+      if (syncOpenError) {
+        sendResponse({ ok: false, tabId: targetTabId, sessionId: sid, error: syncOpenError });
+        return;
+      }
+      if (openPromise) {
+        try {
+          await openPromise;
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            tabId: targetTabId,
+            sessionId: sid,
+            error: err?.message || String(err) || "Could not open Side Panel.",
+          });
+          return;
+        }
+      }
+      if (targetTabId && sid) {
+        broadcastToSidePanels(
+          {
+            type: "sidepanel:loadSessionFromInline",
+            tabId: targetTabId,
+            sessionId: sid,
+          },
+          { tabId: targetTabId },
+        );
+      }
+      sendResponse({ ok: true, tabId: targetTabId, sessionId: sid });
+    })();
+    return true;
+  }
 
   // Legacy Popup & Bridge Status RPCs
   if (msg.type === "popup:getStatus" || msg.type === "sidepanel:getBridgeStatus") {
@@ -4022,10 +4696,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true;
   }
 
-  // Side Panel Bootstrap & Agent RPCs
+  // Side Panel Bootstrap & Per-Tab State / Agent RPCs
+  if (msg.type === "sidepanel:setTabState") {
+    (async () => {
+      await restoreSessionState();
+      const reqTabId = Number.isInteger(Number(msg.tabId)) && Number(msg.tabId) > 0 ? Number(msg.tabId) : null;
+      const saved = reqTabId ? updateTabPanelState(reqTabId, msg.state || msg.payload || {}) : null;
+      sendResponse({ ok: true, tabState: saved });
+    })();
+    return true;
+  }
+
   if (msg.type === "sidepanel:init") {
     (async () => {
-      await ensureLocalStateLoaded();
+      await Promise.all([restoreSessionState(), ensureLocalStateLoaded()]);
+      const reqTabId = Number.isInteger(Number(msg.tabId)) && Number(msg.tabId) > 0 ? Number(msg.tabId) : null;
       const [bridgeStatus, tabs, shortcuts, schedules, agentStatus] = await Promise.all([
         buildPopupStatus(),
         buildAllTabsSnapshot().catch(() => []),
@@ -4036,19 +4721,62 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           error: err?.message || String(err),
         })),
       ]);
-      const activeTurns = Array.from(activeTurnByRequest.values()).map((t) => ({
-        requestId: t.requestId,
-        sessionId: t.sessionId || null,
-        userText: t.userText || "",
-        attachments: t.attachments || [],
-        interactionMode: t.interactionMode || "chat",
-        permissionMode: t.permissionMode || "auto",
-        modelId: t.modelId || "",
-        title: t.sessionId && chromeSessions.has(t.sessionId) ? chromeSessions.get(t.sessionId).title : t.initialTitle,
-        assistantMsg: t.assistantMsg || { role: "assistant", text: "", thoughts: "", toolCalls: [] },
-      }));
+      const rawTabState = reqTabId ? tabPanelStateByTabId.get(reqTabId) || null : null;
+      const tabState = rawTabState
+        ? { ...rawTabState, interactionMode: rawTabState.interactionMode || "agent" }
+        : null;
+      const boundSession =
+        tabState?.sessionId && chromeSessions.has(tabState.sessionId)
+          ? chromeSessions.get(tabState.sessionId)
+          : null;
+      const allActiveTurns = Array.from(activeTurnByRequest.values())
+        .filter((t) => !t.isInlineAsk)
+        .map((t) => ({
+          requestId: t.requestId,
+          tabId: t.tabId || null,
+          sessionId: t.sessionId || null,
+          userText: t.userText || "",
+          attachments: t.attachments || [],
+          interactionMode: t.interactionMode || "agent",
+          permissionMode: t.permissionMode || "auto",
+          modelId: t.modelId || "",
+          title: t.sessionId && chromeSessions.has(t.sessionId) ? chromeSessions.get(t.sessionId).title : t.initialTitle,
+          thoughts: t.assistantMsg?.thoughts || "",
+          toolCalls: Array.isArray(t.assistantMsg?.toolCalls) ? t.assistantMsg.toolCalls : [],
+          text: t.assistantMsg?.text || "",
+          assistantMsg: t.assistantMsg || { role: "assistant", text: "", thoughts: "", toolCalls: [] },
+        }));
+      const activeTurns = reqTabId
+        ? allActiveTurns.filter(
+            (t) =>
+              t.tabId === reqTabId ||
+              (tabState?.sessionId && t.sessionId && t.sessionId === tabState.sessionId),
+          )
+        : allActiveTurns;
+      const activeReqIds = new Set(activeTurns.map((t) => t.requestId));
+      const allPendingPerms = Array.from(pendingPermissionRequests.values());
+      const pendingPermissions = reqTabId
+        ? allPendingPerms.filter(
+            (p) => p.tabId === reqTabId || (p.requestId && activeReqIds.has(p.requestId)),
+          )
+        : allPendingPerms;
+      const pickerSnap = getPickerSnapshot();
+      const scopedPicker =
+        reqTabId && pickerSnap.active && Number(pickerSnap.tabId) !== reqTabId
+          ? { active: false, tabId: null }
+          : pickerSnap;
+      const reqTabInfo = reqTabId ? tabs.find((t) => Number(t.tabId) === reqTabId) : null;
+      const reqTabBlocked = reqTabInfo?.url ? getSitePolicyForUrl(reqTabInfo.url) === "block" : false;
+      const rawSelEntry = reqTabId ? liveSelectionByTabId.get(reqTabId) : null;
+      if (reqTabBlocked && reqTabId) liveSelectionByTabId.delete(reqTabId);
+      const initialSelection = !reqTabBlocked && rawSelEntry?.text ? rawSelEntry.text : "";
       sendResponse({
         ok: true,
+        boundTabId: reqTabId,
+        defaultInteractionMode: "agent",
+        tabState,
+        boundSession,
+        initialSelection,
         bridgeStatus,
         tabs,
         lastFocusedWindowId: bridgeStatus.lastFocusedWindowId ?? lastFocusedWindowId,
@@ -4060,9 +4788,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         settings: { ...extensionSettings },
         activityLog: browserActivityLog.slice(),
         recording: getRecordingSnapshot(),
-        picker: getPickerSnapshot(),
+        picker: scopedPicker,
         activeTurns,
-        pendingPermissions: Array.from(pendingPermissionRequests.values()),
+        pendingPermissions,
       });
     })();
     return true;
@@ -4149,7 +4877,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === "recorder:step") {
-    const res = appendRecordedStep(msg.step || {}, _sender?.tab?.id || null);
+    const res = appendRecordedStep(msg.step || {}, sender?.tab?.id || null);
     sendResponse(res);
     return true;
   }
@@ -4169,12 +4897,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === "picker:elementSelected") {
-    const senderTabId = _sender?.tab?.id ?? null;
-    if (!pickerState.active || (senderTabId != null && Number(senderTabId) !== Number(pickerState.tabId))) {
+    const pickerSenderTabId = sender?.tab?.id ?? null;
+    if (!pickerState.active || (pickerSenderTabId != null && Number(pickerSenderTabId) !== Number(pickerState.tabId))) {
       sendResponse({ ok: false, ignored: true });
       return true;
     }
-    const targetTabId = senderTabId ?? pickerState.tabId ?? null;
+    const targetTabId = pickerSenderTabId ?? pickerState.tabId ?? null;
     pickerState = { active: false, tabId: null, startedAt: 0 };
     const picker = getPickerSnapshot();
     const rawEl = msg.element && typeof msg.element === "object" ? msg.element : null;
@@ -4199,33 +4927,46 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         tabId: targetTabId,
         source: "sidepanel",
       });
-      broadcastToSidePanels({
-        type: "sidepanel:elementPicked",
-        element,
-        picker,
-      });
+      broadcastToSidePanels(
+        {
+          type: "sidepanel:elementPicked",
+          element,
+          picker,
+          tabId: targetTabId,
+        },
+        { tabId: targetTabId },
+      );
     } else {
-      broadcastToSidePanels({
-        type: "sidepanel:pickerState",
-        picker,
-      });
+      broadcastToSidePanels(
+        {
+          type: "sidepanel:pickerState",
+          picker,
+          tabId: targetTabId,
+        },
+        { tabId: targetTabId },
+      );
     }
     sendResponse({ ok: true, picker });
     return true;
   }
 
   if (msg.type === "picker:canceled") {
-    const senderTabId = _sender?.tab?.id ?? null;
-    if (!pickerState.active || (senderTabId != null && Number(senderTabId) !== Number(pickerState.tabId))) {
+    const pickerSenderTabId = sender?.tab?.id ?? null;
+    if (!pickerState.active || (pickerSenderTabId != null && Number(pickerSenderTabId) !== Number(pickerState.tabId))) {
       sendResponse({ ok: false, ignored: true });
       return true;
     }
+    const targetTabId = pickerSenderTabId ?? pickerState.tabId ?? null;
     pickerState = { active: false, tabId: null, startedAt: 0 };
     const picker = getPickerSnapshot();
-    broadcastToSidePanels({
-      type: "sidepanel:pickerState",
-      picker,
-    });
+    broadcastToSidePanels(
+      {
+        type: "sidepanel:pickerState",
+        picker,
+        tabId: targetTabId,
+      },
+      { tabId: targetTabId },
+    );
     sendResponse({ ok: true, picker });
     return true;
   }
@@ -4340,14 +5081,27 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "sidepanel:deleteSession") {
     (async () => {
-      await ensureLocalStateLoaded();
+      await Promise.all([restoreSessionState(), ensureLocalStateLoaded()]);
       const sid = String(msg.sessionId || "").trim();
       chromeSessions.delete(sid);
+      let clearedTabState = false;
+      for (const [tid, st] of tabPanelStateByTabId.entries()) {
+        if (st && st.sessionId === sid) {
+          tabPanelStateByTabId.set(tid, { ...st, sessionId: null, updatedAt: Date.now() });
+          clearedTabState = true;
+        }
+      }
+      if (clearedTabState) persistTabPanelStates().catch(() => {});
       await flushChromeSessionsNow();
       if (sid && nativePort) {
         callNativeAgentRpc("agent.deleteSession", { sessionId: sid }, 5_000).catch(() => {});
       }
-      sendResponse({ ok: true, sessions: getChromeSessionsSummaryList() });
+      const sessions = getChromeSessionsSummaryList();
+      broadcastToSidePanels({
+        type: "sidepanel:sessionsUpdated",
+        sessions,
+      });
+      sendResponse({ ok: true, sessions });
     })();
     return true;
   }

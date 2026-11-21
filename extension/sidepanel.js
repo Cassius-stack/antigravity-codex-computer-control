@@ -1,6 +1,15 @@
 // Antigravity in Chrome — 2026 Google Gemini Neural Expressive + Codex in Chrome Side Panel
 
 const hasExtensionRuntime = Boolean(globalThis.chrome?.runtime?.id);
+const BOUND_TAB_ID = (() => {
+  try {
+    const raw = new URLSearchParams(globalThis.location?.search || "").get("tabId");
+    const n = Number(raw);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+})();
 
 async function sendRuntimeMessage(msg) {
   if (!hasExtensionRuntime || !chrome.runtime?.sendMessage) {
@@ -9,10 +18,41 @@ async function sendRuntimeMessage(msg) {
   return await chrome.runtime.sendMessage(msg);
 }
 
+let tabStatePersistTimer = null;
+function syncTabPanelState(patch = {}, immediate = false) {
+  if (!BOUND_TAB_ID || !hasExtensionRuntime) return;
+  state.interactionMode = "agent";
+  const sendNow = () => {
+    sendRuntimeMessage({
+      type: "sidepanel:setTabState",
+      tabId: BOUND_TAB_ID,
+      state: {
+        sessionId: state.currentSessionId || null,
+        includeActiveTab: Boolean(state.includeActiveTab),
+        draftText: promptInput ? promptInput.value || "" : "",
+        ...patch,
+        interactionMode: "agent",
+      },
+    }).catch(() => {});
+  };
+  if (tabStatePersistTimer) {
+    clearTimeout(tabStatePersistTimer);
+    tabStatePersistTimer = null;
+  }
+  if (immediate) {
+    sendNow();
+  } else {
+    tabStatePersistTimer = setTimeout(() => {
+      tabStatePersistTimer = null;
+      sendNow();
+    }, 220);
+  }
+}
+
 const state = {
   currentSessionId: null,
   sessionTitle: "New thread",
-  interactionMode: "chat", // "chat" | "agent"
+  interactionMode: "agent", // Always Task mode
   permissionMode: "auto", // "auto" | "ask" | "full"
   modelId: "gemini-4-carbon-medium",
   thoughtLevel: "medium", // "low" | "medium" | "high" | "xhigh"
@@ -59,8 +99,9 @@ const state = {
   settings: {
     cwd: "",
     customInstructions: "",
-    theme: "system",
+    theme: "light",
     defaultApprovalMode: "auto",
+    inlineSelectionPopup: true,
   },
   activityLog: [],
   recording: {
@@ -82,8 +123,8 @@ const state = {
   bridgeStatus: null,
   agentStatus: null,
   schedInterval: 60,
-  schedMode: "chat",
-  customScMode: "chat",
+  schedMode: "agent",
+  customScMode: "agent",
   drawerScMode: "agent",
 };
 
@@ -135,28 +176,21 @@ const bridgeLabelEl = document.getElementById("bridge-label");
 const bridgeStatusBtn = document.getElementById("bridge-status-btn");
 
 const settingsPopover = document.getElementById("settings-popover");
+const closeSettingsBtn = document.getElementById("close-settings-btn");
+const settingsSavedStatusEl = document.getElementById("settings-saved-status");
 const settingsCurrentHostEl = document.getElementById("settings-current-host");
 const sitePolicySegmentedEl = document.getElementById("site-policy-segmented");
 const configuredSitesListEl = document.getElementById("configured-sites-list");
+const settingsApprovalSegmentedEl = document.getElementById("settings-approval-segmented");
+const settingsApprovalHintEl = document.getElementById("settings-approval-hint");
+const settingsInlinePopupToggle = document.getElementById("settings-inline-popup-toggle");
 const settingsCwdInput = document.getElementById("settings-cwd-input");
 const settingsInstructionsInput = document.getElementById("settings-instructions-input");
 const themeSegmentedEl = document.getElementById("theme-segmented");
+const settingsBridgeStateEl = document.getElementById("settings-bridge-state");
+const settingsReconnectBtn = document.getElementById("settings-reconnect-btn");
+const settingsOpenAppBtn = document.getElementById("settings-open-app-btn");
 const saveSettingsBtn = document.getElementById("save-settings-btn");
-
-const desktopActivityBar = document.getElementById("desktop-activity-bar");
-const desktopActivityText = document.getElementById("desktop-activity-text");
-const toggleActivityStreamBtn = document.getElementById("toggle-activity-stream-btn");
-const inlineActivityDrawer = document.getElementById("inline-activity-drawer");
-const inlineActivityList = document.getElementById("inline-activity-list");
-const clearInlineActivityBtn = document.getElementById("clear-inline-activity-btn");
-const closeAgentTabsBtn = document.getElementById("close-agent-tabs-btn");
-const detachAllBtn = document.getElementById("detach-all-btn");
-
-const recordingBar = document.getElementById("recording-bar");
-const recordingStatusText = document.getElementById("recording-status-text");
-const recordingStepPreview = document.getElementById("recording-step-preview");
-const stopRecordingBtn = document.getElementById("stop-recording-btn");
-const cancelRecordingBtn = document.getElementById("cancel-recording-btn");
 
 const elementPickerBar = document.getElementById("element-picker-bar");
 const cancelElementPickerBtn = document.getElementById("cancel-element-picker-btn");
@@ -167,35 +201,11 @@ const setupBannerDesc = document.getElementById("setup-banner-desc");
 const bannerReconnectBtn = document.getElementById("banner-reconnect-btn");
 
 const historyDrawer = document.getElementById("history-drawer");
+const drawerNewChatBtn = document.getElementById("drawer-new-chat-btn");
 const closeHistoryBtn = document.getElementById("close-history-btn");
-const drawerTabsGroup = document.getElementById("drawer-tabs-group");
-const drawerPanelChats = document.getElementById("drawer-panel-chats");
-const drawerPanelSkills = document.getElementById("drawer-panel-skills");
-const drawerPanelSchedules = document.getElementById("drawer-panel-schedules");
-const drawerPanelActivity = document.getElementById("drawer-panel-activity");
-
 const openDesktopBtn = document.getElementById("open-desktop-btn");
 const historySearchInput = document.getElementById("history-search-input");
 const historyListEl = document.getElementById("history-list");
-
-const drawerRecordBtn = document.getElementById("drawer-record-btn");
-const drawerNewSkillBtn = document.getElementById("drawer-new-skill-btn");
-const drawerShortcutForm = document.getElementById("drawer-shortcut-form");
-const drawerScCmdInput = document.getElementById("drawer-sc-cmd");
-const drawerScTitleInput = document.getElementById("drawer-sc-title");
-const drawerScPromptInput = document.getElementById("drawer-sc-prompt");
-const drawerScModeGroup = document.getElementById("drawer-sc-mode-group");
-const drawerSaveScBtn = document.getElementById("drawer-save-sc-btn");
-const drawerSkillsListEl = document.getElementById("drawer-skills-list");
-
-const drawerNewSchedBtn = document.getElementById("drawer-new-sched-btn");
-const scheduleForm = document.getElementById("schedule-form");
-const schedIntervalGroup = document.getElementById("sched-interval-group");
-const schedModeGroup = document.getElementById("sched-mode-group");
-const schedulesListEl = document.getElementById("schedules-list");
-
-const drawerClearActivityBtn = document.getElementById("drawer-clear-activity-btn");
-const drawerActivityListEl = document.getElementById("drawer-activity-list");
 
 const chatViewport = document.getElementById("chat-viewport");
 const welcomeStateEl = document.getElementById("welcome-state") || document.getElementById("welcome-view");
@@ -221,16 +231,9 @@ const menuAttachFileBtn = document.getElementById("menu-attach-file-btn");
 const screenshotBtn = document.getElementById("screenshot-btn");
 const menuPickElementBtn = document.getElementById("menu-pick-element-btn");
 const menuShareTabsBtn = document.getElementById("menu-share-tabs-btn");
-const menuRecordBtn = document.getElementById("menu-record-btn");
-const menuShortcutsBtn = document.getElementById("menu-shortcuts-btn");
-const schedulesBtn = document.getElementById("schedules-btn");
 
 const slashPopover = document.getElementById("slash-popover");
 const slashListEl = document.getElementById("slash-list");
-const openSaveShortcutBtn = document.getElementById("open-save-shortcut-btn");
-const saveShortcutBox = document.getElementById("save-shortcut-box");
-const customScModeGroup = document.getElementById("custom-sc-mode-group");
-const saveCustomScBtn = document.getElementById("save-custom-sc-btn");
 
 const tabsPopover = document.getElementById("tabs-popover");
 const tabsPickerListEl = document.getElementById("tabs-picker-list");
@@ -255,12 +258,8 @@ const dismissSelectionBtn = document.getElementById("dismiss-selection-btn");
 const attachmentChipsEl = document.getElementById("attachment-chips");
 
 const promptInput = document.getElementById("prompt-input");
-const modeSwitchGroup = document.getElementById("mode-switch-group");
-const modeChatBtn = document.getElementById("mode-chat-btn");
-const agentModeToggle = document.getElementById("agent-mode-toggle");
 const approvalCycleBtn = document.getElementById("approval-cycle-btn");
 const approvalInlineLabel = document.getElementById("approval-inline-label");
-const voiceBtn = document.getElementById("voice-btn");
 const sendBtn = document.getElementById("send-btn");
 const sendIcon = document.getElementById("send-icon");
 const stopIcon = document.getElementById("stop-icon");
@@ -269,6 +268,7 @@ let liveAssistantRefs = null;
 let dragDepth = 0;
 let speechRecognition = null;
 let isListeningVoice = false;
+let hasLiveContentSelection = false;
 
 activeTabFaviconEl?.addEventListener("error", () => {
   activeTabFaviconEl.classList.add("hidden");
@@ -430,7 +430,7 @@ function getInheritedParentPolicy(host) {
 }
 
 function applyTheme(themeChoice = state.settings.theme) {
-  const pref = ["system", "dark", "light"].includes(themeChoice) ? themeChoice : "system";
+  const pref = ["system", "dark", "light"].includes(themeChoice) ? themeChoice : "light";
   let resolved = pref;
   if (pref === "system") {
     resolved = window.matchMedia?.("(prefers-color-scheme: light)")?.matches ? "light" : "dark";
@@ -1072,14 +1072,18 @@ function scrollToBottom(force = false) {
 }
 
 function closeAllPopovers() {
-  modelPopover.classList.add("hidden");
-  modelMenuBtn.setAttribute("aria-expanded", "false");
-  settingsPopover.classList.add("hidden");
-  pagePreviewPopover.classList.add("hidden");
-  addMenuPopover.classList.add("hidden");
-  addMenuBtn.classList.remove("active");
-  slashPopover.classList.add("hidden");
-  tabsPopover.classList.add("hidden");
+  modelPopover?.classList.add("hidden");
+  modelMenuBtn?.setAttribute("aria-expanded", "false");
+  addMenuPopover?.classList.add("hidden");
+  addMenuBtn?.classList.remove("active");
+  slashPopover?.classList.add("hidden");
+  tabsPopover?.classList.add("hidden");
+}
+
+function closeAllSheets() {
+  historyDrawer?.classList.add("hidden");
+  settingsPopover?.classList.add("hidden");
+  pagePreviewPopover?.classList.add("hidden");
 }
 
 function updateEmptyState() {
@@ -1153,15 +1157,22 @@ function syncSendButtonState() {
   }
 }
 
-function updateModeUI() {
-  const isAgent = state.interactionMode === "agent";
-  modeChatBtn?.classList.toggle("active", !isAgent);
-  agentModeToggle?.classList.toggle("active", isAgent);
-  composerCard?.classList.toggle("agent-mode-active", isAgent);
+function setInteractionMode(_mode = "agent") {
+  state.interactionMode = "agent";
   if (promptInput) {
-    promptInput.placeholder = isAgent ? "Tell Antigravity what to do…" : "Ask Antigravity";
+    promptInput.placeholder = "Ask Antigravity";
   }
 }
+
+function updateModeUI() {
+  setInteractionMode("agent");
+}
+
+const APPROVAL_HINTS = {
+  auto: "Auto approves safe page reads and prompts before changing state.",
+  ask: "Prompts for your approval before running any browser or shell tool.",
+  full: "Automatically approves tool actions for autonomous tasks.",
+};
 
 function updateApprovalUI() {
   const perm = ["auto", "ask", "full"].includes(state.permissionMode) ? state.permissionMode : "auto";
@@ -1177,24 +1188,32 @@ function updateApprovalUI() {
       seg.classList.toggle("active", seg.dataset.perm === perm);
     }
   }
+  if (settingsApprovalSegmentedEl) {
+    for (const seg of settingsApprovalSegmentedEl.querySelectorAll(".seg-btn")) {
+      seg.classList.toggle("active", seg.dataset.perm === perm);
+    }
+  }
+  if (settingsApprovalHintEl) {
+    settingsApprovalHintEl.textContent = APPROVAL_HINTS[perm] || APPROVAL_HINTS.auto;
+  }
 }
 
 function updateWorkspaceBadgeUI() {
   const cwd = String(state.settings.cwd || "").trim();
   if (cwd) {
     const base = cwd.split("/").filter(Boolean).pop() || cwd;
-    workspaceMiniTagEl.textContent = base;
-    workspaceMiniTagEl.title = `Workspace: ${cwd}`;
-    workspaceMiniTagEl.classList.remove("hidden");
+    if (workspaceMiniTagEl) {
+      workspaceMiniTagEl.textContent = base;
+      workspaceMiniTagEl.title = `Workspace: ${cwd}`;
+      workspaceMiniTagEl.classList.remove("hidden");
+    }
     popoverWorkspaceRowEl?.classList.remove("hidden");
     if (popoverWorkspaceRowEl) popoverWorkspaceRowEl.title = `Workspace: ${cwd} (click to edit)`;
-    settingsWorkspaceDotEl?.classList.remove("hidden");
-    settingsBtn.title = `Site access, workspace (${base}) & custom instructions`;
+    if (settingsBtn) settingsBtn.title = `Settings (${base})`;
   } else {
-    workspaceMiniTagEl.classList.add("hidden");
+    workspaceMiniTagEl?.classList.add("hidden");
     popoverWorkspaceRowEl?.classList.add("hidden");
-    settingsWorkspaceDotEl?.classList.add("hidden");
-    settingsBtn.title = "Site access, workspace & custom instructions";
+    if (settingsBtn) settingsBtn.title = "Settings";
   }
 }
 
@@ -1490,135 +1509,79 @@ function renderSettingsPopover() {
 
   settingsCwdInput.value = state.settings.cwd || "";
   settingsInstructionsInput.value = state.settings.customInstructions || "";
+  if (settingsInlinePopupToggle) {
+    const enabled = state.settings.inlineSelectionPopup !== false;
+    settingsInlinePopupToggle.checked = enabled;
+    settingsInlinePopupToggle.setAttribute("aria-checked", enabled ? "true" : "false");
+  }
   applyTheme(state.settings.theme);
 }
 
 function renderRecordingUI(rec = state.recording) {
   state.recording = rec || { active: false, stepCount: 0, maxActions: 120, steps: [] };
-  if (!state.recording.active) {
-    recordingBar.classList.add("hidden");
-    return;
-  }
-  recordingBar.classList.remove("hidden");
-  const count = Number(state.recording.stepCount || state.recording.steps?.length || 1);
-  const max = Number(state.recording.maxActions || 120);
-  recordingStatusText.textContent = `Recording workflow · ${count}/${max}`;
-  const lastStep = Array.isArray(state.recording.steps)
-    ? state.recording.steps[state.recording.steps.length - 1]
-    : null;
-  recordingStepPreview.textContent = lastStep
-    ? `${lastStep.kind}: ${lastStep.label || lastStep.url || ""}`
-    : "Interact with the active tab to capture steps…";
 }
 
 function renderPickerUI(picker = state.picker) {
   state.picker = picker || { active: false, tabId: null };
-  const isActive = Boolean(state.picker.active);
-  elementPickerBar.classList.toggle("hidden", !isActive);
+  const isActive =
+    Boolean(state.picker.active) &&
+    (!BOUND_TAB_ID || !state.picker.tabId || Number(state.picker.tabId) === BOUND_TAB_ID);
+  elementPickerBar?.classList.toggle("hidden", !isActive);
   pickElementBtn?.classList.toggle("active", isActive);
 }
 
 function renderActivityStreamUI() {
-  const items = Array.isArray(state.activityLog) ? state.activityLog.slice().reverse() : [];
-
-  inlineActivityList.innerHTML = "";
-  for (const act of items.slice(0, 12)) {
-    const row = document.createElement("div");
-    row.className = "activity-item";
-    const tStr = act.ts ? new Date(act.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
-    row.innerHTML = `<div class="activity-item-main">${escapeHtml(act.title)}<span>${escapeHtml(act.detail || "")}</span></div><span class="activity-item-time">${escapeHtml(tStr)}</span>`;
-    inlineActivityList.appendChild(row);
-  }
-
-  drawerActivityListEl.innerHTML = "";
-  if (items.length === 0) {
-    drawerActivityListEl.innerHTML = `<p class="sheet-empty">No browser actions recorded in this session yet.</p>`;
-    return;
-  }
-  for (const act of items) {
-    const card = document.createElement("div");
-    card.className = "tonal-list-card activity-drawer-row";
-    const tStr = act.ts ? new Date(act.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
-    const sourceLabel = act.source === "sidepanel" ? "Side Panel" : "Desktop";
-    const detailBits = [act.host || act.detail || "", sourceLabel].filter(Boolean).join(" · ");
-    card.innerHTML = `
-      <div class="tonal-card-top">
-        <div class="tonal-card-title" style="cursor:default">${escapeHtml(act.title)}</div>
-        <span class="activity-item-time">${escapeHtml(tStr)}</span>
-      </div>
-      <div class="tonal-card-meta">
-        <span>${escapeHtml(detailBits)}</span>
-      </div>
-    `;
-    drawerActivityListEl.appendChild(card);
-  }
+  // Activity panel removed from sidebar chrome
 }
 
 function renderBridgeStatus(status) {
   if (!status) return;
   state.bridgeStatus = status;
   if (status.sitePermissions) state.sitePermissions = status.sitePermissions;
-  if (status.recording) renderRecordingUI(status.recording);
   if (status.picker) renderPickerUI(status.picker);
 
   const online = Boolean(status.nativeConnected);
-  bridgeStatusPill.classList.toggle("offline", !online);
-  bridgePillText.textContent = online ? "Live" : "Offline";
-  bridgeReconnectRow.classList.toggle("hidden", online);
-  bridgeLabelEl.textContent = online ? "Connected" : "Native bridge offline";
+  bridgeStatusPill?.classList.toggle("offline", !online);
+  if (bridgePillText) bridgePillText.textContent = online ? "Live" : "Offline";
+  bridgeReconnectRow?.classList.toggle("hidden", online);
+  if (bridgeLabelEl) bridgeLabelEl.textContent = online ? "Connected" : "Native bridge offline";
+  if (settingsBridgeStateEl) {
+    settingsBridgeStateEl.textContent = online ? "Connected" : "Offline";
+    settingsBridgeStateEl.classList.toggle("offline", !online);
+  }
+  settingsReconnectBtn?.classList.toggle("hidden", online);
 
   updateGreetingByTime();
 
   const attachedCount = Number(status.attachedTabCount || 0);
-  const scratchCount = Number(status.scratchTabCount || 0);
   const groups = Array.isArray(status.sessionGroups) ? status.sessionGroups : [];
   const isControlling = attachedCount > 0 || groups.length > 0;
-  const showActivityBar = isControlling || scratchCount > 0;
-  appShellEl.classList.toggle("is-controlling", isControlling);
-
-  if (showActivityBar) {
-    desktopActivityBar.classList.remove("hidden");
-    const parts = [];
-    if (groups.length > 0) {
-      parts.push(groups.map((g) => g.title || "Antigravity").join(", "));
-    }
-    if (attachedCount > 0) {
-      parts.push(`${attachedCount} tab${attachedCount > 1 ? "s" : ""}`);
-    }
-    if (!isControlling && scratchCount > 0) {
-      parts.push(`${scratchCount} agent tab${scratchCount === 1 ? "" : "s"} open`);
-    }
-    desktopActivityText.textContent = parts.join(" · ");
-    detachAllBtn.classList.toggle("hidden", !isControlling);
-    if (closeAgentTabsBtn) {
-      closeAgentTabsBtn.classList.toggle("hidden", scratchCount === 0);
-    }
-  } else {
-    desktopActivityBar.classList.add("hidden");
-    inlineActivityDrawer.classList.add("hidden");
-    if (closeAgentTabsBtn) closeAgentTabsBtn.classList.add("hidden");
-  }
+  appShellEl?.classList.toggle("is-controlling", isControlling);
 
   if (!online && status.lastNativeError) {
-    setupBanner.classList.remove("hidden");
-    bannerReconnectBtn.classList.remove("hidden");
-    setupBannerTitle.textContent = "Native bridge disconnected";
+    setupBanner?.classList.remove("hidden");
+    bannerReconnectBtn?.classList.remove("hidden");
+    if (setupBannerTitle) setupBannerTitle.textContent = "Native bridge disconnected";
     const extId = globalThis.chrome?.runtime?.id || "";
     const isOriginMismatch = /forbidden|not found|specified native messaging host/i.test(
       status.lastNativeError,
     );
-    setupBannerDesc.textContent =
-      isOriginMismatch && extId
-        ? `${status.lastNativeError} (Extension ID: ${extId}). Re-run ./install.sh or update NativeMessagingHosts, then tap Reconnect.`
-        : `${status.lastNativeError} — run ./install.sh if not set up yet, then tap Reconnect.`;
+    if (setupBannerDesc) {
+      setupBannerDesc.textContent =
+        isOriginMismatch && extId
+          ? `${status.lastNativeError} (Extension ID: ${extId}). Re-run ./install.sh, then click Reconnect.`
+          : `${status.lastNativeError} — run ./install.sh if not set up yet, then click Reconnect.`;
+    }
   } else if (state.agentStatus && state.agentStatus.ok && !state.agentStatus.agyFound) {
-    setupBanner.classList.remove("hidden");
-    bannerReconnectBtn.classList.add("hidden");
-    setupBannerTitle.textContent = "Enable Antigravity CLI ('agy')";
-    setupBannerDesc.textContent =
-      "Install 'agy' from Antigravity Settings → CLI to chat directly inside this Side Panel.";
+    setupBanner?.classList.remove("hidden");
+    bannerReconnectBtn?.classList.add("hidden");
+    if (setupBannerTitle) setupBannerTitle.textContent = "Enable Antigravity CLI ('agy')";
+    if (setupBannerDesc) {
+      setupBannerDesc.textContent =
+        "Install 'agy' from Antigravity Settings → CLI to chat directly inside this Side Panel.";
+    }
   } else {
-    setupBanner.classList.add("hidden");
+    setupBanner?.classList.add("hidden");
   }
 
   syncSharedPageChipUI();
@@ -1734,28 +1697,37 @@ function syncSharedPageChipUI() {
 }
 
 async function refreshLiveSelectionFromActiveTab() {
-  if (!state.activeTab?.tabId || !state.includeActiveTab) {
-    state.liveSelection = "";
-    syncSelectionChipUI();
+  const activeTid = state.activeTab?.tabId ?? state.activeTab?.id ?? null;
+  if (!activeTid || !state.includeActiveTab) {
+    if (!hasLiveContentSelection) {
+      state.liveSelection = "";
+      syncSelectionChipUI();
+    }
     return;
   }
   const host = parseHost(state.activeTab.url || "");
   if (!host || getPolicyForHost(host) === "block") {
     state.liveSelection = "";
+    hasLiveContentSelection = false;
     syncSelectionChipUI();
     return;
   }
   try {
     const res = await sendRuntimeMessage({
       type: "sidepanel:previewPageContext",
-      tabId: state.activeTab.tabId,
+      tabId: activeTid,
       maxChars: 1200,
     });
     if (res?.ok && res.context) {
       const nextSel = String(res.context.selection || "").trim();
-      if (nextSel !== state.liveSelection) {
-        if (!nextSel) state.dismissedSelectionText = "";
-        state.liveSelection = nextSel;
+      if (nextSel) {
+        if (nextSel !== state.liveSelection) {
+          state.liveSelection = nextSel;
+          syncSelectionChipUI();
+        }
+      } else if (!hasLiveContentSelection && state.liveSelection) {
+        state.dismissedSelectionText = "";
+        state.liveSelection = "";
         syncSelectionChipUI();
       }
     }
@@ -1764,6 +1736,7 @@ async function refreshLiveSelectionFromActiveTab() {
 
 async function openBoundedPagePreview() {
   closeAllPopovers();
+  closeAllSheets();
   pagePreviewPopover.classList.remove("hidden");
   previewPageTitle.textContent = state.activeTab?.title || "Inspecting page…";
   previewPageUrl.textContent = state.activeTab?.url || "";
@@ -1780,7 +1753,7 @@ async function openBoundedPagePreview() {
 
   const res = await sendRuntimeMessage({
     type: "sidepanel:previewPageContext",
-    tabId: state.activeTab?.tabId || null,
+    tabId: state.activeTab?.tabId ?? state.activeTab?.id ?? null,
     maxChars: 4500,
   });
 
@@ -1819,7 +1792,11 @@ function updateActiveTabBar(tabs, preferredWindowId = null) {
   state.allTabs = Array.isArray(tabs) ? tabs : [];
   const winId = preferredWindowId || state.bridgeStatus?.lastFocusedWindowId || null;
   const isNormalActive = (t) => t.active && !/^(chrome-extension):\/\//i.test(t.url || "");
+  const boundTab = BOUND_TAB_ID
+    ? state.allTabs.find((t) => Number(t.tabId ?? t.id) === BOUND_TAB_ID) || null
+    : null;
   const active =
+    boundTab ||
     state.allTabs.find(
       (t) => isNormalActive(t) && (t.focusedWindow || (winId && t.windowId === winId)),
     ) ||
@@ -1829,17 +1806,23 @@ function updateActiveTabBar(tabs, preferredWindowId = null) {
     ) ||
     state.allTabs.find((t) => t.active) ||
     null;
-  const changedTab = active?.tabId !== state.activeTab?.tabId || active?.url !== state.activeTab?.url;
+  const prevTab = state.activeTab;
+  const prevTid = prevTab?.tabId ?? prevTab?.id ?? null;
+  const nextTid = active?.tabId ?? active?.id ?? null;
+  const changedTab = nextTid !== prevTid || active?.url !== prevTab?.url;
   state.activeTab = active;
   syncSharedPageChipUI();
 
-  const validIds = new Set(state.allTabs.map((t) => t.tabId));
+  const validIds = new Set(state.allTabs.map((t) => t.tabId ?? t.id));
   for (const id of Array.from(state.mentionedTabIds)) {
     if (!validIds.has(id)) state.mentionedTabIds.delete(id);
   }
   renderAttachmentChips();
   if (changedTab) {
     state.dismissedSelectionText = "";
+    if (prevTab) {
+      hasLiveContentSelection = false;
+    }
     refreshLiveSelectionFromActiveTab();
   }
 }
@@ -1874,7 +1857,7 @@ function renderAttachmentChips() {
   }
 
   for (const tid of state.mentionedTabIds) {
-    const tab = state.allTabs.find((t) => t.tabId === tid);
+    const tab = state.allTabs.find((t) => (t.tabId ?? t.id) === tid);
     if (!tab) continue;
     const chip = document.createElement("div");
     chip.className = "removable-chip";
@@ -2254,22 +2237,6 @@ function createAssistantTurnDOM({
     }
   });
 
-  const saveSkillBtn = document.createElement("button");
-  saveSkillBtn.type = "button";
-  saveSkillBtn.className = "turn-action-btn";
-  saveSkillBtn.title = "Save as /skill";
-  saveSkillBtn.setAttribute("aria-label", "Save as /skill");
-  saveSkillBtn.innerHTML = SVG.slashSm;
-  saveSkillBtn.addEventListener("click", () => {
-    openDrawerTab("skills");
-    drawerShortcutForm?.classList.remove("hidden");
-    if (userPromptForShortcut) {
-      drawerScPromptInput.value = userPromptForShortcut;
-      drawerScTitleInput.value = userPromptForShortcut.slice(0, 36);
-    }
-    drawerScCmdInput?.focus();
-  });
-
   const openAppBtn = document.createElement("button");
   openAppBtn.type = "button";
   openAppBtn.className = "turn-action-btn";
@@ -2278,7 +2245,7 @@ function createAssistantTurnDOM({
   openAppBtn.innerHTML = SVG.openExtSm;
   openAppBtn.addEventListener("click", () => openInDesktopApp());
 
-  footer.append(copyTurnBtn, retryTurnBtn, saveSkillBtn, openAppBtn);
+  footer.append(copyTurnBtn, retryTurnBtn, openAppBtn);
   container.append(metaRow, thoughtBody, toolsStack, permissionsStack, mdBody, footer);
   messagesListEl.appendChild(container);
   if (typeof updateEmptyState === "function") {
@@ -2527,13 +2494,19 @@ function renderSiteAccessConfirmationCard(refs, gateInfo, retryCallback) {
 }
 
 function handleIncomingAgentEvent(payload = {}) {
-  const { event, requestId, sessionId, update } = payload;
-  if (requestId && state.activeRequestId && requestId !== state.activeRequestId) {
+  const { event, requestId, sessionId, update, tabId } = payload;
+  if (typeof BOUND_TAB_ID === "number" && BOUND_TAB_ID && tabId && Number(tabId) !== BOUND_TAB_ID) {
+    return;
+  }
+  if (requestId && requestId !== state.activeRequestId) {
     return;
   }
 
   if (event === "session_created" && sessionId) {
     state.currentSessionId = sessionId;
+    if (typeof syncTabPanelState === "function") {
+      syncTabPanelState({ sessionId }, true);
+    }
     return;
   }
 
@@ -2628,10 +2601,7 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
     const allShortcuts = [...(state.shortcuts.custom || []), ...(state.shortcuts.builtin || [])];
     const matched = allShortcuts.find((s) => String(s.command || "").toLowerCase() === token);
     if (matched) {
-      if (matched.interactionMode) {
-        state.interactionMode = matched.interactionMode;
-        updateModeUI();
-      }
+      setInteractionMode("agent");
       rawInput = rest ? `${matched.prompt}\n\nAdditional context: ${rest}` : matched.prompt;
     } else {
       const matchedSkill = (state.agySkills || []).find(
@@ -2659,10 +2629,11 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
   if (!retryContext) {
     const attachmentsPreview = [];
     const activeHost = parseHost(state.activeTab?.url || "");
+    const activeTid = state.activeTab?.tabId ?? state.activeTab?.id ?? null;
     if (state.includeActiveTab && state.activeTab && getPolicyForHost(activeHost) !== "block") {
       attachmentsPreview.push({
         kind: "active-tab",
-        tabId: state.activeTab.tabId,
+        tabId: activeTid,
         title: state.activeTab.title || state.activeTab.url,
       });
     }
@@ -2673,7 +2644,7 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
       });
     }
     for (const tid of state.mentionedTabIds) {
-      const t = state.allTabs.find((x) => x.tabId === tid);
+      const t = state.allTabs.find((x) => (x.tabId ?? x.id) === tid);
       if (t) attachmentsPreview.push({ kind: "mentioned-tab", tabId: tid, title: t.title || t.url });
     }
     for (const pEl of pickedPayload) {
@@ -2711,20 +2682,23 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
   state.managedRequestId = requestId;
   updateRunningUI(true);
 
+  setInteractionMode("agent");
   try {
+    const activeTid = BOUND_TAB_ID || state.activeTab?.tabId || state.activeTab?.id || null;
     const res = await sendRuntimeMessage({
       type: "sidepanel:sendPrompt",
       payload: {
         requestId,
+        tabId: activeTid,
         sessionId: state.currentSessionId,
         userText: rawInput,
-        interactionMode: state.interactionMode,
+        interactionMode: "agent",
         permissionMode: state.permissionMode || "auto",
         autoApprovePermissions: state.permissionMode === "full",
         modelId: state.modelId || null,
         thoughtLevel: state.thoughtLevel || "medium",
         includeActiveTab: Boolean(state.includeActiveTab),
-        activeTabId: state.activeTab?.tabId || null,
+        activeTabId: activeTid,
         includeSelection,
         selectionOverride,
         mentionedTabIds: Array.from(state.mentionedTabIds),
@@ -2769,6 +2743,7 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
       finalizeAssistantTurnDOM(currentTurnRefs);
     } else {
       state.currentSessionId = res.sessionId || state.currentSessionId;
+      syncTabPanelState({ sessionId: state.currentSessionId, draftText: "" }, true);
       if (res.title) {
         state.sessionTitle = res.title;
         if (headerTitleEl) headerTitleEl.textContent = res.title;
@@ -2797,52 +2772,28 @@ function startNewChat() {
   if (state.running) return;
   state.currentSessionId = null;
   state.sessionTitle = "New thread";
+  setInteractionMode("agent");
   if (headerTitleEl) headerTitleEl.textContent = "New thread";
   messagesListEl.innerHTML = "";
   updateGreetingByTime();
   updateEmptyState();
   syncComposerTextareaLayout();
   syncSendButtonState();
-  historyDrawer.classList.add("hidden");
+  syncTabPanelState({ sessionId: null, interactionMode: "agent", draftText: promptInput?.value || "" }, true);
+  closeAllSheets();
   closeAllPopovers();
   promptInput.focus();
 }
 
-async function loadChromeSessionIntoView(sessionId) {
-  historyDrawer.classList.add("hidden");
-  closeAllPopovers();
-
-  const res = await sendRuntimeMessage({
-    type: "sidepanel:loadSession",
-    sessionId,
-  });
-  if (!res?.ok || !res.session) {
-    messagesListEl.innerHTML = `<div class="error-bubble">${escapeHtml(
-      res?.error || "Unable to load thread.",
-    )}</div>`;
-    updateEmptyState();
-    return;
-  }
-
-  const sess = res.session;
+function renderSessionRecordIntoView(sess) {
+  if (!sess) return;
   state.currentSessionId = sess.sessionId;
   state.sessionTitle = sess.title || "Thread";
   if (headerTitleEl) headerTitleEl.textContent = state.sessionTitle;
-  if (sess.interactionMode) {
-    state.interactionMode = sess.interactionMode;
-    updateModeUI();
-  }
+  setInteractionMode("agent");
   if (sess.permissionMode && ["auto", "ask", "full"].includes(sess.permissionMode)) {
     state.permissionMode = sess.permissionMode;
     updateApprovalUI();
-    sendRuntimeMessage({
-      type: "sidepanel:setConfig",
-      payload: {
-        sessionId: sess.sessionId,
-        permissionMode: state.permissionMode,
-        autoApprovePermissions: state.permissionMode === "full",
-      },
-    }).catch(() => {});
   }
 
   messagesListEl.innerHTML = "";
@@ -2851,7 +2802,6 @@ async function loadChromeSessionIntoView(sessionId) {
     updateEmptyState();
     return;
   }
-  updateEmptyState();
   let prevUserText = "";
   for (const m of msgs) {
     if (m.role === "user") {
@@ -2869,6 +2819,37 @@ async function loadChromeSessionIntoView(sessionId) {
   }
   updateEmptyState();
   scrollToBottom(true);
+}
+
+async function loadChromeSessionIntoView(sessionId) {
+  closeAllSheets();
+  closeAllPopovers();
+
+  const res = await sendRuntimeMessage({
+    type: "sidepanel:loadSession",
+    sessionId,
+  });
+  if (!res?.ok || !res.session) {
+    messagesListEl.innerHTML = `<div class="error-bubble">${escapeHtml(
+      res?.error || "Unable to load thread.",
+    )}</div>`;
+    updateEmptyState();
+    return;
+  }
+
+  const sess = res.session;
+  renderSessionRecordIntoView(sess);
+  syncTabPanelState({ sessionId: sess.sessionId }, true);
+  if (sess.permissionMode && ["auto", "ask", "full"].includes(sess.permissionMode)) {
+    sendRuntimeMessage({
+      type: "sidepanel:setConfig",
+      payload: {
+        sessionId: sess.sessionId,
+        permissionMode: state.permissionMode,
+        autoApprovePermissions: state.permissionMode === "full",
+      },
+    }).catch(() => {});
+  }
 }
 
 function renderHistoryDrawer() {
@@ -2904,7 +2885,7 @@ function renderHistoryDrawer() {
         </div>
       </div>
       <div class="tonal-card-meta">
-        <span>${escapeHtml(s.interactionMode === "agent" ? "Task" : "Chat")} · ${s.messageCount || 0} ${(s.messageCount || 0) === 1 ? "msg" : "msgs"}</span>
+        <span>${s.messageCount || 0} ${(s.messageCount || 0) === 1 ? "msg" : "msgs"}</span>
         <span>${escapeHtml(when)}</span>
       </div>
     `;
@@ -2928,126 +2909,6 @@ function renderHistoryDrawer() {
       }
     });
     historyListEl.appendChild(card);
-  }
-}
-
-function renderSkillsDrawer() {
-  drawerSkillsListEl.innerHTML = "";
-  const items = [
-    ...(state.shortcuts.custom || []).map((s) => ({ ...s, builtin: false, badge: "Saved" })),
-    ...(state.shortcuts.builtin || []).map((s) => ({
-      ...s,
-      builtin: true,
-      badge: s.interactionMode === "agent" ? "Task" : "Built-in",
-    })),
-  ];
-
-  for (const item of items) {
-    const card = document.createElement("div");
-    card.className = "tonal-list-card";
-    const summaryText = item.description || item.prompt || "";
-    card.innerHTML = `
-      <div class="tonal-card-top">
-        <div class="tonal-card-title"><span class="slash-cmd-code">/${escapeHtml(item.command)}</span> ${escapeHtml(item.title || "")}</div>
-        <div class="tonal-card-actions">
-          <button type="button" class="tonal-btn compact run-sc-btn">Run</button>
-          ${!item.builtin ? `<button type="button" class="chip-dismiss-btn del-sc-btn" title="Delete">${SVG.closeXs}</button>` : ""}
-        </div>
-      </div>
-      <div class="tonal-card-meta">
-        <span>${escapeHtml(summaryText)}</span>
-        <span>${escapeHtml(item.badge)}</span>
-      </div>
-    `;
-    card.querySelector(".run-sc-btn").addEventListener("click", () => {
-      historyDrawer.classList.add("hidden");
-      if (item.interactionMode) {
-        state.interactionMode = item.interactionMode;
-        updateModeUI();
-      }
-      sendPromptNow(item.prompt);
-    });
-    const delBtn = card.querySelector(".del-sc-btn");
-    if (delBtn) {
-      delBtn.addEventListener("click", async () => {
-        const res = await sendRuntimeMessage({
-          type: "sidepanel:deleteShortcut",
-          payload: { id: item.id },
-        });
-        if (res?.custom) {
-          state.shortcuts.custom = res.custom;
-          renderSkillsDrawer();
-        }
-      });
-    }
-    drawerSkillsListEl.appendChild(card);
-  }
-}
-
-function renderSchedulesDrawer() {
-  schedulesListEl.innerHTML = "";
-  if (!Array.isArray(state.schedules) || state.schedules.length === 0) {
-    schedulesListEl.innerHTML = `<p class="sheet-empty">No scheduled tasks yet.</p>`;
-    return;
-  }
-
-  const formatScheduleInterval = (mins) => {
-    const m = Number(mins) || 60;
-    if (m === 1440) return "Daily";
-    if (m === 60) return "Hourly";
-    if (m >= 60 && m % 60 === 0) return `Every ${m / 60}h`;
-    return `Every ${m}m`;
-  };
-
-  for (const task of state.schedules) {
-    const card = document.createElement("div");
-    card.className = "tonal-list-card";
-    const lastInfo = task.lastRunAt
-      ? `Last ${new Date(task.lastRunAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-      : "Pending";
-    card.innerHTML = `
-      <div class="tonal-card-top">
-        <div class="tonal-card-title">${escapeHtml(task.name)}</div>
-        <div class="tonal-card-actions">
-          <button type="button" class="tonal-btn compact run-now-btn">Run</button>
-          ${task.lastSessionId ? '<button type="button" class="text-link-btn view-run-btn">View</button>' : ""}
-          <button type="button" class="chip-dismiss-btn del-sched-btn" aria-label="Delete">${SVG.closeXs}</button>
-        </div>
-      </div>
-      <div class="tonal-card-meta">
-        <span>${escapeHtml(formatScheduleInterval(task.intervalMinutes))} · ${task.interactionMode === "agent" ? "Task" : "Chat"}</span>
-        <span>${escapeHtml(lastInfo)}</span>
-      </div>
-    `;
-    card.querySelector(".run-now-btn").addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = "Running…";
-      try {
-        const res = await sendRuntimeMessage({ type: "sidepanel:runScheduleNow", id: task.id });
-        if (res?.sessionId) {
-          await loadChromeSessionIntoView(res.sessionId);
-        }
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Run";
-      }
-    });
-    const viewBtn = card.querySelector(".view-run-btn");
-    if (viewBtn && task.lastSessionId) {
-      viewBtn.addEventListener("click", () => loadChromeSessionIntoView(task.lastSessionId));
-    }
-    card.querySelector(".del-sched-btn").addEventListener("click", async () => {
-      const res = await sendRuntimeMessage({
-        type: "sidepanel:deleteSchedule",
-        payload: { id: task.id },
-      });
-      if (res?.tasks) {
-        state.schedules = res.tasks;
-        renderSchedulesDrawer();
-      }
-    });
-    schedulesListEl.appendChild(card);
   }
 }
 
@@ -3121,10 +2982,7 @@ function renderSlashPopover(filterText = "") {
         syncSendButtonState();
         promptInput.focus();
       } else {
-        if (item.interactionMode) {
-          state.interactionMode = item.interactionMode;
-          updateModeUI();
-        }
+        setInteractionMode("agent");
         sendPromptNow(item.prompt);
       }
     });
@@ -3163,12 +3021,13 @@ function renderTabsPicker(filterText = "") {
     Boolean(needle) &&
     ("page".includes(needle) || "current".includes(needle) || "active".includes(needle) || "tab".includes(needle));
 
+  const activeTid = state.activeTab?.tabId ?? state.activeTab?.id ?? null;
   const candidates = openBrowserTabs.filter(
     (t) =>
       !needle ||
       (t.title || "").toLowerCase().includes(needle) ||
       (t.url || "").toLowerCase().includes(needle) ||
-      (matchesActiveAlias && (t.tabId === state.activeTab?.tabId || "tab".includes(needle))),
+      (matchesActiveAlias && ((t.tabId ?? t.id) === activeTid || "tab".includes(needle))),
   );
 
   if (!showChromeAllOption && candidates.length === 0) {
@@ -3178,7 +3037,7 @@ function renderTabsPicker(filterText = "") {
 
   if (showChromeAllOption) {
     const targetBatch = openBrowserTabs.slice(0, 6);
-    const allSelected = targetBatch.every((t) => state.mentionedTabIds.has(t.tabId));
+    const allSelected = targetBatch.every((t) => state.mentionedTabIds.has(t.tabId ?? t.id));
     const chromeRow = document.createElement("div");
     chromeRow.className = `popover-item${allSelected ? " selected" : ""}`;
     const bName = state.bridgeStatus?.browserName || "Chrome";
@@ -3195,9 +3054,12 @@ function renderTabsPicker(filterText = "") {
     `;
     chromeRow.addEventListener("click", () => {
       if (allSelected) {
-        for (const t of targetBatch) state.mentionedTabIds.delete(t.tabId);
+        for (const t of targetBatch) state.mentionedTabIds.delete(t.tabId ?? t.id);
       } else {
-        for (const t of targetBatch) state.mentionedTabIds.add(t.tabId);
+        for (const t of targetBatch) {
+          const tid = t.tabId ?? t.id;
+          if (tid !== undefined && tid !== null) state.mentionedTabIds.add(tid);
+        }
       }
       promptInput.value = promptInput.value.replace(/(^|\s)@[^\s]*$/, "$1");
       syncComposerTextareaLayout();
@@ -3210,8 +3072,9 @@ function renderTabsPicker(filterText = "") {
   }
 
   for (const t of candidates) {
-    const isActive = state.activeTab?.tabId === t.tabId;
-    const isSelected = state.mentionedTabIds.has(t.tabId);
+    const tid = t.tabId ?? t.id;
+    const isActive = activeTid !== null && activeTid === tid;
+    const isSelected = state.mentionedTabIds.has(tid);
     const row = document.createElement("div");
     row.className = `popover-item${isSelected ? " selected" : ""}`;
 
@@ -3236,16 +3099,16 @@ function renderTabsPicker(filterText = "") {
     mainDiv.className = "popover-item-main";
     const tabHost = parseHost(t.url || "") || (t.url || "");
     mainDiv.innerHTML = `
-      <div class="popover-item-title">${escapeHtml(t.title || tabHost || `Tab ${t.tabId}`)}${isActive ? '<span class="popover-item-kind">Active</span>' : ""}</div>
+      <div class="popover-item-title">${escapeHtml(t.title || tabHost || `Tab ${tid}`)}${isActive ? '<span class="popover-item-kind">Active</span>' : ""}</div>
       <div class="popover-item-sub">${escapeHtml(tabHost)}</div>
     `;
 
     row.append(iconSlot, mainDiv);
     row.addEventListener("click", () => {
-      if (state.mentionedTabIds.has(t.tabId)) {
-        state.mentionedTabIds.delete(t.tabId);
-      } else {
-        state.mentionedTabIds.add(t.tabId);
+      if (state.mentionedTabIds.has(tid)) {
+        state.mentionedTabIds.delete(tid);
+      } else if (tid !== undefined && tid !== null) {
+        state.mentionedTabIds.add(tid);
       }
       promptInput.value = promptInput.value.replace(/(^|\s)@[^\s]*$/, "$1");
       syncComposerTextareaLayout();
@@ -3268,7 +3131,7 @@ async function toggleElementPickerFromUI() {
   }
   const res = await sendRuntimeMessage({
     type: "sidepanel:startElementPicker",
-    payload: { tabId: state.activeTab?.tabId || null },
+    payload: { tabId: state.activeTab?.tabId ?? state.activeTab?.id ?? null },
   });
   if (res?.ok && res.picker) {
     renderPickerUI(res.picker);
@@ -3288,7 +3151,7 @@ async function startWorkflowRecordingFromUI() {
   historyDrawer.classList.add("hidden");
   const res = await sendRuntimeMessage({
     type: "sidepanel:startRecording",
-    payload: { tabId: state.activeTab?.tabId || null },
+    payload: { tabId: state.activeTab?.tabId ?? state.activeTab?.id ?? null },
   });
   if (res?.ok && res.recording) {
     renderRecordingUI(res.recording);
@@ -3326,22 +3189,45 @@ async function reconnectNativeBridge() {
   renderBridgeStatus(status);
 }
 
-function openDrawerTab(tabName = "chats") {
+function openDrawerTab() {
   closeAllPopovers();
+  closeAllSheets();
   historyDrawer.classList.remove("hidden");
-  drawerPanelChats.classList.toggle("hidden", tabName !== "chats");
-  drawerPanelSkills.classList.toggle("hidden", tabName !== "skills");
-  drawerPanelSchedules.classList.toggle("hidden", tabName !== "schedules");
-  drawerPanelActivity.classList.toggle("hidden", tabName !== "activity");
+  renderHistoryDrawer();
+}
 
-  for (const btn of drawerTabsGroup.querySelectorAll(".seg-btn")) {
-    btn.classList.toggle("active", btn.dataset.drawerTab === tabName);
+let settingsSavedTimer = null;
+function flashSettingsSaved(label = "Saved") {
+  if (!settingsSavedStatusEl) return;
+  settingsSavedStatusEl.textContent = label;
+  settingsSavedStatusEl.classList.add("visible");
+  if (settingsSavedTimer) clearTimeout(settingsSavedTimer);
+  settingsSavedTimer = setTimeout(() => {
+    settingsSavedStatusEl.classList.remove("visible");
+  }, 1500);
+}
+
+async function autoSaveTextSettings() {
+  const cwd = settingsCwdInput ? settingsCwdInput.value.trim() : state.settings.cwd || "";
+  const customInstructions = settingsInstructionsInput
+    ? settingsInstructionsInput.value
+    : state.settings.customInstructions || "";
+  if (cwd === (state.settings.cwd || "") && customInstructions === (state.settings.customInstructions || "")) {
+    return;
   }
-
-  if (tabName === "chats") renderHistoryDrawer();
-  else if (tabName === "skills") renderSkillsDrawer();
-  else if (tabName === "schedules") renderSchedulesDrawer();
-  else if (tabName === "activity") renderActivityStreamUI();
+  const res = await sendRuntimeMessage({
+    type: "sidepanel:saveSettings",
+    settings: {
+      cwd,
+      customInstructions,
+      theme: state.settings.theme,
+    },
+  });
+  if (res?.settings) {
+    state.settings = { ...state.settings, ...res.settings };
+    updateWorkspaceBadgeUI();
+    flashSettingsSaved();
+  }
 }
 
 // Global & Popover Dismiss Listeners
@@ -3349,9 +3235,7 @@ document.addEventListener("click", (e) => {
   if (
     !e.target.closest(".glass-popover") &&
     !e.target.closest("#model-menu-btn") &&
-    !e.target.closest("#settings-btn") &&
-    !e.target.closest("#add-menu-btn") &&
-    !e.target.closest("#inspect-active-tab-btn")
+    !e.target.closest("#add-menu-btn")
   ) {
     closeAllPopovers();
   }
@@ -3373,10 +3257,17 @@ settingsBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   const willOpen = settingsPopover.classList.contains("hidden");
   closeAllPopovers();
+  closeAllSheets();
   if (willOpen) {
     renderSettingsPopover();
+    updateApprovalUI();
     settingsPopover.classList.remove("hidden");
   }
+});
+
+closeSettingsBtn?.addEventListener("click", () => {
+  autoSaveTextSettings().catch(() => {});
+  settingsPopover.classList.add("hidden");
 });
 
 sitePolicySegmentedEl.addEventListener("click", async (e) => {
@@ -3394,6 +3285,7 @@ sitePolicySegmentedEl.addEventListener("click", async (e) => {
     renderSettingsPopover();
     syncSharedPageChipUI();
     refreshLiveSelectionFromActiveTab();
+    flashSettingsSaved();
   }
 });
 
@@ -3424,22 +3316,46 @@ themeSegmentedEl.addEventListener("click", (e) => {
     type: "sidepanel:saveSettings",
     settings: { theme: state.settings.theme },
   });
+  flashSettingsSaved();
 });
 
-saveSettingsBtn.addEventListener("click", async () => {
+settingsApprovalSegmentedEl?.addEventListener("click", (e) => {
+  const btn = e.target.closest(".seg-btn");
+  if (!btn || !btn.dataset.perm) return;
+  applyPermissionModeChange(btn.dataset.perm);
+  flashSettingsSaved();
+});
+
+settingsInlinePopupToggle?.addEventListener("change", async () => {
+  const enabled = Boolean(settingsInlinePopupToggle.checked);
+  settingsInlinePopupToggle.setAttribute("aria-checked", enabled ? "true" : "false");
+  state.settings.inlineSelectionPopup = enabled;
   const res = await sendRuntimeMessage({
     type: "sidepanel:saveSettings",
-    settings: {
-      cwd: settingsCwdInput.value.trim(),
-      customInstructions: settingsInstructionsInput.value,
-      theme: state.settings.theme,
-    },
-  });
+    settings: { inlineSelectionPopup: enabled },
+  }).catch(() => null);
   if (res?.settings) {
-    state.settings = res.settings;
-    updateWorkspaceBadgeUI();
+    state.settings = { ...state.settings, ...res.settings };
   }
-  closeAllPopovers();
+  flashSettingsSaved();
+});
+
+settingsCwdInput?.addEventListener("blur", () => {
+  autoSaveTextSettings().catch(() => {});
+});
+settingsCwdInput?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    settingsCwdInput.blur();
+  }
+});
+settingsInstructionsInput?.addEventListener("blur", () => {
+  autoSaveTextSettings().catch(() => {});
+});
+
+saveSettingsBtn?.addEventListener("click", async () => {
+  await autoSaveTextSettings();
+  settingsPopover.classList.add("hidden");
 });
 
 if (thoughtLevelSegmentedEl) {
@@ -3473,207 +3389,44 @@ permissionSegmentedEl?.addEventListener("click", (e) => {
   applyPermissionModeChange(btn.dataset.perm);
 });
 
-if (approvalCycleBtn) {
-  approvalCycleBtn.addEventListener("click", () => {
-    const order = ["auto", "ask", "full"];
-    const idx = order.indexOf(state.permissionMode);
-    applyPermissionModeChange(order[(idx + 1) % order.length]);
-  });
-}
-
-bridgeStatusPill.addEventListener("click", () => {
+bridgeStatusPill?.addEventListener("click", () => {
   if (!state.bridgeStatus?.nativeConnected) {
     reconnectNativeBridge();
-  } else {
-    openDrawerTab("activity");
   }
 });
 
-bridgeStatusBtn.addEventListener("click", reconnectNativeBridge);
-bannerReconnectBtn.addEventListener("click", reconnectNativeBridge);
+bridgeStatusBtn?.addEventListener("click", reconnectNativeBridge);
+bannerReconnectBtn?.addEventListener("click", reconnectNativeBridge);
+settingsReconnectBtn?.addEventListener("click", reconnectNativeBridge);
 
-headerOpenAppBtn.addEventListener("click", () => openInDesktopApp());
-openDesktopBtn.addEventListener("click", () => openInDesktopApp());
-newChatBtn.addEventListener("click", startNewChat);
+headerOpenAppBtn?.addEventListener("click", () => openInDesktopApp());
+openDesktopBtn?.addEventListener("click", () => openInDesktopApp());
+settingsOpenAppBtn?.addEventListener("click", () => openInDesktopApp());
+newChatBtn?.addEventListener("click", startNewChat);
+drawerNewChatBtn?.addEventListener("click", startNewChat);
 
-// Browser Activity & Recording Controls
-toggleActivityStreamBtn.addEventListener("click", () => {
-  inlineActivityDrawer.classList.toggle("hidden");
-  renderActivityStreamUI();
-});
-
-const clearActivityHandler = async () => {
-  await sendRuntimeMessage({ type: "sidepanel:clearActivity" });
-  state.activityLog = [];
-  renderActivityStreamUI();
-};
-clearInlineActivityBtn.addEventListener("click", clearActivityHandler);
-drawerClearActivityBtn.addEventListener("click", clearActivityHandler);
-
-detachAllBtn.addEventListener("click", async () => {
-  const status = await sendRuntimeMessage({
-    type: "sidepanel:finishAll",
-    closeScratchTabs: false,
-  });
-  renderBridgeStatus(status);
-});
-
-if (closeAgentTabsBtn) {
-  closeAgentTabsBtn.addEventListener("click", async () => {
-    const status = await sendRuntimeMessage({ type: "sidepanel:closeAgentTabs" });
-    renderBridgeStatus(status);
-    refreshTabsList().catch(() => {});
-  });
-}
-
-stopRecordingBtn.addEventListener("click", async () => {
-  const res = await sendRuntimeMessage({
-    type: "sidepanel:stopRecording",
-    payload: { cancel: false },
-  });
-  renderRecordingUI(res?.recording);
-  if (res?.shortcutDraft) {
-    openDrawerTab("skills");
-    drawerShortcutForm?.classList.remove("hidden");
-    drawerScCmdInput.value = res.shortcutDraft.command || "recorded-flow";
-    drawerScTitleInput.value = res.shortcutDraft.title || "Recorded workflow";
-    drawerScPromptInput.value = res.shortcutDraft.prompt || "";
-    state.drawerScMode = "agent";
-    for (const b of drawerScModeGroup.querySelectorAll(".seg-btn")) {
-      b.classList.toggle("active", b.dataset.scMode === "agent");
-    }
-  }
-});
-
-cancelRecordingBtn.addEventListener("click", async () => {
-  const res = await sendRuntimeMessage({
-    type: "sidepanel:stopRecording",
-    payload: { cancel: true },
-  });
-  renderRecordingUI(res?.recording);
-});
-
-cancelElementPickerBtn.addEventListener("click", async () => {
+cancelElementPickerBtn?.addEventListener("click", async () => {
   const res = await sendRuntimeMessage({ type: "sidepanel:cancelElementPicker" });
   renderPickerUI(res?.picker || { active: false, tabId: null });
 });
 
-// Drawer Events
+// Threads Drawer Events
 historyBtn.addEventListener("click", () => {
   if (!historyDrawer.classList.contains("hidden")) {
     historyDrawer.classList.add("hidden");
   } else {
-    openDrawerTab("chats");
+    openDrawerTab();
   }
 });
 
-closeHistoryBtn.addEventListener("click", () => historyDrawer.classList.add("hidden"));
+closeHistoryBtn?.addEventListener("click", () => historyDrawer.classList.add("hidden"));
 
-drawerTabsGroup.addEventListener("click", (e) => {
-  const btn = e.target.closest(".seg-btn");
-  if (!btn || !btn.dataset.drawerTab) return;
-  openDrawerTab(btn.dataset.drawerTab);
-});
-
-historySearchInput.addEventListener("input", () => {
+historySearchInput?.addEventListener("input", () => {
   state.historyFilter = historySearchInput.value;
   renderHistoryDrawer();
 });
 
-drawerRecordBtn.addEventListener("click", startWorkflowRecordingFromUI);
-
-drawerNewSkillBtn?.addEventListener("click", () => {
-  if (!drawerShortcutForm) return;
-  const willShow = drawerShortcutForm.classList.contains("hidden");
-  drawerShortcutForm.classList.toggle("hidden", !willShow);
-  if (willShow) drawerScCmdInput?.focus();
-});
-
-drawerNewSchedBtn?.addEventListener("click", () => {
-  if (!scheduleForm) return;
-  const willShow = scheduleForm.classList.contains("hidden");
-  scheduleForm.classList.toggle("hidden", !willShow);
-  if (willShow) document.getElementById("sched-name")?.focus();
-});
-
-drawerScModeGroup.addEventListener("click", (e) => {
-  const btn = e.target.closest(".seg-btn");
-  if (!btn) return;
-  state.drawerScMode = btn.dataset.scMode || "agent";
-  for (const el of drawerScModeGroup.querySelectorAll(".seg-btn")) {
-    el.classList.toggle("active", el === btn);
-  }
-});
-
-drawerSaveScBtn.addEventListener("click", async () => {
-  const command = drawerScCmdInput.value.trim();
-  const title = drawerScTitleInput.value.trim();
-  const prompt = drawerScPromptInput.value.trim();
-  if (!command || !prompt) return;
-  const res = await sendRuntimeMessage({
-    type: "sidepanel:saveShortcut",
-    payload: { command, title, prompt, interactionMode: state.drawerScMode },
-  });
-  if (res?.custom) {
-    state.shortcuts.custom = res.custom;
-    drawerScCmdInput.value = "";
-    drawerScTitleInput.value = "";
-    drawerScPromptInput.value = "";
-    drawerShortcutForm?.classList.add("hidden");
-    renderSkillsDrawer();
-  }
-});
-
-schedulesBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  openDrawerTab("schedules");
-});
-
-schedIntervalGroup.addEventListener("click", (e) => {
-  const btn = e.target.closest(".seg-btn");
-  if (!btn) return;
-  state.schedInterval = Number(btn.dataset.interval) || 60;
-  for (const el of schedIntervalGroup.querySelectorAll(".seg-btn")) {
-    el.classList.toggle("active", el === btn);
-  }
-});
-
-schedModeGroup.addEventListener("click", (e) => {
-  const btn = e.target.closest(".seg-btn");
-  if (!btn) return;
-  state.schedMode = btn.dataset.schedMode || "chat";
-  for (const el of schedModeGroup.querySelectorAll(".seg-btn")) {
-    el.classList.toggle("active", el === btn);
-  }
-});
-
-scheduleForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const name = document.getElementById("sched-name").value.trim();
-  const targetUrl = document.getElementById("sched-url").value.trim();
-  const prompt = document.getElementById("sched-prompt").value.trim();
-  if (!name || !prompt) return;
-
-  const res = await sendRuntimeMessage({
-    type: "sidepanel:saveSchedule",
-    payload: {
-      name,
-      targetUrl,
-      prompt,
-      intervalMinutes: state.schedInterval,
-      interactionMode: state.schedMode,
-      enabled: true,
-    },
-  });
-  if (res?.tasks) {
-    state.schedules = res.tasks;
-    scheduleForm.reset();
-    scheduleForm.classList.add("hidden");
-    renderSchedulesDrawer();
-  }
-});
-
-// Active Page Preview & Workflow Chips
+// Active Page Preview & Starter Prompts
 inspectActiveTabBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   if (!pagePreviewPopover.classList.contains("hidden")) {
@@ -3686,12 +3439,13 @@ inspectActiveTabBtn.addEventListener("click", (e) => {
 popoverWorkspaceRowEl?.addEventListener("click", (e) => {
   e.stopPropagation();
   closeAllPopovers();
+  closeAllSheets();
   renderSettingsPopover();
   settingsPopover.classList.remove("hidden");
-  settingsCwdInput.focus();
+  settingsCwdInput?.focus();
 });
 
-closePagePreviewBtn.addEventListener("click", () => pagePreviewPopover.classList.add("hidden"));
+closePagePreviewBtn?.addEventListener("click", () => pagePreviewPopover.classList.add("hidden"));
 
 if (quickGridEl) {
   quickGridEl.addEventListener("click", (e) => {
@@ -3709,10 +3463,7 @@ if (quickGridEl) {
     const all = [...(state.shortcuts.custom || []), ...(state.shortcuts.builtin || [])];
     const found = all.find((s) => s.command === scName);
     if (found) {
-      if (found.interactionMode) {
-        state.interactionMode = found.interactionMode;
-        updateModeUI();
-      }
+      setInteractionMode("agent");
       sendPromptNow(found.prompt);
     } else if (pill.dataset.prompt) {
       sendPromptNow(pill.dataset.prompt);
@@ -3759,31 +3510,27 @@ messagesListEl.addEventListener("click", async (e) => {
   }
 });
 
-// Composer Mode, Attachments, Drag & Drop, Paste, & Voice
-modeSwitchGroup.addEventListener("click", (e) => {
-  const btn = e.target.closest(".mode-pill-opt");
-  if (!btn || !btn.dataset.mode) return;
-  state.interactionMode = btn.dataset.mode === "agent" ? "agent" : "chat";
-  updateModeUI();
-  promptInput.focus();
-});
-
+// Composer Attachments, Drag & Drop, & Paste
 unshareActiveTabBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   state.includeActiveTab = false;
   state.liveSelection = "";
+  hasLiveContentSelection = false;
   syncSharedPageChipUI();
   syncSelectionChipUI();
+  syncTabPanelState({ includeActiveTab: false }, true);
 });
 
 reshareActiveTabBtn.addEventListener("click", () => {
   state.includeActiveTab = true;
   syncSharedPageChipUI();
   refreshLiveSelectionFromActiveTab();
+  syncTabPanelState({ includeActiveTab: true }, true);
 });
 
 dismissSelectionBtn.addEventListener("click", () => {
   state.dismissedSelectionText = state.liveSelection;
+  hasLiveContentSelection = false;
   syncSelectionChipUI();
 });
 
@@ -3889,22 +3636,11 @@ screenshotBtn.addEventListener("click", async (e) => {
   }
 });
 
-menuRecordBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  startWorkflowRecordingFromUI();
-});
-
-menuShortcutsBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  closeAllPopovers();
-  renderSlashPopover("");
-  slashPopover.classList.remove("hidden");
-});
-
-groupMentionedBtn.addEventListener("click", async () => {
+groupMentionedBtn?.addEventListener("click", async () => {
   const ids = Array.from(state.mentionedTabIds);
-  if (state.activeTab?.tabId && !ids.includes(state.activeTab.tabId)) {
-    ids.unshift(state.activeTab.tabId);
+  const activeTid = state.activeTab?.tabId ?? state.activeTab?.id ?? null;
+  if (activeTid && !ids.includes(activeTid)) {
+    ids.unshift(activeTid);
   }
   if (ids.length === 0) return;
   await sendRuntimeMessage({
@@ -3918,83 +3654,6 @@ groupMentionedBtn.addEventListener("click", async () => {
   closeAllPopovers();
 });
 
-openSaveShortcutBtn.addEventListener("click", () => {
-  const hidden = saveShortcutBox.classList.contains("hidden");
-  saveShortcutBox.classList.toggle("hidden", !hidden);
-  if (hidden && promptInput.value.trim()) {
-    document.getElementById("custom-sc-prompt").value = promptInput.value.trim();
-  }
-});
-
-customScModeGroup.addEventListener("click", (e) => {
-  const btn = e.target.closest(".seg-btn");
-  if (!btn) return;
-  state.customScMode = btn.dataset.scMode || "chat";
-  for (const el of customScModeGroup.querySelectorAll(".seg-btn")) {
-    el.classList.toggle("active", el === btn);
-  }
-});
-
-saveCustomScBtn.addEventListener("click", async () => {
-  const command = document.getElementById("custom-sc-cmd").value.trim();
-  const title = document.getElementById("custom-sc-title").value.trim();
-  const prompt = document.getElementById("custom-sc-prompt").value.trim();
-  if (!command || !prompt) return;
-  const res = await sendRuntimeMessage({
-    type: "sidepanel:saveShortcut",
-    payload: { command, title, prompt, interactionMode: state.customScMode },
-  });
-  if (res?.custom) {
-    state.shortcuts.custom = res.custom;
-    saveShortcutBox.classList.add("hidden");
-    document.getElementById("custom-sc-cmd").value = "";
-    document.getElementById("custom-sc-title").value = "";
-    document.getElementById("custom-sc-prompt").value = "";
-    renderSlashPopover("");
-  }
-});
-
-// Voice Dictation (Web Speech API)
-const SpeechRecCtor = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
-if (!SpeechRecCtor) {
-  voiceBtn?.addEventListener("click", () => {
-    showComposerNotice("Voice dictation is unavailable in this browser context.");
-  });
-} else {
-  voiceBtn.addEventListener("click", () => {
-    if (isListeningVoice && speechRecognition) {
-      speechRecognition.stop();
-      return;
-    }
-    try {
-      speechRecognition = new SpeechRecCtor();
-      speechRecognition.continuous = false;
-      speechRecognition.interimResults = false;
-      speechRecognition.onstart = () => {
-        isListeningVoice = true;
-        voiceBtn.classList.add("listening");
-      };
-      speechRecognition.onresult = (ev) => {
-        const transcript = ev.results?.[0]?.[0]?.transcript || "";
-        if (transcript) {
-          promptInput.value = `${promptInput.value}${promptInput.value ? " " : ""}${transcript.trim()}`;
-          promptInput.dispatchEvent(new Event("input"));
-          promptInput.focus();
-        }
-      };
-      speechRecognition.onend = () => {
-        isListeningVoice = false;
-        voiceBtn.classList.remove("listening");
-      };
-      speechRecognition.onerror = () => {
-        isListeningVoice = false;
-        voiceBtn.classList.remove("listening");
-      };
-      speechRecognition.start();
-    } catch {}
-  });
-}
-
 promptInput.addEventListener("focus", () => {
   refreshLiveSelectionFromActiveTab();
 });
@@ -4002,16 +3661,17 @@ promptInput.addEventListener("focus", () => {
 promptInput.addEventListener("input", () => {
   syncComposerTextareaLayout();
   syncSendButtonState();
+  syncTabPanelState({ draftText: promptInput.value }, false);
 
   const val = promptInput.value;
-  if (/^\/[^\s]*$/.test(val)) {
+  if (slashPopover && /^\/[^\s]*$/.test(val)) {
     addMenuPopover.classList.add("hidden");
     tabsPopover.classList.add("hidden");
     slashPopover.classList.remove("hidden");
     renderSlashPopover(val);
     return;
   }
-  slashPopover.classList.add("hidden");
+  slashPopover?.classList.add("hidden");
 
   const atMatch = /(?:^|\s)@([^\s]*)$/.exec(val);
   if (atMatch) {
@@ -4036,11 +3696,11 @@ promptInput.addEventListener("input", () => {
 });
 
 promptInput.addEventListener("keydown", (e) => {
-  const slashOpen = !slashPopover.classList.contains("hidden");
-  const tabsOpen = !tabsPopover.classList.contains("hidden");
+  const slashOpen = Boolean(slashPopover && !slashPopover.classList.contains("hidden"));
+  const tabsOpen = Boolean(tabsPopover && !tabsPopover.classList.contains("hidden"));
   if ((slashOpen || tabsOpen) && !e.isComposing) {
     const activeList = slashOpen ? slashListEl : tabsPickerListEl;
-    const rows = activeList.querySelectorAll(".popover-item");
+    const rows = activeList ? activeList.querySelectorAll(".popover-item") : [];
     if (rows.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -4071,7 +3731,11 @@ promptInput.addEventListener("keydown", (e) => {
         renderPickerUI(res?.picker || { active: false, tabId: null });
       });
     }
+    if (settingsPopover && !settingsPopover.classList.contains("hidden")) {
+      autoSaveTextSettings().catch(() => {});
+    }
     closeAllPopovers();
+    closeAllSheets();
     return;
   }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -4122,7 +3786,16 @@ function applyTurnEnded(msg = {}) {
 }
 
 function restoreActiveTurnFromInit(init = {}) {
-  const activeTurns = Array.isArray(init.activeTurns) ? init.activeTurns : [];
+  const rawActiveTurns = Array.isArray(init.activeTurns) ? init.activeTurns : [];
+  const activeTurns =
+    typeof BOUND_TAB_ID === "number" && BOUND_TAB_ID
+      ? rawActiveTurns.filter(
+          (t) =>
+            !t.tabId ||
+            Number(t.tabId) === BOUND_TAB_ID ||
+            (state.currentSessionId && t.sessionId === state.currentSessionId),
+        )
+      : rawActiveTurns;
   if (!state.running && activeTurns.length > 0) {
     const matchingTurn = state.currentSessionId
       ? activeTurns.find((t) => t.sessionId === state.currentSessionId)
@@ -4143,9 +3816,9 @@ function restoreActiveTurnFromInit(init = {}) {
           appendUserMessageDOM(matchingTurn.userText, []);
         }
         const turnRefs = createAssistantTurnDOM({
-          thoughts: matchingTurn.thoughts || "",
-          toolCalls: matchingTurn.toolCalls || [],
-          text: matchingTurn.text || "",
+          thoughts: matchingTurn.thoughts || matchingTurn.assistantMsg?.thoughts || "",
+          toolCalls: matchingTurn.toolCalls || matchingTurn.assistantMsg?.toolCalls || [],
+          text: matchingTurn.text || matchingTurn.assistantMsg?.text || "",
           userPromptForShortcut: matchingTurn.userText || "",
           streaming: true,
         });
@@ -4179,13 +3852,47 @@ function syncFromInitSnapshot(init) {
   }
   state.activityLog = init.activityLog || [];
   state.bridgeStatus = init.bridgeStatus || state.bridgeStatus;
+
+  setInteractionMode("agent");
+  if (init.tabState && typeof init.tabState === "object") {
+    if (typeof init.tabState.includeActiveTab === "boolean") {
+      state.includeActiveTab = init.tabState.includeActiveTab;
+    }
+    if (promptInput && !promptInput.value && typeof init.tabState.draftText === "string" && init.tabState.draftText) {
+      promptInput.value = init.tabState.draftText;
+      syncComposerTextareaLayout();
+      syncSendButtonState();
+    }
+  }
+
+  if (init.boundSession && messagesListEl.children.length === 0 && !state.running) {
+    const activeReqForBound = (init.activeTurns || []).find(
+      (t) => t.sessionId && t.sessionId === init.boundSession.sessionId,
+    );
+    if (!activeReqForBound) {
+      renderSessionRecordIntoView(init.boundSession);
+    } else {
+      const priorMsgs = Array.isArray(init.boundSession.messages)
+        ? init.boundSession.messages.slice(0, -1)
+        : [];
+      renderSessionRecordIntoView({ ...init.boundSession, messages: priorMsgs });
+    }
+  }
+
   applyTheme(state.settings.theme);
   updateWorkspaceBadgeUI();
   updateApprovalUI();
-  renderActivityStreamUI();
-  renderRecordingUI(init.recording);
   renderPickerUI(init.picker);
   updateActiveTabBar(init.tabs || [], init.bridgeStatus?.lastFocusedWindowId || null);
+  if (typeof init.initialSelection === "string" && init.initialSelection.trim()) {
+    const activeHost = parseHost(state.activeTab?.url || "");
+    if (!activeHost || getPolicyForHost(activeHost) !== "block") {
+      state.dismissedSelectionText = "";
+      state.liveSelection = init.initialSelection.trim();
+      hasLiveContentSelection = true;
+      syncSelectionChipUI();
+    }
+  }
   populateAgentCatalog(init.agentStatus);
   renderBridgeStatus(init.bridgeStatus);
   restoreActiveTurnFromInit(init);
@@ -4210,11 +3917,6 @@ function handleLivePortMessage(msg) {
   } else if (msg.type === "sidepanel:sessionsUpdated") {
     state.sessions = msg.sessions || [];
     if (!historyDrawer.classList.contains("hidden")) renderHistoryDrawer();
-  } else if (msg.type === "sidepanel:schedulesUpdated") {
-    state.schedules = msg.tasks || [];
-    if (!historyDrawer.classList.contains("hidden") && !drawerPanelSchedules.classList.contains("hidden")) {
-      renderSchedulesDrawer();
-    }
   } else if (msg.type === "sidepanel:sitePermissionsUpdated") {
     state.sitePermissions = msg.permissions || {};
     syncSharedPageChipUI();
@@ -4224,17 +3926,16 @@ function handleLivePortMessage(msg) {
     state.settings = { ...state.settings, ...(msg.settings || {}) };
     applyTheme(state.settings.theme);
     updateWorkspaceBadgeUI();
-  } else if (msg.type === "sidepanel:browserActivity") {
-    state.activityLog = msg.activityLog || [];
-    renderActivityStreamUI();
-  } else if (msg.type === "sidepanel:browserActivityCleared") {
-    state.activityLog = [];
-    renderActivityStreamUI();
-  } else if (msg.type === "sidepanel:recordingUpdated") {
-    renderRecordingUI(msg.recording);
+    if (settingsInlinePopupToggle) {
+      const enabled = state.settings.inlineSelectionPopup !== false;
+      settingsInlinePopupToggle.checked = enabled;
+      settingsInlinePopupToggle.setAttribute("aria-checked", enabled ? "true" : "false");
+    }
   } else if (msg.type === "sidepanel:pickerState") {
+    if (BOUND_TAB_ID && msg.tabId && Number(msg.tabId) !== BOUND_TAB_ID) return;
     renderPickerUI(msg.picker);
   } else if (msg.type === "sidepanel:elementPicked") {
+    if (BOUND_TAB_ID && msg.tabId && Number(msg.tabId) !== BOUND_TAB_ID) return;
     renderPickerUI(msg.picker || { active: false, tabId: null });
     if (msg.element && state.pickedElements.length < 8) {
       state.pickedElements.push({
@@ -4245,11 +3946,38 @@ function handleLivePortMessage(msg) {
       syncSendButtonState();
       promptInput.focus();
     }
+  } else if (msg.type === "sidepanel:selectionChanged") {
+    if (BOUND_TAB_ID && msg.tabId && Number(msg.tabId) !== BOUND_TAB_ID) return;
+    const activeHost = parseHost(state.activeTab?.url || "");
+    if (activeHost && getPolicyForHost(activeHost) === "block") {
+      state.liveSelection = "";
+      hasLiveContentSelection = false;
+      syncSelectionChipUI();
+      return;
+    }
+    if (msg.clearedByInline) {
+      state.liveSelection = "";
+      state.dismissedSelectionText = "";
+      hasLiveContentSelection = false;
+      syncSelectionChipUI();
+    } else if (typeof msg.text === "string" && msg.text.trim()) {
+      state.dismissedSelectionText = "";
+      state.liveSelection = msg.text.trim();
+      hasLiveContentSelection = true;
+      syncSelectionChipUI();
+    }
+  } else if (msg.type === "sidepanel:loadSessionFromInline") {
+    if (BOUND_TAB_ID && msg.tabId && Number(msg.tabId) !== BOUND_TAB_ID) return;
+    if (msg.sessionId) {
+      loadChromeSessionIntoView(msg.sessionId).catch(() => {});
+    }
   } else if (msg.type === "sidepanel:quoteSelection" && msg.selectionText) {
+    if (BOUND_TAB_ID && msg.tabId && Number(msg.tabId) !== BOUND_TAB_ID) return;
     const activeHost = parseHost(state.activeTab?.url || "");
     if (activeHost && getPolicyForHost(activeHost) === "block") return;
     state.dismissedSelectionText = "";
     state.liveSelection = String(msg.selectionText).trim();
+    hasLiveContentSelection = true;
     syncSelectionChipUI();
     promptInput.focus();
   }
@@ -4258,7 +3986,8 @@ function handleLivePortMessage(msg) {
 function connectLivePort() {
   if (!hasExtensionRuntime || !chrome.runtime?.connect || livePort) return;
   try {
-    const port = chrome.runtime.connect({ name: "ag-sidepanel" });
+    const portName = BOUND_TAB_ID ? `ag-sidepanel:${BOUND_TAB_ID}` : "ag-sidepanel";
+    const port = chrome.runtime.connect({ name: portName });
     livePort = port;
     port.onMessage.addListener(handleLivePortMessage);
     port.onDisconnect.addListener(() => {
@@ -4270,7 +3999,7 @@ function connectLivePort() {
         reconnectPortTimer = null;
         connectLivePort();
         try {
-          const init = await sendRuntimeMessage({ type: "sidepanel:init" });
+          const init = await sendRuntimeMessage({ type: "sidepanel:init", tabId: BOUND_TAB_ID });
           if (init?.ok) {
             reconnectBackoffMs = 1000;
             syncFromInitSnapshot(init);
@@ -4284,7 +4013,7 @@ function connectLivePort() {
 connectLivePort();
 
 (async function bootstrap() {
-  applyTheme("system");
+  applyTheme("light");
   updateGreetingByTime();
   updateEmptyState();
   updateModeUI();
@@ -4294,7 +4023,7 @@ connectLivePort();
   syncSendButtonState();
   if (!hasExtensionRuntime) return;
   try {
-    const init = await sendRuntimeMessage({ type: "sidepanel:init" });
+    const init = await sendRuntimeMessage({ type: "sidepanel:init", tabId: BOUND_TAB_ID });
     if (init?.ok) {
       reconnectBackoffMs = 1000;
       syncFromInitSnapshot(init);
