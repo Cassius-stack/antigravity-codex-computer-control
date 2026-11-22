@@ -2430,6 +2430,85 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
   assert.match(popupCss, /\.ambient-glow\s*\{[^}]*background:\s*var\(--glow-bg\)/, "popup.css must enable .ambient-glow radial background");
   assert.doesNotMatch(popupCss, /\.ambient-glow\s*\{[^}]*display:\s*none/, "popup.css must not hide .ambient-glow with display: none");
 
+  // Strict Borderless / Shadow-Only Anti-Vibecode assertions (zero #active-tab-chip pill bg, zero 0 0 0 1px rings, zero card boxes/stat pills)
+  assert.ok(!/0\s+0\s+0\s+(?:0?\.\d+|[1-9](?:\.\d+)?)px/.test(sidepanelCss), "sidepanel.css must have zero 0 0 0 1px fake-border outline rings");
+  assert.ok(!/0\s+0\s+0\s+(?:0?\.\d+|[1-9](?:\.\d+)?)px/.test(popupCss), "popup.css must have zero 0 0 0 1px fake-border outline rings");
+  assert.ok(!/inset\s+0\s+1px\s+0/.test(sidepanelCss), "sidepanel.css must have zero inset 0 1px 0 specular hairline strokes");
+  assert.ok(!/inset\s+0\s+1px\s+0/.test(popupCss), "popup.css must have zero inset 0 1px 0 specular hairline strokes");
+  assert.ok(!sidepanelHtml.includes('class="settings-card"'), "sidepanel.html Settings & Page Context must use open canvas without .settings-card boxes");
+  assert.ok(!sidepanelJs.includes("preview-stat-pill") && !sidepanelCss.includes("preview-stat-pill"), "Page Context must use plain inline stats instead of .preview-stat-pill capsules");
+  assert.ok(!popupCss.includes("--text-primary"), "popup.css must use defined --text / --text-strong tokens instead of undefined --text-primary");
+  assert.match(
+    sidepanelCss,
+    /\.shared-page-chip,\s*\.selection-quote-chip,\s*\.removable-chip,\s*\.reshare-page-chip\s*\{[\s\S]*?background:\s*transparent[\s\S]*?border:\s*none[\s\S]*?box-shadow:\s*none/,
+    "#active-tab-chip and #selection-chip must be pure transparent borderless text without pill fill or shadow",
+  );
+  assert.match(
+    sidepanelCss,
+    /\.shared-page-policy-dot\s*\{\s*display:\s*none\s*!important;/,
+    "#active-tab-policy-dot orange pill dot must be hidden in favor of quiet text",
+  );
+  assert.match(
+    sidepanelCss,
+    /\.composer-pill-card\s*\{[\s\S]*?border:\s*none;[\s\S]*?box-shadow:\s*var\(--shadow-composer\)/,
+    ".composer-pill-card must use borderless shadow-only elevation",
+  );
+  assert.match(
+    sidepanelCss,
+    /\.glass-popover\s*\{[\s\S]*?border:\s*none;[\s\S]*?box-shadow:\s*var\(--shadow-popover\)/,
+    ".glass-popover must use borderless shadow-only elevation",
+  );
+  assert.match(
+    sidepanelCss,
+    /\.segmented-control\s*\{[\s\S]*?background:\s*transparent;[\s\S]*?border:\s*none;/,
+    ".segmented-control must drop gray pill troughs for borderless inline text-selectors",
+  );
+  assert.match(
+    sidepanelCss,
+    /\.companion-pill\.offline\s*\{[\s\S]*?background:\s*transparent;[\s\S]*?box-shadow:\s*none;/,
+    "Offline #bridge-status-pill must be quiet borderless text without pill fill",
+  );
+  assert.match(
+    popupCss,
+    /\.site-access-box\s*\{[\s\S]*?background:\s*transparent;[\s\S]*?border:\s*none;[\s\S]*?box-shadow:\s*none;/,
+    "popup.css .site-access-box must be borderless open-canvas layout without card fill/shadow",
+  );
+  assert.match(
+    popupCss,
+    /\.session-footer\s*\{[\s\S]*?background:\s*transparent;[\s\S]*?border:\s*none;[\s\S]*?box-shadow:\s*none;/,
+    "popup.css .session-footer must be borderless open-canvas layout without card fill/shadow",
+  );
+  assert.match(
+    sidepanelCss,
+    /\.composer-icon-btn\.active\s*\{[\s\S]*?background:\s*transparent;/,
+    "#add-menu-btn.active must remain transparent without a gray circle blob",
+  );
+  assert.match(
+    sidepanelCss,
+    /\.inline-model-trigger\[aria-expanded="true"\]\s*\{[\s\S]*?background:\s*transparent;/,
+    "#model-menu-btn[aria-expanded='true'] must remain transparent without a gray pill blob",
+  );
+  assert.match(
+    sidepanelCss,
+    /\.send-fab\.running[\s\S]*?background:\s*transparent;/,
+    ".send-fab.running must remain transparent without a gray circle blob behind stop square",
+  );
+  assert.match(
+    sidepanelCss,
+    /\.primary-pill-btn\s*\{[\s\S]*?background:\s*#B45232;[\s\S]*?box-shadow:\s*none;/,
+    ".primary-pill-btn must use warm terracotta editorial accent with zero box-shadow",
+  );
+  assert.match(
+    popupCss,
+    /body\s*\{[\s\S]*?width:\s*344px;/,
+    "popup.css body must use 344px width so hostnames like colab.research.google.com do not truncate",
+  );
+  assert.match(
+    popupCss,
+    /\.seg-opt\.active\s*\{[\s\S]*?box-shadow:\s*none;/,
+    "popup.css .seg-opt.active must use whisper tonal fill with box-shadow: none so #open-sidepanel-btn keeps single floating elevation",
+  );
+
   // Ensure #model-menu-btn lives inline INSIDE .composer-pill-card (not topbar) and always locks interactionMode to "agent"
   const composerCardIdx = sidepanelHtml.indexOf('class="composer-pill-card"');
   const modelMenuBtnIdx = sidepanelHtml.indexOf('id="model-menu-btn"');
@@ -5683,6 +5762,12 @@ test("Highlight Selection Inline Ask (selection-popup.js), Trusted-Types DOM Saf
   assert.ok(!/#6366f1/i.test(popupScriptSrc), "selection-popup.js must not use #6366f1 neon indigo");
   assert.match(popupScriptSrc, /--sp-bg:\s*#FAF9F5/, "selection-popup.js light mode must use warm alabaster #FAF9F5");
   assert.match(popupScriptSrc, /--font-serif:\s*ui-serif,\s*"New York"/, "selection-popup.js must use native Apple New York editorial serif");
+  assert.ok(!/0\s+0\s+0\s+(?:0?\.\d+|[1-9](?:\.\d+)?)px/.test(popupScriptSrc), "selection-popup.js must have zero 0 0 0 1px fake-border outline rings");
+  assert.ok(!/inset\s+0\s+1px\s+0/.test(popupScriptSrc), "selection-popup.js must have zero inset 0 1px 0 specular hairline strokes");
+  assert.ok(!popupScriptSrc.includes(".ag-sp-header::after") && !popupScriptSrc.includes(".ag-sp-footer::before"), "selection-popup.js must have zero header/footer divider hairlines");
+  assert.ok(!/\bborder:\s*1px\b/i.test(popupScriptSrc), "selection-popup.js must have zero 1px box borders");
+  assert.match(popupScriptSrc, /\.ag-sp-card\s*\{[\s\S]*?border:\s*none;[\s\S]*?box-shadow:\s*var\(--sp-shadow\)/, ".ag-sp-card must use borderless shadow-only elevation");
+  assert.match(popupScriptSrc, /\.ag-sp-send-btn:disabled\s*\{[\s\S]*?background:\s*transparent;/, ".ag-sp-send-btn:disabled must be transparent without a gray circle fill");
 
   {
     const nodesById = new Map();

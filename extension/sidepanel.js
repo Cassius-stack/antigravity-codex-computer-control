@@ -1809,11 +1809,7 @@ async function openBoundedPagePreview() {
   syncPreviewPageFavicon(ctx.favIconUrl || state.activeTab?.favIconUrl || "");
   previewPageTitle.textContent = ctx.title || state.activeTab?.title || "(Untitled)";
   previewPageUrl.textContent = ctx.url || "";
-  previewStatsRow.innerHTML = `
-    <span class="preview-stat-pill">${Number(ctx.linksCount || 0)} links</span>
-    <span class="preview-stat-pill">${Number(ctx.buttonsCount || 0)} buttons</span>
-    <span class="preview-stat-pill">${Number(ctx.inputsCount || 0)} inputs</span>
-  `;
+  previewStatsRow.textContent = `${Number(ctx.linksCount || 0)} links · ${Number(ctx.buttonsCount || 0)} buttons · ${Number(ctx.inputsCount || 0)} inputs`;
 
   if (ctx.blockedBySitePolicy) {
     previewExcerptText.textContent = `Site access is blocked for ${ctx.host}. Switch to Allow or Ask above to share page context.`;

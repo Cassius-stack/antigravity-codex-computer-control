@@ -508,55 +508,43 @@
 
       .ag-sp-card[data-theme="dark"] {
         color-scheme: dark;
-        --sp-bg: #111214;
-        --sp-pill-bg: #1A1B20;
-        --sp-card-bg: #1A1B20;
-        --sp-bg-elevated: #23252C;
-        --sp-bg-subtle: rgba(255, 255, 255, 0.045);
-        --sp-bg-hover: rgba(255, 255, 255, 0.075);
-        --sp-bg-chip: rgba(255, 255, 255, 0.065);
-        --sp-chip-border: rgba(255, 255, 255, 0.075);
-        --sp-border: rgba(255, 255, 255, 0.10);
-        --sp-border-subtle: rgba(255, 255, 255, 0.065);
-        --sp-footer-border: rgba(255, 255, 255, 0.06);
+        --sp-bg: #22242C;
+        --sp-pill-bg: #22242C;
+        --sp-card-bg: #22242C;
+        --sp-bg-elevated: #2A2D36;
+        --sp-bg-subtle: rgba(255, 255, 255, 0.055);
+        --sp-bg-hover: rgba(255, 255, 255, 0.085);
+        --sp-bg-chip: rgba(255, 255, 255, 0.075);
+        --sp-kbd-bg: rgba(255, 255, 255, 0.09);
+        --sp-kbd-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
         --sp-text: #E7E8EE;
         --sp-text-strong: #F4F5F8;
         --sp-text-secondary: #B9BECB;
-        --sp-text-muted: #8E93A1;
-        --sp-text-dim: #838896;
+        --sp-text-muted: #9499A8;
+        --sp-text-dim: #868B9A;
         --sp-accent: #E48D70;
         --sp-accent-soft: rgba(217, 119, 87, 0.14);
         --sp-accent-border: rgba(217, 119, 87, 0.45);
         --sp-link-underline: rgba(228, 141, 112, 0.38);
         --sp-caret: #D97757;
-        --sp-send-bg: #ECEEF5;
-        --sp-send-hover-bg: #FFFFFF;
-        --sp-send-fg: #111214;
-        --sp-send-disabled-bg: rgba(255, 255, 255, 0.07);
-        --sp-send-disabled-fg: #727786;
-        --sp-kbd-bg: #23252C;
-        --sp-kbd-border: rgba(255, 255, 255, 0.12);
-        --sp-kbd-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+        --sp-send-ink: #F2F1EE;
         --sp-shadow-pill:
-          inset 0 1px 0 rgba(255, 255, 255, 0.085),
-          0 4px 12px rgba(0, 0, 0, 0.34),
-          0 14px 36px rgba(0, 0, 0, 0.56),
-          0 0 0 1px rgba(255, 255, 255, 0.10);
+          0 2px 6px rgba(0, 0, 0, 0.42),
+          0 8px 22px rgba(0, 0, 0, 0.54),
+          0 18px 46px rgba(0, 0, 0, 0.72);
         --sp-shadow-pill-focus:
-          inset 0 1px 0 rgba(255, 255, 255, 0.10),
-          0 4px 12px rgba(0, 0, 0, 0.36),
-          0 16px 40px rgba(0, 0, 0, 0.58),
-          0 0 0 1px rgba(217, 119, 87, 0.40);
+          0 3px 8px rgba(0, 0, 0, 0.48),
+          0 10px 26px rgba(0, 0, 0, 0.60),
+          0 22px 54px rgba(0, 0, 0, 0.78);
         --sp-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.085),
-          0 6px 16px rgba(0, 0, 0, 0.36),
-          0 22px 54px rgba(0, 0, 0, 0.62),
-          0 0 0 1px rgba(255, 255, 255, 0.10);
-        --sp-shimmer-base: #7C8291;
+          0 3px 10px rgba(0, 0, 0, 0.46),
+          0 12px 32px rgba(0, 0, 0, 0.56),
+          0 24px 60px rgba(0, 0, 0, 0.76);
+        --sp-shimmer-base: #838998;
         --sp-shimmer-peak: #F4F5F8;
         --sp-danger: #F87171;
         --sp-ok: #4ADE80;
-        --sp-scroll-thumb: rgba(142, 147, 161, 0.25);
+        --sp-scroll-thumb: rgba(148, 153, 168, 0.28);
       }
 
       .ag-sp-card[data-theme="light"] {
@@ -568,10 +556,8 @@
         --sp-bg-subtle: #F5F2EB;
         --sp-bg-hover: rgba(31, 30, 29, 0.055);
         --sp-bg-chip: rgba(31, 30, 29, 0.048);
-        --sp-chip-border: rgba(31, 30, 29, 0.06);
-        --sp-border: rgba(31, 30, 29, 0.075);
-        --sp-border-subtle: rgba(31, 30, 29, 0.06);
-        --sp-footer-border: rgba(31, 30, 29, 0.055);
+        --sp-kbd-bg: rgba(31, 30, 29, 0.048);
+        --sp-kbd-shadow: none;
         --sp-text: #1F1E1D;
         --sp-text-strong: #141312;
         --sp-text-secondary: #656159;
@@ -582,29 +568,18 @@
         --sp-accent-border: rgba(201, 100, 66, 0.45);
         --sp-link-underline: rgba(180, 82, 50, 0.36);
         --sp-caret: #C96442;
-        --sp-send-bg: #1F1E1D;
-        --sp-send-hover-bg: #343230;
-        --sp-send-fg: #FAF9F5;
-        --sp-send-disabled-bg: rgba(31, 30, 29, 0.055);
-        --sp-send-disabled-fg: #9E988E;
-        --sp-kbd-bg: #FFFFFF;
-        --sp-kbd-border: rgba(31, 30, 29, 0.10);
-        --sp-kbd-shadow: 0 1px 0 rgba(31, 30, 29, 0.09);
+        --sp-send-ink: #1F1E1D;
         --sp-shadow-pill:
-          inset 0 1px 0 rgba(255, 255, 255, 0.85),
-          0 2px 6px rgba(31, 30, 29, 0.045),
-          0 12px 32px rgba(31, 30, 29, 0.105),
-          0 0 0 1px rgba(31, 30, 29, 0.075);
+          0 1px 4px rgba(20, 18, 15, 0.05),
+          0 4px 12px rgba(20, 18, 15, 0.07),
+          0 14px 36px rgba(20, 18, 15, 0.12);
         --sp-shadow-pill-focus:
-          inset 0 1px 0 rgba(255, 255, 255, 0.90),
-          0 4px 10px rgba(31, 30, 29, 0.05),
-          0 14px 36px rgba(31, 30, 29, 0.12),
-          0 0 0 1px rgba(201, 100, 66, 0.34);
+          0 2px 6px rgba(20, 18, 15, 0.065),
+          0 6px 16px rgba(20, 18, 15, 0.09),
+          0 18px 44px rgba(20, 18, 15, 0.15);
         --sp-shadow:
-          inset 0 1px 0 rgba(255, 255, 255, 0.85),
-          0 4px 12px rgba(31, 30, 29, 0.05),
-          0 20px 50px rgba(31, 30, 29, 0.13),
-          0 0 0 1px rgba(31, 30, 29, 0.075);
+          0 3px 10px rgba(20, 18, 15, 0.06),
+          0 14px 40px rgba(20, 18, 15, 0.13);
         --sp-shimmer-base: #726D64;
         --sp-shimmer-peak: #1F1E1D;
         --sp-danger: #C82828;
@@ -620,9 +595,9 @@
       .ag-sp-card[data-mode="input"] {
         width: min(300px, calc(100vw - 24px));
         max-width: 300px;
-        height: 40px;
+        height: 38px;
         border-radius: 999px;
-        padding: 0 7px 0 13px;
+        padding: 0 8px 0 13px;
         background: var(--sp-pill-bg);
         box-shadow: var(--sp-shadow-pill);
       }
@@ -638,7 +613,7 @@
       .ag-sp-compact-bar {
         display: flex;
         align-items: center;
-        gap: 7px;
+        gap: 6px;
         width: 100%;
         height: 100%;
       }
@@ -651,7 +626,7 @@
       .ag-sp-input {
         flex: 1 1 auto;
         min-width: 0;
-        height: 28px;
+        height: 26px;
         padding: 0 2px;
         margin: 0;
         border: none;
@@ -668,7 +643,7 @@
 
       .ag-sp-input::placeholder {
         color: var(--sp-text-muted);
-        opacity: 0.86;
+        opacity: 0.82;
       }
 
       .ag-sp-icon-btn {
@@ -697,16 +672,17 @@
       }
 
       .ag-sp-send-btn {
-        width: 26px;
-        height: 26px;
+        width: 24px;
+        height: 24px;
         border-radius: 50%;
-        background: var(--sp-send-bg);
-        color: var(--sp-send-fg);
+        background: transparent;
+        color: var(--sp-send-ink);
+        opacity: 1;
       }
 
       .ag-sp-send-btn:hover:not(:disabled) {
-        background: var(--sp-send-hover-bg);
-        transform: scale(1.03);
+        background: var(--sp-bg-hover);
+        transform: scale(1.04);
       }
 
       .ag-sp-send-btn:active:not(:disabled) {
@@ -714,8 +690,9 @@
       }
 
       .ag-sp-send-btn:disabled {
-        background: var(--sp-send-disabled-bg);
-        color: var(--sp-send-disabled-fg);
+        background: transparent;
+        color: var(--sp-text-muted);
+        opacity: 0.45;
         cursor: default;
       }
 
@@ -725,11 +702,13 @@
         border-radius: 50%;
         background: transparent;
         color: var(--sp-text-muted);
+        opacity: 0.78;
       }
 
       .ag-sp-close-btn:hover {
         background: var(--sp-bg-hover);
-        color: var(--sp-text);
+        color: var(--sp-text-strong);
+        opacity: 1;
       }
 
       /* Expanded Answer Card Mode */
@@ -759,20 +738,9 @@
         position: relative;
         display: flex;
         flex-direction: column;
-        gap: 6px;
-        padding: 12px 11px 11px 14px;
+        gap: 5px;
+        padding: 14px 12px 6px 16px;
         background: transparent;
-      }
-
-      .ag-sp-header::after {
-        content: "";
-        position: absolute;
-        left: 14px;
-        right: 14px;
-        bottom: 0;
-        height: 1px;
-        background: var(--sp-border-subtle);
-        pointer-events: none;
       }
 
       .ag-sp-header-top {
@@ -786,7 +754,7 @@
         flex: 1 1 auto;
         min-width: 0;
         font-size: 11.5px;
-        font-weight: 420;
+        font-weight: 400;
         line-height: 1.35;
         letter-spacing: -0.002em;
         color: var(--sp-text-muted);
@@ -796,7 +764,7 @@
       }
 
       .ag-sp-question {
-        padding-right: 4px;
+        padding-right: 12px;
         font-size: 13.5px;
         font-weight: 500;
         line-height: 1.38;
@@ -812,7 +780,7 @@
       .ag-sp-body {
         max-height: 284px;
         overflow-y: auto;
-        padding: 13px 14px 13px;
+        padding: 10px 16px 12px;
         background: transparent;
         color: var(--sp-text);
         font-size: 13px;
@@ -905,7 +873,7 @@
         font-family: var(--font-serif);
         font-size: 14px;
         font-weight: 400;
-        line-height: 1.64;
+        line-height: 1.66;
         letter-spacing: -0.003em;
         font-optical-sizing: auto;
       }
@@ -919,7 +887,7 @@
       }
 
       .ag-sp-md p {
-        margin: 0 0 10px;
+        margin: 0 0 11px;
       }
 
       .ag-sp-md h3,
@@ -951,12 +919,12 @@
 
       .ag-sp-md ul,
       .ag-sp-md ol {
-        margin: 0 0 10px;
+        margin: 0 0 11px;
         padding-left: 17px;
       }
 
       .ag-sp-md li {
-        margin-bottom: 5px;
+        margin-bottom: 6px;
       }
 
       .ag-sp-md li::marker {
@@ -964,7 +932,7 @@
       }
 
       .ag-sp-md blockquote {
-        margin: 8px 0 10px;
+        margin: 8px 0 11px;
         padding: 2px 0 2px 12px;
         border-left: 2px solid var(--sp-accent-border);
         color: var(--sp-text-secondary);
@@ -973,8 +941,8 @@
       .ag-sp-md hr {
         border: none;
         height: 1px;
-        margin: 12px 0;
-        background: var(--sp-border-subtle);
+        margin: 14px 0;
+        background: var(--sp-bg-chip);
       }
 
       .ag-sp-md a {
@@ -990,8 +958,8 @@
       }
 
       .ag-sp-md code {
-        padding: 1px 5px;
-        border-radius: 4.5px;
+        padding: 1.5px 5px;
+        border-radius: 5px;
         border: none;
         background: var(--sp-bg-chip);
         font-family: var(--font-mono);
@@ -1000,10 +968,10 @@
       }
 
       .ag-sp-md pre {
-        margin: 8px 0 10px;
+        margin: 8px 0 11px;
         padding: 10px 12px;
-        border-radius: 11px;
-        border: 1px solid var(--sp-border-subtle);
+        border-radius: 10px;
+        border: none;
         background: var(--sp-bg-subtle);
         overflow-x: auto;
       }
@@ -1019,10 +987,10 @@
 
       .ag-sp-md kbd {
         display: inline-block;
-        padding: 1px 5px;
+        padding: 1.5px 5.5px;
         margin: 0 1px;
         border-radius: 5px;
-        border: 1px solid var(--sp-kbd-border);
+        border: none;
         background: var(--sp-kbd-bg);
         box-shadow: var(--sp-kbd-shadow);
         color: var(--sp-text-strong);
@@ -1038,23 +1006,12 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        padding: 7px 6px 9px;
+        padding: 4px 10px 12px;
         background: transparent;
       }
 
-      .ag-sp-footer::before {
-        content: "";
-        position: absolute;
-        left: 14px;
-        right: 14px;
-        top: 0;
-        height: 1px;
-        background: var(--sp-footer-border);
-        pointer-events: none;
-      }
-
       .ag-sp-status-hint {
-        padding-left: 8px;
+        padding-left: 6px;
         font-size: 11.5px;
         font-weight: 450;
         color: var(--sp-text-dim);
@@ -1073,16 +1030,16 @@
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        height: 28px;
-        padding: 0 8px;
+        height: 26px;
+        padding: 0 6px;
         margin: 0;
         border: none;
-        border-radius: 999px;
+        border-radius: 7px;
         background: transparent;
         color: var(--sp-text-secondary);
         font-family: inherit;
         font-size: 12px;
-        font-weight: 480;
+        font-weight: 450;
         line-height: 1;
         cursor: pointer;
         white-space: nowrap;
@@ -1111,11 +1068,11 @@
         align-items: center;
         gap: 5px;
         height: 26px;
-        padding: 0 11px;
+        padding: 0 8px;
         margin: 0;
-        border: 1px solid var(--sp-border);
-        border-radius: 999px;
-        background: var(--sp-bg-chip);
+        border: none;
+        border-radius: 7px;
+        background: transparent;
         color: var(--sp-text);
         font-family: inherit;
         font-size: 12px;
@@ -1124,7 +1081,7 @@
         cursor: pointer;
         transition:
           background 140ms var(--sp-ease-standard),
-          border-color 140ms var(--sp-ease-standard);
+          color 140ms var(--sp-ease-standard);
       }
 
       .ag-sp-stop-btn:hover {
@@ -1205,14 +1162,14 @@
       disabled: "true",
     });
     compactSubmitBtn.disabled = true;
-    compactSubmitBtn.appendChild(buildIconSvg(13.5, "M12 19V5M6 11l6-6 6 6", { strokeWidth: 2 }));
+    compactSubmitBtn.appendChild(buildIconSvg(13.5, "M12 19V5M6 11l6-6 6 6", { strokeWidth: 1.85 }));
 
     compactCloseBtn = createEl("button", "ag-sp-icon-btn ag-sp-close-btn", {
       type: "button",
       "aria-label": "Dismiss",
       title: "Dismiss",
     });
-    compactCloseBtn.appendChild(buildIconSvg(12.5, "M6 6l12 12M18 6L6 18", { strokeWidth: 1.75 }));
+    compactCloseBtn.appendChild(buildIconSvg(12, "M6 6l12 12M18 6L6 18", { strokeWidth: 1.7 }));
 
     compactBarEl.appendChild(compactInputEl);
     compactBarEl.appendChild(compactSubmitBtn);
@@ -1230,7 +1187,7 @@
       "aria-label": "Close",
       title: "Close",
     });
-    expandedCloseBtn.appendChild(buildIconSvg(12.5, "M6 6l12 12M18 6L6 18", { strokeWidth: 1.75 }));
+    expandedCloseBtn.appendChild(buildIconSvg(12, "M6 6l12 12M18 6L6 18", { strokeWidth: 1.7 }));
     headerTopEl.appendChild(previewTextEl);
     headerTopEl.appendChild(expandedCloseBtn);
 
@@ -1680,7 +1637,7 @@
 
     const measured = typeof cardEl.getBoundingClientRect === "function" ? cardEl.getBoundingClientRect() : null;
     const fallbackW = mode === "input" ? Math.min(COMPACT_MAX_WIDTH, vw - VIEWPORT_MARGIN * 2) : Math.min(EXPANDED_MAX_WIDTH, vw - VIEWPORT_MARGIN * 2);
-    const fallbackH = mode === "input" ? 40 : 184;
+    const fallbackH = mode === "input" ? 38 : 184;
 
     const layoutW = typeof cardEl.offsetWidth === "number" && cardEl.offsetWidth > 20 ? cardEl.offsetWidth : 0;
     const layoutH = typeof cardEl.offsetHeight === "number" && cardEl.offsetHeight > 20 ? cardEl.offsetHeight : 0;
