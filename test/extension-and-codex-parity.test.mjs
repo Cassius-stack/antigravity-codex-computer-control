@@ -599,19 +599,23 @@ function launchNativeHostWithRealExtension({
     },
     connectSidePanelPort(tabId = null) {
       const msgListeners = new Set();
+      const inListeners = new Set();
       const discListeners = new Set();
       const portForBg = {
         name: tabId ? `ag-sidepanel:${tabId}` : "ag-sidepanel",
         postMessage: (m) => {
           for (const fn of [...msgListeners]) fn(m);
         },
-        onMessage: { addListener: () => {} },
+        onMessage: { addListener: (fn) => inListeners.add(fn) },
         onDisconnect: { addListener: (fn) => discListeners.add(fn) },
       };
       runtimeOnConnect.emit(portForBg);
       return {
         onMessage(fn) {
           msgListeners.add(fn);
+        },
+        postMessage(m) {
+          for (const fn of [...inListeners]) fn(m);
         },
         disconnect() {
           for (const fn of [...discListeners]) fn();
@@ -7702,4 +7706,1231 @@ rl.on("line", (line) => {
   assert.doesNotMatch(inlineSess.systemAppend || "", /Interactive Liquid UI:/, "Inline Ask ACP session must NOT receive Liquid UI guidance");
   assert.match(inlineSess.systemAppend || "", /Answer in plain English\.$/, "Inline Ask ACP session must preserve customInstructions without Liquid UI guidance");
 });
+
+test("Live Multi-Tab Shared Thread Sync (background.js): Session-Scoped Port Routing, Concurrent Guard (-32022), Mid-Stream Load/Init, Cross-Tab Approval/Stop & Live Deletion", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-multitab-bg-"));
+  const sockDir = path.join(tmpDir, "socks");
+  const mockAgyPath = path.join(tmpDir, "mock-agy");
+  const acpLogPath = path.join(tmpDir, "acp-multitab-log.json");
+
+  const mockAgyScript = `#!/usr/bin/env node
+const fs = require("fs");
+const readline = require("readline");
+if (process.argv[2] === "models") {
+  process.stdout.write("gemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n");
+  process.exit(0);
+}
+const logPath = ${JSON.stringify(acpLogPath)};
+const log = { loadCalls: [], cancelCalls: [], deleteCalls: [], prompts: [] };
+const flush = () => fs.writeFileSync(logPath, JSON.stringify(log, null, 2));
+flush();
+
+let seq = 1;
+let permSeq = 1;
+const sessions = new Map();
+const pendingPerms = new Map();
+const activePromptWaiters = new Map();
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", async (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  const { id, method, params } = msg;
+
+  // Response to our server-initiated session/request_permission
+  if (id !== undefined && !method) {
+    const resolver = pendingPerms.get(String(id));
+    if (resolver) {
+      pendingPerms.delete(String(id));
+      resolver(msg.result);
+    }
+    return;
+  }
+
+  if (method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, promptCapabilities: { image: true, embeddedContext: true } },
+        agentInfo: { name: "Mock Multi-Tab ACP", version: "1.0" },
+      },
+    });
+    return;
+  }
+
+  if (method === "session/new") {
+    const sid = "sess-sync-" + (seq++);
+    sessions.set(sid, { history: [] });
+    send({ jsonrpc: "2.0", id, result: { sessionId: sid } });
+    return;
+  }
+
+  if (method === "session/set_mode" || method === "session/set_model" || method === "session/set_config_option" || method === "session/resume" || method === "session/close") {
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+
+  if (method === "session/load") {
+    log.loadCalls.push(params.sessionId);
+    flush();
+    send({ jsonrpc: "2.0", id, result: { sessionId: params.sessionId } });
+    return;
+  }
+
+  if (method === "session/delete") {
+    log.deleteCalls.push(params.sessionId);
+    flush();
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+
+  if (method === "session/cancel") {
+    log.cancelCalls.push(params.sessionId);
+    flush();
+    const cancelFn = activePromptWaiters.get(params.sessionId);
+    if (cancelFn) {
+      activePromptWaiters.delete(params.sessionId);
+      cancelFn();
+    }
+    return;
+  }
+
+  if (method === "session/prompt") {
+    const sid = params.sessionId;
+    const textBlock = (params.prompt || []).find((p) => p.type === "text")?.text || "";
+    log.prompts.push({ sessionId: sid, text: textBlock.slice(0, 120) });
+    flush();
+
+    if (textBlock.includes("[PAUSE_TURN]")) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "session_info_update", title: "Synced S1 Live" } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Evaluating multi-tab sync..." } } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call", toolCallId: "tc-sync-1", name: "read_page", title: "Read page", status: "in_progress" } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: sid, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-sync-1", name: "read_page", title: "Read page", status: "completed" } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Intro\\n\\n\`\`\`liquid-ui\\n{\\"type\\":\\"metrics\\",\\"title\\":\\"Sync KPI\\"" },
+          },
+        },
+      });
+
+      const pId = "perm-" + (permSeq++);
+      let settled = false;
+      const permOrCancel = new Promise((resolve) => {
+        pendingPerms.set(pId, (res) => {
+          if (!settled) {
+            settled = true;
+            activePromptWaiters.delete(sid);
+            resolve({ kind: res?.outcome?.outcome === "cancelled" ? "cancelled" : "perm", res });
+          }
+        });
+        activePromptWaiters.set(sid, () => {
+          if (!settled) {
+            settled = true;
+            pendingPerms.delete(pId);
+            resolve({ kind: "cancelled" });
+          }
+        });
+      });
+
+      send({
+        jsonrpc: "2.0",
+        id: pId,
+        method: "session/request_permission",
+        params: {
+          sessionId: sid,
+          toolCall: { toolCallId: "tc-perm-sync", name: "browser_tab_action", title: "Click Apply", args: { action: "click", index: 2 } },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Decline", kind: "reject_once" },
+          ],
+        },
+      });
+
+      const outcome = await permOrCancel;
+      if (outcome.kind === "cancelled") {
+        send({ jsonrpc: "2.0", id, result: { stopReason: "cancelled" } });
+        return;
+      }
+
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: ",\\"items\\":[{\\"label\\":\\"Synced\\",\\"value\\":\\"2\\"}]}\\n\`\`\`" },
+          },
+        },
+      });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+      return;
+    }
+
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Seeded reply for " + sid } } },
+    });
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+});
+`;
+  fs.writeFileSync(mockAgyPath, mockAgyScript, { mode: 0o755 });
+  fs.chmodSync(mockAgyPath, 0o755);
+
+  const env = launchNativeHostWithRealExtension({
+    sockDir,
+    brand: "chrome",
+    initialLocalStorage: {
+      agExtensionSettings: {
+        theme: "light",
+        themeDefaultVersion: 2,
+        defaultApprovalMode: "ask",
+      },
+    },
+    extraHostEnv: {
+      AGY_BIN: mockAgyPath,
+      AG_ACP_APP_DATA_DIR: "antigravity",
+      AG_ACP_DEFAULT_CWD: tmpDir,
+      AG_CHROME_SESSIONS_FILE: path.join(tmpDir, "sessions.json"),
+    },
+    initialTabs: [
+      { id: 101, windowId: 1, active: true, title: "Tab A", url: "https://a.example.test/" },
+      { id: 202, windowId: 1, active: false, title: "Tab B", url: "https://b.example.test/" },
+      { id: 303, windowId: 1, active: false, title: "Tab C", url: "https://c.example.test/" },
+      { id: 404, windowId: 1, active: false, title: "Tab D", url: "https://d.example.test/" },
+      { id: 505, windowId: 1, active: false, title: "Tab E", url: "https://e.example.test/" },
+    ],
+  });
+  t.after(async () => {
+    await env.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+  await env.waitForSocket();
+
+  const waitFor = async (pred, label = "condition", timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const val = pred();
+      if (val) return val;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    throw new Error(`Timed out waiting for ${label}`);
+  };
+
+  // Seed Session S1 (from Tab 101) and Session S2 (from Tab 303)
+  const seed1 = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: { requestId: "req-seed-s1", tabId: 101, sessionId: null, userText: "Seed S1", includeActiveTab: false, permissionMode: "auto" },
+  });
+  assert.equal(seed1.ok, true);
+  const S1 = seed1.sessionId;
+
+  const seed2 = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: { requestId: "req-seed-s2", tabId: 303, sessionId: null, userText: "Seed S2", includeActiveTab: false, permissionMode: "auto" },
+  });
+  assert.equal(seed2.ok, true);
+  const S2 = seed2.sessionId;
+  assert.notEqual(S1, S2);
+
+  // Connect 4 ports: 101 -> S1, 202 -> S1, 303 -> S2, 404 -> null (Empty New Chat)
+  const events101 = [];
+  const events202 = [];
+  const events303 = [];
+  const events404 = [];
+  const port101 = env.connectSidePanelPort(101);
+  const port202 = env.connectSidePanelPort(202);
+  const port303 = env.connectSidePanelPort(303);
+  const port404 = env.connectSidePanelPort(404);
+  port101.onMessage((m) => events101.push(m));
+  port202.onMessage((m) => events202.push(m));
+  port303.onMessage((m) => events303.push(m));
+  port404.onMessage((m) => events404.push(m));
+
+  port101.postMessage({ type: "sidepanel:bindSession", sessionId: S1 });
+  port202.postMessage({ type: "sidepanel:bindSession", sessionId: S1 });
+  port303.postMessage({ type: "sidepanel:bindSession", sessionId: S2 });
+  port404.postMessage({ type: "sidepanel:bindSession", sessionId: null });
+  await env.sendRuntimeMessage({ type: "sidepanel:setTabState", tabId: 202, state: { sessionId: S1 } });
+  await env.sendRuntimeMessage({ type: "sidepanel:setTabState", tabId: 404, state: { sessionId: null } });
+
+  // 1. Start live paused turn on S1 from Tab 101
+  const t2Promise = env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      requestId: "req-s1-t2",
+      tabId: 101,
+      sessionId: S1,
+      userText: "[PAUSE_TURN] Analyze sync",
+      includeActiveTab: false,
+      permissionMode: "ask",
+    },
+  });
+
+  const permEvt101 = await waitFor(
+    () => events101.find((e) => e.type === "sidepanel:agentEvent" && e.payload?.event === "permission_request" && e.payload?.requestId === "req-s1-t2"),
+    "port101 permission_request",
+  );
+  const permEvt202 = await waitFor(
+    () => events202.find((e) => e.type === "sidepanel:agentEvent" && e.payload?.event === "permission_request" && e.payload?.requestId === "req-s1-t2"),
+    "port202 permission_request",
+  );
+  assert.equal(permEvt101.payload.permRequestId, permEvt202.payload.permRequestId);
+
+  // Verify turnStarted & all streaming events mirrored to BOTH Tab 101 and Tab 202
+  for (const [label, list] of [["port101", events101], ["port202", events202]]) {
+    assert.ok(
+      list.some((e) => e.type === "sidepanel:turnStarted" && e.requestId === "req-s1-t2" && e.sessionId === S1),
+      `${label} must receive sidepanel:turnStarted`,
+    );
+    const agentPayloads = list.filter((e) => e.type === "sidepanel:agentEvent" && e.payload?.requestId === "req-s1-t2").map((e) => e.payload);
+    assert.ok(agentPayloads.some((p) => p.update?.sessionUpdate === "session_info_update" && p.update.title === "Synced S1 Live"), `${label} missing session_info_update`);
+    assert.ok(agentPayloads.some((p) => p.update?.sessionUpdate === "agent_thought_chunk"), `${label} missing thought chunk`);
+    assert.ok(agentPayloads.some((p) => p.update?.sessionUpdate === "tool_call" && p.update.toolCallId === "tc-sync-1"), `${label} missing tool_call`);
+    assert.ok(agentPayloads.some((p) => p.update?.sessionUpdate === "tool_call_update" && p.update.status === "completed"), `${label} missing tool_call_update`);
+    assert.ok(agentPayloads.some((p) => p.update?.sessionUpdate === "agent_message_chunk" && p.update.content?.text?.includes("liquid-ui")), `${label} missing message chunk`);
+  }
+
+  // Verify ZERO cross-session leakage to Tab 303 (S2) and Tab 404 (New Chat null)
+  const hasS1Leak = (list) =>
+    list.some(
+      (e) =>
+        e.sessionId === S1 ||
+        e.requestId === "req-s1-t2" ||
+        e.payload?.sessionId === S1 ||
+        e.payload?.requestId === "req-s1-t2",
+    );
+  assert.equal(hasS1Leak(events303), false, "Tab 303 (viewing S2) must receive ZERO S1 events");
+  assert.equal(hasS1Leak(events404), false, "Tab 404 (viewing empty New Chat) must receive ZERO S1 events");
+
+  // 2. Concurrent same-session send guard (-32022) from Tab 202
+  const dupRes = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      requestId: "req-s1-dup",
+      tabId: 202,
+      sessionId: S1,
+      userText: "Concurrent conflict send",
+      includeActiveTab: false,
+      permissionMode: "auto",
+    },
+  });
+  assert.equal(dupRes.ok, false);
+  assert.equal(dupRes.code, -32022, "Concurrent send on active session must return -32022");
+  assert.match(dupRes.error || "", /already running/i);
+
+  // 3. Mid-stream sidepanel:loadSession on Tab 505 must NOT invoke agent.loadSession & must return activeTurn snapshot
+  const events505 = [];
+  const port505 = env.connectSidePanelPort(505);
+  port505.onMessage((m) => events505.push(m));
+  const loadMid = await env.sendRuntimeMessage({ type: "sidepanel:loadSession", sessionId: S1, tabId: 505 });
+  assert.equal(loadMid.ok, true);
+  assert.equal(loadMid.session.sessionId, S1);
+  assert.equal(loadMid.activeTurn?.requestId, "req-s1-t2");
+  assert.match(loadMid.activeTurn?.thoughts || "", /Evaluating multi-tab sync/);
+  assert.equal(loadMid.activeTurn?.toolCalls?.length, 1);
+  assert.match(loadMid.activeTurn?.text || "", /Sync KPI/);
+  assert.equal(loadMid.pendingPermissions?.length, 1);
+  assert.equal(loadMid.pendingPermissions[0].permRequestId, permEvt101.payload.permRequestId);
+
+  const midLog = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
+  assert.equal(midLog.loadCalls.length, 0, "Mid-stream sidepanel:loadSession must NOT call agent.loadSession");
+
+  // 4. Mid-stream sidepanel:init isolation check
+  const init202 = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 202 });
+  assert.equal(init202.boundSession?.sessionId, S1);
+  assert.equal(init202.activeTurns?.length, 1);
+  assert.equal(init202.activeTurns[0].requestId, "req-s1-t2");
+  assert.equal(init202.pendingPermissions?.length, 1);
+
+  const init303 = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 303 });
+  assert.equal(init303.boundSession?.sessionId, S2);
+  assert.deepEqual(init303.activeTurns, []);
+  assert.deepEqual(init303.pendingPermissions, []);
+
+  const init404 = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 404 });
+  assert.equal(init404.boundSession, null);
+  assert.deepEqual(init404.activeTurns, []);
+  assert.deepEqual(init404.pendingPermissions, []);
+
+  // 5. Cross-tab permission approval from Tab 202 -> clears permission on Tab 101, 202 & 505 and completes turn
+  const permResp = await env.sendRuntimeMessage({
+    type: "sidepanel:respondPermission",
+    permRequestId: permEvt202.payload.permRequestId,
+    optionId: "allow",
+  });
+  assert.equal(permResp.ok, true);
+
+  for (const [label, list] of [["port101", events101], ["port202", events202], ["port505", events505]]) {
+    await waitFor(
+      () => list.some((e) => e.type === "sidepanel:agentEvent" && e.payload?.event === "permission_resolved" && e.payload?.permRequestId === permEvt202.payload.permRequestId),
+      `${label} permission_resolved`,
+    );
+    await waitFor(
+      () => list.some((e) => e.type === "sidepanel:turnEnded" && e.requestId === "req-s1-t2" && e.ok === true),
+      `${label} turnEnded`,
+    );
+  }
+  const t2Res = await t2Promise;
+  assert.equal(t2Res.ok, true);
+  assert.equal(hasS1Leak(events303), false, "Tab 303 must still have ZERO S1 events after turn completion");
+  assert.equal(hasS1Leak(events404), false, "Tab 404 must still have ZERO S1 events after turn completion");
+
+  // 6. Cross-tab Stop (sidepanel:cancelPrompt from Tab 202 while Tab 101 runs Turn 3)
+  const t3Promise = env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      requestId: "req-s1-t3",
+      tabId: 101,
+      sessionId: S1,
+      userText: "[PAUSE_TURN] Stop me from Tab B",
+      includeActiveTab: false,
+      permissionMode: "ask",
+    },
+  });
+  await waitFor(
+    () => events202.some((e) => e.type === "sidepanel:agentEvent" && e.payload?.event === "permission_request" && e.payload?.requestId === "req-s1-t3"),
+    "port202 req-s1-t3 permission_request",
+  );
+  const cancelRes = await env.sendRuntimeMessage({
+    type: "sidepanel:cancelPrompt",
+    sessionId: S1,
+    requestId: "req-s1-t3",
+  });
+  assert.equal(cancelRes.ok, true);
+  const t3Res = await t3Promise;
+  assert.equal(t3Res.stopReason, "cancelled");
+  for (const [label, list] of [["port101", events101], ["port202", events202]]) {
+    await waitFor(
+      () => list.some((e) => e.type === "sidepanel:turnEnded" && e.requestId === "req-s1-t3" && e.stopReason === "cancelled"),
+      `${label} req-s1-t3 turnEnded cancelled`,
+    );
+  }
+  assert.equal(events303.some((e) => e.requestId === "req-s1-t3" || e.payload?.requestId === "req-s1-t3"), false);
+
+  // 7. Live deletion mid-turn: Tab 101 starts Turn 4, Tab 202 deletes S1 -> cancels Turn 4, broadcasts sessionDeleted, resets both tabs, preserves S2
+  const t4Promise = env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      requestId: "req-s1-t4",
+      tabId: 101,
+      sessionId: S1,
+      userText: "[PAUSE_TURN] Delete while running",
+      includeActiveTab: false,
+      permissionMode: "ask",
+    },
+  });
+  await waitFor(
+    () => events101.some((e) => e.type === "sidepanel:agentEvent" && e.payload?.event === "permission_request" && e.payload?.requestId === "req-s1-t4"),
+    "port101 req-s1-t4 permission_request",
+  );
+  const delRes = await env.sendRuntimeMessage({ type: "sidepanel:deleteSession", sessionId: S1 });
+  assert.equal(delRes.ok, true);
+  await t4Promise;
+
+  await waitFor(() => events101.some((e) => e.type === "sidepanel:sessionDeleted" && e.sessionId === S1), "port101 sessionDeleted");
+  await waitFor(() => events202.some((e) => e.type === "sidepanel:sessionDeleted" && e.sessionId === S1), "port202 sessionDeleted");
+  assert.equal(
+    events101.some((e) => e.type === "sidepanel:turnEnded" && e.requestId === "req-s1-t4"),
+    false,
+    "Deleted mid-turn session must not emit stale sidepanel:turnEnded after sessionDeleted",
+  );
+
+  const afterDel101 = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 101 });
+  const afterDel202 = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 202 });
+  const afterDel303 = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 303 });
+  assert.equal(afterDel101.tabState?.sessionId, null);
+  assert.equal(afterDel101.boundSession, null);
+  assert.deepEqual(afterDel101.activeTurns, []);
+  assert.equal(afterDel202.tabState?.sessionId, null);
+  assert.equal(afterDel202.boundSession, null);
+  assert.deepEqual(afterDel202.activeTurns, []);
+  assert.equal(afterDel303.boundSession?.sessionId, S2, "Deleting S1 must not disturb Tab 303 viewing S2");
+
+  port101.disconnect();
+  port202.disconnect();
+  port303.disconnect();
+  port404.disconnect();
+  port505.disconnect();
+});
+
+test("Live Multi-Tab Shared Thread Sync (sidepanel.js): DOM Mirroring, Liquid UI Streaming, Zero Duplicate Bubbles, Conflict Recovery, Passive Detach & Deletion", async () => {
+  const spCode = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.js"), "utf8");
+  const luiJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.js"), "utf8");
+
+  const extractRange = (startSig, endSig) => {
+    const start = spCode.indexOf(startSig);
+    const end = spCode.indexOf(endSig, start + 1);
+    assert.ok(start !== -1 && end > start, `Missing '${startSig}' .. '${endSig}' in sidepanel.js`);
+    return spCode.slice(start, end);
+  };
+
+  function createDomHarness() {
+    class MockText {
+      constructor(val) {
+        this.nodeType = 3;
+        this.nodeValue = String(val ?? "");
+        this.parentNode = null;
+      }
+      get textContent() {
+        return this.nodeValue;
+      }
+      set textContent(v) {
+        this.nodeValue = String(v ?? "");
+      }
+      remove() {
+        if (this.parentNode) this.parentNode.removeChild(this);
+      }
+    }
+
+    function matchesSel(el, sel) {
+      if (!el || el.nodeType !== 1) return false;
+      const s = sel.trim();
+      if (s.includes("[")) {
+        const bIdx = s.indexOf("[");
+        const base = s.slice(0, bIdx);
+        const inner = s.slice(bIdx + 1, -1);
+        const eqIdx = inner.indexOf("=");
+        if (base && !matchesSel(el, base)) return false;
+        if (eqIdx === -1) return el.getAttribute(inner) !== null;
+        const k = inner.slice(0, eqIdx).trim();
+        const v = inner.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
+        return el.getAttribute(k) === v;
+      }
+      if (s.startsWith(".")) {
+        return s.slice(1).split(".").every((cls) => el.classList.contains(cls));
+      }
+      return el.tagName.toLowerCase() === s.toLowerCase();
+    }
+
+    class MockEl {
+      constructor(tag = "div") {
+        this.nodeType = 1;
+        this.tagName = tag.toUpperCase();
+        this._className = "";
+        this.attributes = {};
+        this.children = [];
+        this.parentNode = null;
+        this.parentElement = null;
+        const styleMap = {};
+        this.style = new Proxy(styleMap, {
+          get(target, prop) {
+            if (prop === "setProperty") return (k, v) => { target[k] = String(v); };
+            if (prop === "getPropertyValue") return (k) => target[k] || "";
+            return target[prop] ?? "";
+          },
+          set(target, prop, val) {
+            target[prop] = String(val);
+            return true;
+          },
+        });
+        this._innerHTML = "";
+        this._textContent = "";
+        this.value = "";
+        this.disabled = false;
+        this.title = "";
+        this.scrollTop = 0;
+        this.scrollHeight = 100;
+        this.clientHeight = 100;
+        this.listeners = new Map();
+        this.dataset = new Proxy(
+          {},
+          {
+            get: (_, prop) => this.attributes[`data-${String(prop).replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`],
+            set: (_, prop, val) => {
+              this.attributes[`data-${String(prop).replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`] = String(val);
+              return true;
+            },
+            deleteProperty: (_, prop) => {
+              delete this.attributes[`data-${String(prop).replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`];
+              return true;
+            },
+          },
+        );
+        this.classList = {
+          add: (...c) => {
+            const set = new Set(this._className.split(/\s+/).filter(Boolean));
+            for (const k of c) if (k) set.add(k);
+            this._className = Array.from(set).join(" ");
+          },
+          remove: (...c) => {
+            const set = new Set(this._className.split(/\s+/).filter(Boolean));
+            for (const k of c) set.delete(k);
+            this._className = Array.from(set).join(" ");
+          },
+          toggle: (k, f) => {
+            const has = this.classList.contains(k);
+            const next = f === undefined ? !has : Boolean(f);
+            if (next) this.classList.add(k);
+            else this.classList.remove(k);
+            return next;
+          },
+          contains: (k) => this._className.split(/\s+/).filter(Boolean).includes(k),
+        };
+      }
+      set className(v) {
+        this._className = String(v || "");
+      }
+      get className() {
+        return this._className;
+      }
+      set innerHTML(v) {
+        this._innerHTML = String(v ?? "");
+        this.children = [];
+        // Parse lightweight HTML elements with classes/attributes so permission-card, streaming-placeholder, etc. are queryable
+        for (const m of this._innerHTML.matchAll(/<([a-zA-Z0-9-]+)([^>]*)>/g)) {
+          const clsM = /class="([^"]+)"/.exec(m[2]);
+          if (!clsM && !/data-/.test(m[2])) continue;
+          const el = new MockEl(m[1]);
+          if (clsM) el.className = clsM[1];
+          this.appendChild(el);
+        }
+      }
+      get innerHTML() {
+        return this._innerHTML;
+      }
+      set textContent(v) {
+        this._textContent = String(v ?? "");
+        this.children = [];
+      }
+      get textContent() {
+        if (this.children.length > 0) {
+          return this.children.map((c) => c.textContent).join("");
+        }
+        return this._textContent || this._innerHTML.replace(/<[^>]+>/g, "");
+      }
+      get firstChild() {
+        return this.children[0] || null;
+      }
+      appendChild(c) {
+        if (c.parentNode) c.parentNode.removeChild(c);
+        c.parentNode = this;
+        c.parentElement = this;
+        this.children.push(c);
+        return c;
+      }
+      removeChild(c) {
+        this.children = this.children.filter((x) => x !== c);
+        if (c.parentNode === this) {
+          c.parentNode = null;
+          c.parentElement = null;
+        }
+        return c;
+      }
+      insertBefore(c, ref) {
+        if (c.parentNode) c.parentNode.removeChild(c);
+        c.parentNode = this;
+        c.parentElement = this;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, c);
+        else this.children.push(c);
+        return c;
+      }
+      append(...args) {
+        for (const a of args) {
+          this.appendChild(typeof a === "string" ? new MockText(a) : a);
+        }
+      }
+      remove() {
+        if (this.parentNode) this.parentNode.removeChild(this);
+      }
+      setAttribute(k, v) {
+        this.attributes[k] = String(v);
+        if (k === "class") this.className = String(v);
+      }
+      getAttribute(k) {
+        if (k === "class") return this.className;
+        return this.attributes[k] ?? null;
+      }
+      addEventListener(type, fn) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type).add(fn);
+      }
+      click() {
+        for (const fn of [...(this.listeners.get("click") || [])]) fn({ stopPropagation() {}, preventDefault() {}, target: this });
+      }
+      focus() {}
+      insertAdjacentHTML(_pos, html) {
+        this._innerHTML += html;
+      }
+      querySelector(sel) {
+        return this.querySelectorAll(sel)[0] || null;
+      }
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (node) => {
+          for (const c of node.children || []) {
+            if (matchesSel(c, sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      }
+    }
+
+    const rootBody = new MockEl("body");
+    const appShellEl = new MockEl("div");
+    const welcomeStateEl = new MockEl("div");
+    const messagesListEl = new MockEl("div");
+    const headerTitleEl = new MockEl("div");
+    const promptInput = new MockEl("textarea");
+    const composerCard = new MockEl("div");
+    const composerNoticeEl = new MockEl("div");
+    composerNoticeEl.classList.add("hidden");
+    const sendBtn = new MockEl("button");
+    const sendIcon = new MockEl("span");
+    const stopIcon = new MockEl("span");
+    const thinkingWave = new MockEl("div");
+    const historyDrawer = new MockEl("div");
+    historyDrawer.classList.add("hidden");
+    const chatViewport = new MockEl("div");
+    rootBody.append(appShellEl, welcomeStateEl, messagesListEl, headerTitleEl, composerNoticeEl);
+
+    const document = {
+      documentElement: new MockEl("html"),
+      body: rootBody,
+      createElement: (tag) => new MockEl(tag),
+      createElementNS: (_ns, tag) => new MockEl(tag),
+      createTextNode: (txt) => new MockText(txt),
+      querySelector: (sel) => rootBody.querySelector(sel),
+      querySelectorAll: (sel) => rootBody.querySelectorAll(sel),
+    };
+    return { document, appShellEl, welcomeStateEl, messagesListEl, headerTitleEl, promptInput, composerCard, composerNoticeEl, sendBtn, sendIcon, stopIcon, thinkingWave, historyDrawer, chatViewport };
+  }
+
+  function createSidePanelTabHarness({ tabId, runtimeHandler }) {
+    const dom = createDomHarness();
+    const portOutgoing = [];
+    const runtimeMessages = [];
+    let portMsgListener = null;
+
+    const livePort = {
+      postMessage: (m) => portOutgoing.push(m),
+      onMessage: { addListener: (fn) => { portMsgListener = fn; } },
+      onDisconnect: { addListener: () => {} },
+    };
+
+    const ctx = vm.createContext({
+      BOUND_TAB_ID: tabId,
+      hasExtensionRuntime: true,
+      livePort,
+      reconnectBackoffMs: 1000,
+      state: {
+        currentSessionId: null,
+        sessionTitle: "New thread",
+        interactionMode: "agent",
+        permissionMode: "auto",
+        modelId: "gemini-4-carbon-medium",
+        thoughtLevel: "medium",
+        running: false,
+        activeRequestId: null,
+        managedRequestId: null,
+        includeActiveTab: false,
+        activeTab: null,
+        allTabs: [],
+        mentionedTabIds: new Set(),
+        pickedElements: [],
+        screenshot: null,
+        attachedFiles: [],
+        liveSelection: "",
+        dismissedSelectionText: "",
+        sitePermissions: {},
+        confirmedHostsForSession: new Set(),
+        settings: { cwd: "", customInstructions: "", theme: "light", defaultApprovalMode: "auto" },
+        activityLog: [],
+        picker: { active: false, tabId: null },
+        sessions: [],
+        shortcuts: { builtin: [], custom: [] },
+        bridgeStatus: null,
+      },
+      SVG: { sparkle: "", chevronDown: "", spinner: "", checkSmall: "", alertSmall: "", copySm: "", retrySm: "", openExtSm: "", closeXs: "" },
+      liveAssistantRefs: null,
+      recentlyManagedRequestIds: new Set(),
+      composerNoticeTimer: null,
+      hasLiveContentSelection: false,
+      approvalCycleBtn: null,
+      approvalInlineLabel: null,
+      permissionSegmentedEl: null,
+      settingsApprovalSegmentedEl: null,
+      settingsApprovalHintEl: null,
+      workspaceMiniTagEl: null,
+      popoverWorkspaceRowEl: null,
+      settingsBtn: null,
+      chrome: {
+        runtime: {
+          id: "test-ext",
+          sendMessage: async (msg) => {
+            runtimeMessages.push(msg);
+            return await runtimeHandler(msg);
+          },
+          connect: () => livePort,
+        },
+      },
+      ...dom,
+      document: dom.document,
+      navigator: { clipboard: { writeText: async () => {} } },
+      updateGreetingByTime: () => {},
+      closeAllSheets: () => {},
+      closeAllPopovers: () => {},
+      repositionOpenPopover: () => {},
+      renderAttachmentChips: () => {},
+      renderHistoryDrawer: () => {},
+      renderBridgeStatus: () => {},
+      populateAgentCatalog: () => {},
+      renderPickerUI: () => {},
+      updateActiveTabBar: () => {},
+      refreshTabsList: () => {},
+      syncSharedPageChipUI: () => {},
+      refreshLiveSelectionFromActiveTab: () => {},
+      syncSelectionChipUI: () => {},
+      applyTheme: () => {},
+      parseHost: () => "",
+      getPolicyForHost: () => "allow",
+      openInDesktopApp: () => {},
+      renderMarkdownSafe: (txt) => `<p>${String(txt || "")}</p>`,
+      setTimeout: (fn, ms, ...args) => {
+        const t = setTimeout(fn, ms, ...args);
+        t.unref?.();
+        return t;
+      },
+      clearTimeout,
+      Map,
+      Set,
+      Array,
+      String,
+      Boolean,
+      Number,
+      Object,
+      Math,
+      JSON,
+      Date,
+      RegExp,
+      Promise,
+      Error,
+    });
+    ctx.window = ctx;
+    ctx.globalThis = ctx;
+
+    // Load real Liquid UI engine inside the tab VM!
+    vm.runInContext(luiJs, ctx, { filename: "extension/liquid-ui.js" });
+
+    const snippet = [
+      extractRange("async function sendRuntimeMessage(", "const state ="),
+      extractRange("function escapeHtml(", "const LATEX_SYMBOL_MAP ="),
+      extractRange("function isNearBottom(", "function positionPopoverToTrigger("),
+      extractRange("function updateEmptyState(", "function parseModelVariantInfo("),
+      extractRange("function showComposerNotice(", "const KNOWN_BINARY_EXT_RE ="),
+      extractRange("function appendUserMessageDOM(", "function renderSiteAccessConfirmationCard("),
+      extractRange("function handleIncomingAgentEvent(", "function getThreadDateBucket("),
+      extractRange("function applyTurnEnded(", "let livePort ="),
+      extractRange("function notifyPortBoundSession(", "function connectLivePort("),
+      `globalThis.__tabApi = {
+        getState: () => state,
+        getLiveRefs: () => liveAssistantRefs,
+        getMessagesEl: () => messagesListEl,
+        getHeaderTitle: () => headerTitleEl.textContent,
+        getNoticeEl: () => composerNoticeEl,
+        getPromptInput: () => promptInput,
+        sendPromptNow,
+        stopRunningPrompt,
+        startNewChat,
+        loadChromeSessionIntoView,
+        syncFromInitSnapshot,
+        handleLivePortMessage,
+        renderSessionRecordIntoView,
+      };`,
+    ].join("\n\n");
+    vm.runInContext(snippet, ctx, { filename: `sidepanel-tab-${tabId}.js` });
+
+    return {
+      tabId,
+      api: ctx.__tabApi,
+      portOutgoing,
+      runtimeMessages,
+      emitPortMessage: (m) => ctx.__tabApi.handleLivePortMessage(m),
+    };
+  }
+
+  // Simulated shared backend coordinator routing across Tab A (101), Tab B (202), Tab C (303)
+  let nextTurnResolve = null;
+  let loadSessionCalls = 0;
+  const mockSessions = new Map([
+    [
+      "S1",
+      {
+        sessionId: "S1",
+        title: "Shared Thread",
+        permissionMode: "auto",
+        messages: [
+          { role: "user", text: "Seed prompt" },
+          { role: "assistant", text: "Seed answer" },
+        ],
+      },
+    ],
+    [
+      "S2",
+      {
+        sessionId: "S2",
+        title: "Other Thread",
+        permissionMode: "auto",
+        messages: [
+          { role: "user", text: "Other prompt" },
+          { role: "assistant", text: "Other answer" },
+        ],
+      },
+    ],
+  ]);
+  let mockActiveTurn = null;
+  let mockPendingPerms = [];
+
+  const allTabs = [];
+  const dispatchRuntime = async (msg) => {
+    if (msg.type === "sidepanel:loadSession") {
+      loadSessionCalls++;
+      const sess = mockSessions.get(msg.sessionId);
+      return {
+        ok: Boolean(sess),
+        session: sess ? { ...sess, messages: [...sess.messages] } : null,
+        activeTurn: mockActiveTurn && mockActiveTurn.sessionId === msg.sessionId ? mockActiveTurn : null,
+        pendingPermissions: mockActiveTurn && mockActiveTurn.sessionId === msg.sessionId ? [...mockPendingPerms] : [],
+      };
+    }
+    if (msg.type === "sidepanel:sendPrompt") {
+      const p = msg.payload || {};
+      if (mockActiveTurn && mockActiveTurn.sessionId === p.sessionId) {
+        return { ok: false, code: -32022, error: "This thread is already running in another tab." };
+      }
+      const sess = mockSessions.get(p.sessionId);
+      const userM = { role: "user", text: p.userText };
+      const asstM = { role: "assistant", text: "", thoughts: "", toolCalls: [] };
+      if (sess) sess.messages.push(userM, asstM);
+      mockActiveTurn = {
+        requestId: p.requestId,
+        tabId: p.tabId,
+        sessionId: p.sessionId,
+        userText: p.userText,
+        attachments: [],
+        title: sess?.title || "Shared Thread",
+        thoughts: "",
+        toolCalls: [],
+        text: "",
+      };
+      // Broadcast sidepanel:turnStarted to tabs viewing S1
+      for (const tab of allTabs) {
+        if (tab.api.getState().currentSessionId === p.sessionId || tab.tabId === p.tabId) {
+          tab.emitPortMessage({
+            type: "sidepanel:turnStarted",
+            requestId: p.requestId,
+            tabId: p.tabId,
+            sessionId: p.sessionId,
+            userText: p.userText,
+            attachments: [],
+            title: sess?.title || "Shared Thread",
+          });
+        }
+      }
+      return await new Promise((resolve) => {
+        nextTurnResolve = resolve;
+      });
+    }
+    return { ok: true };
+  };
+
+  const tabA = createSidePanelTabHarness({ tabId: 101, runtimeHandler: dispatchRuntime });
+  const tabB = createSidePanelTabHarness({ tabId: 202, runtimeHandler: dispatchRuntime });
+  const tabC = createSidePanelTabHarness({ tabId: 303, runtimeHandler: dispatchRuntime });
+  allTabs.push(tabA, tabB, tabC);
+
+  // Load S1 in Tab A & Tab B; load S2 in Tab C
+  await tabA.api.loadChromeSessionIntoView("S1");
+  await tabB.api.loadChromeSessionIntoView("S1");
+  await tabC.api.loadChromeSessionIntoView("S2");
+  assert.equal(tabA.api.getMessagesEl().querySelectorAll(".msg-user").length, 1);
+  assert.equal(tabB.api.getMessagesEl().querySelectorAll(".msg-user").length, 1);
+  assert.equal(tabC.api.getMessagesEl().querySelectorAll(".msg-user").length, 1);
+
+  // 1. Scenario (a): Tab A sends a prompt while both Tab A and Tab B view S1 + Liquid UI streaming + permission sync
+  tabA.api.getPromptInput().value = "Render metrics";
+  const sendAPromise = tabA.api.sendPromptNow();
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(tabA.api.getMessagesEl().querySelectorAll(".msg-user").length, 2, "Tab A must not duplicate user bubble");
+  assert.equal(tabA.api.getMessagesEl().querySelectorAll(".msg-assistant").length, 2, "Tab A must not duplicate assistant bubble");
+  assert.equal(tabB.api.getMessagesEl().querySelectorAll(".msg-user").length, 2, "Tab B must mirror exactly 1 new user bubble");
+  assert.equal(tabB.api.getMessagesEl().querySelectorAll(".msg-assistant").length, 2, "Tab B must mirror exactly 1 new assistant bubble");
+  assert.equal(tabB.api.getState().running, true);
+  assert.equal(tabB.api.getState().managedRequestId, null);
+  assert.equal(tabC.api.getState().running, false, "Tab C (S2) must stay idle");
+  assert.equal(tabC.api.getMessagesEl().querySelectorAll(".msg-user").length, 1, "Tab C (S2) must have zero S1 bubbles");
+
+  const activeReqId = tabA.api.getState().activeRequestId;
+  const broadcastEvent = (payload) => {
+    for (const tab of allTabs) {
+      tab.emitPortMessage({ type: "sidepanel:agentEvent", payload });
+    }
+  };
+
+  broadcastEvent({ event: "session_update", requestId: activeReqId, sessionId: "S1", tabId: 101, update: { sessionUpdate: "session_info_update", title: "KPI Dashboard" } });
+  broadcastEvent({ event: "session_update", requestId: activeReqId, sessionId: "S1", tabId: 101, update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Computing metrics..." } } });
+  broadcastEvent({ event: "session_update", requestId: activeReqId, sessionId: "S1", tabId: 101, update: { sessionUpdate: "tool_call", toolCallId: "tc-ui-1", name: "fetch", title: "Fetch KPIs", status: "in_progress" } });
+  broadcastEvent({ event: "session_update", requestId: activeReqId, sessionId: "S1", tabId: 101, update: { sessionUpdate: "tool_call_update", toolCallId: "tc-ui-1", name: "fetch", title: "Fetch KPIs", status: "completed" } });
+  broadcastEvent({
+    event: "session_update",
+    requestId: activeReqId,
+    sessionId: "S1",
+    tabId: 101,
+    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Summary:\n\n```liquid-ui\n{\"type\":\"metrics\",\"title\":\"Live Metrics\"" } },
+  });
+
+  // Both Tab A and Tab B must render Liquid UI streaming placeholder!
+  assert.equal(tabA.api.getHeaderTitle(), "KPI Dashboard");
+  assert.equal(tabB.api.getHeaderTitle(), "KPI Dashboard");
+  assert.equal(tabB.api.getMessagesEl().querySelectorAll(".tool-card.completed").length, 1, "Tab B must render completed tool card");
+  assert.equal(tabB.api.getMessagesEl().querySelectorAll(".lui-streaming-card").length, 1, "Tab B must render Liquid UI streaming placeholder");
+  assert.equal(tabC.api.getHeaderTitle(), "Other Thread", "Tab C title must NOT change");
+
+  // Permission request + cross-tab permission_resolved
+  broadcastEvent({
+    event: "permission_request",
+    requestId: activeReqId,
+    sessionId: "S1",
+    tabId: 101,
+    permRequestId: "perm-ui-1",
+    toolCall: { name: "run_command", args: { CommandLine: "echo ok" } },
+    options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+  });
+  assert.equal(tabA.api.getMessagesEl().querySelectorAll(".permission-card").length, 1);
+  assert.equal(tabB.api.getMessagesEl().querySelectorAll(".permission-card").length, 1);
+  assert.equal(tabC.api.getMessagesEl().querySelectorAll(".permission-card").length, 0);
+
+  broadcastEvent({ event: "permission_resolved", permRequestId: "perm-ui-1", requestId: activeReqId, sessionId: "S1", tabId: 101 });
+  assert.equal(tabA.api.getMessagesEl().querySelectorAll(".permission-card").length, 0, "Tab A permission card must clear on resolution");
+  assert.equal(tabB.api.getMessagesEl().querySelectorAll(".permission-card").length, 0, "Tab B permission card must clear on resolution");
+
+  // Close Liquid UI fence -> interactive widget mounts on BOTH Tab A & Tab B!
+  broadcastEvent({
+    event: "session_update",
+    requestId: activeReqId,
+    sessionId: "S1",
+    tabId: 101,
+    update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ",\"items\":[{\"label\":\"Tabs\",\"value\":\"2\"}]}\n```" } },
+  });
+  assert.equal(tabA.api.getMessagesEl().querySelectorAll(".lui-card").length, 1);
+  assert.equal(tabB.api.getMessagesEl().querySelectorAll(".lui-card").length, 1, "Tab B must upgrade Liquid UI placeholder to live widget");
+
+  // 2. Scenario (b): Mid-stream loadChromeSessionIntoView + Concurrent -32022 conflict recovery on Tab D
+  mockActiveTurn.thoughts = "Computing metrics...";
+  mockActiveTurn.toolCalls = [{ toolCallId: "tc-ui-1", name: "fetch", title: "Fetch KPIs", status: "completed" }];
+  mockActiveTurn.text = "Summary:\n\n```liquid-ui\n{\"type\":\"metrics\",\"title\":\"Live Metrics\",\"items\":[{\"label\":\"Tabs\",\"value\":\"2\"}]}\n```";
+  const tabD = createSidePanelTabHarness({ tabId: 404, runtimeHandler: dispatchRuntime });
+  allTabs.push(tabD);
+  await tabD.api.loadChromeSessionIntoView("S1");
+  assert.equal(tabD.api.getMessagesEl().querySelectorAll(".msg-user").length, 2, "Mid-stream loadChromeSessionIntoView must NOT duplicate user bubble");
+  assert.equal(tabD.api.getMessagesEl().querySelectorAll(".msg-assistant").length, 2, "Mid-stream loadChromeSessionIntoView must render 1 active assistant bubble");
+  assert.equal(tabD.api.getMessagesEl().querySelectorAll(".lui-card").length, 1, "Mid-stream loadChromeSessionIntoView must render accumulated Liquid UI widget");
+  assert.equal(tabD.api.getState().running, true);
+  assert.equal(tabD.api.getState().managedRequestId, null);
+
+  // Simulate Tab D missing running state (e.g. race before turnStarted) then trying to send
+  tabD.api.startNewChat();
+  tabD.api.renderSessionRecordIntoView(mockSessions.get("S1"));
+  tabD.api.getPromptInput().value = "Unsent draft";
+  await tabD.api.sendPromptNow();
+  assert.equal(tabD.api.getPromptInput().value, "Unsent draft", "-32022 must restore unsent draft into composer");
+  assert.equal(tabD.api.getNoticeEl().classList.contains("hidden"), false, "-32022 must surface composer notice");
+  assert.equal(tabD.api.getMessagesEl().querySelectorAll(".msg-user").length, 2, "-32022 recovery must NOT leave duplicate optimistic user bubbles");
+  assert.equal(tabD.api.getMessagesEl().querySelectorAll(".msg-assistant").length, 2, "-32022 recovery must attach cleanly without duplicate assistant bubbles");
+  assert.equal(tabD.api.getState().running, true);
+
+  // 3. Cross-tab Stop from Tab B sends sidepanel:cancelPrompt
+  await tabB.api.stopRunningPrompt();
+  assert.ok(
+    tabB.runtimeMessages.some((m) => m.type === "sidepanel:cancelPrompt" && m.sessionId === "S1" && m.requestId === activeReqId),
+    "stopRunningPrompt from passive Tab B must send sidepanel:cancelPrompt with sessionId and requestId",
+  );
+
+  // Finalize Turn 2 -> both Tab A and Tab B settle with interactive Liquid UI widget intact
+  mockSessions.get("S1").messages[3].text = mockActiveTurn.text;
+  mockSessions.get("S1").title = "KPI Dashboard";
+  mockActiveTurn = null;
+  for (const tab of allTabs) {
+    tab.emitPortMessage({
+      type: "sidepanel:turnEnded",
+      ok: true,
+      requestId: activeReqId,
+      tabId: 101,
+      sessionId: "S1",
+      title: "KPI Dashboard",
+      stopReason: "end_turn",
+    });
+  }
+  nextTurnResolve({ ok: true, sessionId: "S1", title: "KPI Dashboard", stopReason: "end_turn" });
+  await sendAPromise;
+
+  assert.equal(tabA.api.getState().running, false);
+  assert.equal(tabB.api.getState().running, false);
+  assert.equal(tabB.api.getState().activeRequestId, null);
+  assert.equal(tabB.api.getMessagesEl().querySelectorAll(".lui-card").length, 1);
+
+  // 4. Scenario (c): Opening S1 mid-stream via syncFromInitSnapshot (Tab E starts empty)
+  const tabE = createSidePanelTabHarness({ tabId: 505, runtimeHandler: dispatchRuntime });
+  tabE.api.syncFromInitSnapshot({
+    ok: true,
+    boundTabId: 505,
+    tabState: { sessionId: "S1", includeActiveTab: false },
+    boundSession: {
+      sessionId: "S1",
+      title: "KPI Dashboard",
+      messages: [
+        { role: "user", text: "Seed prompt" },
+        { role: "assistant", text: "Seed answer" },
+        { role: "user", text: "Mid-stream init prompt" },
+        { role: "assistant", text: "" },
+      ],
+    },
+    sessions: [{ sessionId: "S1" }],
+    activeTurns: [
+      {
+        requestId: "req-init-mid",
+        tabId: 101,
+        sessionId: "S1",
+        userText: "Mid-stream init prompt",
+        thoughts: "Working...",
+        toolCalls: [],
+        text: "Partial stream",
+      },
+    ],
+    pendingPermissions: [],
+  });
+  assert.equal(tabE.api.getMessagesEl().querySelectorAll(".msg-user").length, 2, "Mid-stream syncFromInitSnapshot must NOT duplicate user bubble");
+  assert.equal(tabE.api.getMessagesEl().querySelectorAll(".msg-assistant").length, 2);
+  assert.equal(tabE.api.getState().running, true);
+  assert.equal(tabE.api.getState().managedRequestId, null);
+
+  // 5. Scenario (d): Reconnect catch-up via syncFromInitSnapshot after missing turnEnded while disconnected
+  tabE.api.syncFromInitSnapshot({
+    ok: true,
+    boundTabId: 505,
+    tabState: { sessionId: "S1", includeActiveTab: false },
+    boundSession: {
+      sessionId: "S1",
+      title: "KPI Dashboard",
+      messages: [
+        { role: "user", text: "Seed prompt" },
+        { role: "assistant", text: "Seed answer" },
+        { role: "user", text: "Mid-stream init prompt" },
+        { role: "assistant", text: "Finalized while disconnected" },
+      ],
+    },
+    sessions: [{ sessionId: "S1" }],
+    activeTurns: [],
+    pendingPermissions: [],
+  });
+  assert.equal(tabE.api.getState().running, false, "Reconnect catch-up must settle passive watcher running state");
+  const eAssts = tabE.api.getMessagesEl().querySelectorAll(".msg-assistant");
+  assert.equal(eAssts.length, 2);
+  assert.match(eAssts[1].textContent, /Finalized while disconnected/);
+
+  // 5b. Idle reconnect catch-up when backend gained a full new turn while Tab E was idle & disconnected
+  tabE.api.syncFromInitSnapshot({
+    ok: true,
+    boundTabId: 505,
+    tabState: { sessionId: "S1", includeActiveTab: false },
+    boundSession: {
+      sessionId: "S1",
+      title: "KPI Dashboard",
+      messages: [
+        { role: "user", text: "Seed prompt" },
+        { role: "assistant", text: "Seed answer" },
+        { role: "user", text: "Mid-stream init prompt" },
+        { role: "assistant", text: "Finalized while disconnected" },
+        { role: "user", text: "Follow-up prompt" },
+        { role: "assistant", text: "Follow-up answer" },
+      ],
+    },
+    sessions: [{ sessionId: "S1" }],
+    activeTurns: [],
+    pendingPermissions: [],
+  });
+  assert.equal(tabE.api.getMessagesEl().querySelectorAll(".msg-assistant").length, 3, "Idle reconnect catch-up must append newly completed turns");
+  assert.match(tabE.api.getMessagesEl().querySelectorAll(".msg-assistant")[2].textContent, /Follow-up answer/);
+
+  // Unrelated session S2 events must be completely ignored by Tab E (viewing S1)
+  tabE.emitPortMessage({ type: "sidepanel:turnStarted", requestId: "req-s2-x", sessionId: "S2", userText: "Leak?" });
+  tabE.emitPortMessage({ type: "sidepanel:agentEvent", payload: { event: "session_update", requestId: "req-s2-x", sessionId: "S2", tabId: 303, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Leaked" } } } });
+  assert.equal(tabE.api.getState().running, false, "Tab E viewing S1 must ignore S2 turnStarted");
+  assert.equal(tabE.api.getMessagesEl().querySelectorAll(".msg-user").length, 3, "Tab E must ignore S2 user bubbles");
+
+  // 6. Passive watcher startNewChat() detaches cleanly without sending cancelPrompt
+  tabB.runtimeMessages.length = 0;
+  tabB.emitPortMessage({ type: "sidepanel:turnStarted", requestId: "req-passive-1", sessionId: "S1", userText: "Watch me" });
+  assert.equal(tabB.api.getState().running, true);
+  tabB.api.startNewChat();
+  assert.equal(tabB.api.getState().running, false, "Passive watcher startNewChat() must detach running state");
+  assert.equal(tabB.api.getState().currentSessionId, null);
+  assert.equal(tabB.runtimeMessages.some((m) => m.type === "sidepanel:cancelPrompt"), false, "Passive watcher detach must NOT cancel Tab A's turn");
+  const lastBind = tabB.portOutgoing[tabB.portOutgoing.length - 1];
+  assert.equal(lastBind?.type, "sidepanel:bindSession");
+  assert.equal(lastBind?.sessionId, null);
+
+  // 7. New Chat init isolation: Tab on empty New Chat must NOT attach to another tab's named activeTurn
+  const tabF = createSidePanelTabHarness({ tabId: 606, runtimeHandler: dispatchRuntime });
+  tabF.api.syncFromInitSnapshot({
+    ok: true,
+    boundTabId: 606,
+    tabState: { sessionId: null, includeActiveTab: false },
+    boundSession: null,
+    sessions: [{ sessionId: "S1" }],
+    activeTurns: [{ requestId: "req-other-tab", tabId: 101, sessionId: "S1", userText: "Private", text: "Secret" }],
+    pendingPermissions: [],
+  });
+  assert.equal(tabF.api.getState().running, false, "New Chat tab must NOT attach to another tab's named session turn");
+  assert.equal(tabF.api.getState().currentSessionId, null);
+
+  // 8. sidepanel:sessionDeleted resets Tab E (viewing S1) & prevents Tab A deleted-session resurrection
+  tabE.emitPortMessage({ type: "sidepanel:sessionDeleted", sessionId: "S2" });
+  assert.equal(tabE.api.getState().currentSessionId, "S1", "Deleting S2 must NOT reset Tab E viewing S1");
+  tabE.emitPortMessage({ type: "sidepanel:sessionDeleted", sessionId: "S1" });
+  assert.equal(tabE.api.getState().currentSessionId, null, "Deleting S1 must reset Tab E to New Chat");
+  assert.equal(tabE.api.getMessagesEl().children.length, 0);
+
+  // Simulate Tab A sending on S1, then S1 gets deleted BEFORE sendPrompt resolves -> Tab A must NOT resurrect S1!
+  await tabA.api.loadChromeSessionIntoView("S1");
+  tabA.api.getPromptInput().value = "Before delete";
+  const tabADeletedSend = tabA.api.sendPromptNow();
+  await new Promise((r) => setTimeout(r, 10));
+  tabA.emitPortMessage({ type: "sidepanel:sessionDeleted", sessionId: "S1" });
+  assert.equal(tabA.api.getState().currentSessionId, null);
+  nextTurnResolve({ ok: true, sessionId: "S1", title: "Zombie S1", stopReason: "end_turn" });
+  await tabADeletedSend;
+  assert.equal(tabA.api.getState().currentSessionId, null, "Resolving sendPrompt after sessionDeleted must NOT resurrect deleted S1");
+});
+
 

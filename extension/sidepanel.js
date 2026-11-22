@@ -339,6 +339,7 @@ const sendIcon = document.getElementById("send-icon");
 const stopIcon = document.getElementById("stop-icon");
 
 let liveAssistantRefs = null;
+const recentlyManagedRequestIds = new Set();
 let dragDepth = 0;
 let speechRecognition = null;
 let isListeningVoice = false;
@@ -2421,10 +2422,13 @@ async function handleFilesAdded(fileList) {
   syncSendButtonState();
 }
 
-function appendUserMessageDOM(text, attachments = []) {
+function appendUserMessageDOM(text, attachments = [], opts = {}) {
   welcomeStateEl?.classList.add("hidden");
   const turnWrap = document.createElement("div");
   turnWrap.className = "user-turn-wrap";
+  if (opts?.requestId) {
+    turnWrap.dataset.requestId = String(opts.requestId);
+  }
 
   if (Array.isArray(attachments) && attachments.length > 0) {
     const attRow = document.createElement("div");
@@ -2450,6 +2454,9 @@ function appendUserMessageDOM(text, attachments = []) {
 
   const bubble = document.createElement("div");
   bubble.className = "msg-user";
+  if (opts?.requestId) {
+    bubble.dataset.requestId = String(opts.requestId);
+  }
   const txtEl = document.createElement("div");
   txtEl.className = "msg-user-text";
   txtEl.textContent = text;
@@ -2459,6 +2466,7 @@ function appendUserMessageDOM(text, attachments = []) {
   messagesListEl.appendChild(turnWrap);
   updateEmptyState();
   scrollToBottom(true);
+  return turnWrap;
 }
 
 function createAssistantTurnDOM({
@@ -2908,18 +2916,64 @@ function renderSiteAccessConfirmationCard(refs, gateInfo, retryCallback) {
 
 function handleIncomingAgentEvent(payload = {}) {
   const { event, requestId, sessionId, update, tabId } = payload;
-  if (typeof BOUND_TAB_ID === "number" && BOUND_TAB_ID && tabId && Number(tabId) !== BOUND_TAB_ID) {
+  const matchesTab = !(
+    typeof BOUND_TAB_ID === "number" &&
+    BOUND_TAB_ID &&
+    tabId &&
+    Number(tabId) !== BOUND_TAB_ID
+  );
+  const matchesSession = Boolean(
+    state.currentSessionId && sessionId && sessionId === state.currentSessionId,
+  );
+  if (!matchesTab && !matchesSession) {
     return;
   }
-  if (requestId && requestId !== state.activeRequestId) {
+  if (
+    event !== "session_created" &&
+    sessionId &&
+    state.currentSessionId &&
+    sessionId !== state.currentSessionId
+  ) {
+    return;
+  }
+
+  if (event === "permission_resolved") {
+    if (payload.permRequestId) {
+      const targetId = String(payload.permRequestId);
+      const container =
+        typeof document?.querySelectorAll === "function" ? document : messagesListEl;
+      const cards = container?.querySelectorAll?.(".permission-card") || [];
+      for (const c of cards) {
+        if (c.dataset?.permRequestId === targetId) {
+          c.remove();
+        }
+      }
+    }
     return;
   }
 
   if (event === "session_created" && sessionId) {
-    state.currentSessionId = sessionId;
-    if (typeof syncTabPanelState === "function") {
-      syncTabPanelState({ sessionId }, true);
+    if (matchesTab && requestId === state.activeRequestId) {
+      state.currentSessionId = sessionId;
+      if (typeof syncTabPanelState === "function") {
+        syncTabPanelState({ sessionId }, true);
+      }
+      if (typeof notifyPortBoundSession === "function") {
+        notifyPortBoundSession(sessionId);
+      }
     }
+    return;
+  }
+
+  if (event === "session_update" && update?.sessionUpdate === "session_info_update" && update.title) {
+    if (matchesSession || (matchesTab && (!requestId || requestId === state.activeRequestId))) {
+      state.sessionTitle = update.title;
+      if (headerTitleEl) headerTitleEl.textContent = update.title;
+    }
+    return;
+  }
+
+  if (requestId && requestId !== state.activeRequestId) {
     return;
   }
 
@@ -2928,25 +2982,7 @@ function handleIncomingAgentEvent(payload = {}) {
     return;
   }
 
-  if (event === "permission_resolved") {
-    if (payload.permRequestId) {
-      const cards = document.querySelectorAll(".permission-card[data-perm-request-id]");
-      for (const c of cards) {
-        if (c.dataset.permRequestId === String(payload.permRequestId)) {
-          c.remove();
-        }
-      }
-    }
-    return;
-  }
-
   if (event === "session_update" && update) {
-    if (update.sessionUpdate === "session_info_update" && update.title) {
-      state.sessionTitle = update.title;
-      if (headerTitleEl) headerTitleEl.textContent = update.title;
-      return;
-    }
-
     if (!liveAssistantRefs) return;
     const stickBottom = isNearBottom();
 
@@ -3043,6 +3079,8 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
   const filesPayload = retryContext ? retryContext.filesPayload : state.attachedFiles.slice();
   const pickedPayload = retryContext ? retryContext.pickedPayload || [] : state.pickedElements.slice();
 
+  const requestId = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  let optimisticUserNode = null;
   if (!retryContext) {
     const attachmentsPreview = [];
     const activeHost = parseHost(state.activeTab?.url || "");
@@ -3084,7 +3122,15 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
     renderAttachmentChips();
     syncSendButtonState();
 
-    appendUserMessageDOM(rawInput, attachmentsPreview);
+    optimisticUserNode = appendUserMessageDOM(rawInput, attachmentsPreview, { requestId }) || null;
+    const userNodes = messagesListEl.querySelectorAll(".msg-user");
+    const lastUserNode = userNodes[userNodes.length - 1];
+    if (lastUserNode && !lastUserNode.dataset.requestId) {
+      lastUserNode.dataset.requestId = requestId;
+    }
+    if (!optimisticUserNode && lastUserNode) {
+      optimisticUserNode = lastUserNode;
+    }
   }
 
   const currentTurnRefs = createAssistantTurnDOM({
@@ -3093,13 +3139,14 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
   });
   liveAssistantRefs = currentTurnRefs;
 
-  const requestId = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   currentTurnRefs.container.dataset.requestId = requestId;
   state.activeRequestId = requestId;
   state.managedRequestId = requestId;
   updateRunningUI(true);
 
   setInteractionMode("agent");
+  let conflictSessionId = null;
+  let conflictNotice = "";
   try {
     const activeTid = BOUND_TAB_ID || state.activeTab?.tabId || state.activeTab?.id || null;
     const res = await sendRuntimeMessage({
@@ -3127,6 +3174,7 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
         siteAccessConfirmedHosts: Array.from(state.confirmedHostsForSession),
       },
     });
+    if (state.managedRequestId !== requestId) return;
 
     if (res?.requiresSiteConfirmation) {
       renderSiteAccessConfirmationCard(currentTurnRefs, res, () => {
@@ -3144,23 +3192,43 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
     }
 
     if (!res?.ok) {
-      if (res?.code === -32021) {
-        // Restore attachments if blocked by site access policy before sending
+      if (res?.code === -32022) {
+        if (promptInput) {
+          promptInput.value = rawInput;
+          syncComposerTextareaLayout();
+        }
         if (screenshotSnapshot && !state.screenshot) state.screenshot = screenshotSnapshot;
         if (filesPayload.length > 0 && state.attachedFiles.length === 0) state.attachedFiles = filesPayload;
         if (pickedPayload.length > 0 && state.pickedElements.length === 0) state.pickedElements = pickedPayload;
         renderAttachmentChips();
         syncSendButtonState();
+        optimisticUserNode?.remove?.();
+        currentTurnRefs?.container?.remove?.();
+        updateEmptyState();
+        conflictSessionId = state.currentSessionId || null;
+        conflictNotice = res?.error || "This thread is already running in another tab.";
+      } else {
+        if (res?.code === -32021) {
+          // Restore attachments if blocked by site access policy before sending
+          if (screenshotSnapshot && !state.screenshot) state.screenshot = screenshotSnapshot;
+          if (filesPayload.length > 0 && state.attachedFiles.length === 0) state.attachedFiles = filesPayload;
+          if (pickedPayload.length > 0 && state.pickedElements.length === 0) state.pickedElements = pickedPayload;
+          renderAttachmentChips();
+          syncSendButtonState();
+        }
+        const errDiv = document.createElement("div");
+        errDiv.className = "error-bubble";
+        errDiv.textContent = res?.error || "Request failed.";
+        currentTurnRefs.mdBody.innerHTML = "";
+        currentTurnRefs.mdBody.appendChild(errDiv);
+        finalizeAssistantTurnDOM(currentTurnRefs);
       }
-      const errDiv = document.createElement("div");
-      errDiv.className = "error-bubble";
-      errDiv.textContent = res?.error || "Request failed.";
-      currentTurnRefs.mdBody.innerHTML = "";
-      currentTurnRefs.mdBody.appendChild(errDiv);
-      finalizeAssistantTurnDOM(currentTurnRefs);
     } else {
       state.currentSessionId = res.sessionId || state.currentSessionId;
       syncTabPanelState({ sessionId: state.currentSessionId, draftText: "" }, true);
+      if (typeof notifyPortBoundSession === "function") {
+        notifyPortBoundSession(state.currentSessionId);
+      }
       if (res.title) {
         state.sessionTitle = res.title;
         if (headerTitleEl) headerTitleEl.textContent = res.title;
@@ -3172,21 +3240,43 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
       finalizeAssistantTurnDOM(currentTurnRefs);
     }
   } catch (err) {
+    if (state.managedRequestId !== requestId) return;
     currentTurnRefs.mdBody.innerHTML = `<div class="error-bubble">${escapeHtml(
       err?.message || String(err),
     )}</div>`;
     finalizeAssistantTurnDOM(currentTurnRefs);
   } finally {
-    updateRunningUI(false);
-    state.activeRequestId = null;
-    state.managedRequestId = null;
-    liveAssistantRefs = null;
-    scrollToBottom(false);
+    if (typeof recentlyManagedRequestIds !== "undefined") {
+      recentlyManagedRequestIds.add(requestId);
+      if (recentlyManagedRequestIds.size > 20) {
+        const oldest = recentlyManagedRequestIds.values().next().value;
+        if (oldest !== undefined) recentlyManagedRequestIds.delete(oldest);
+      }
+    }
+    if (state.managedRequestId === requestId || state.activeRequestId === requestId) {
+      updateRunningUI(false);
+      state.activeRequestId = null;
+      state.managedRequestId = null;
+      liveAssistantRefs = null;
+      scrollToBottom(false);
+    }
+  }
+  if (conflictSessionId) {
+    if (conflictNotice && typeof showComposerNotice === "function") {
+      showComposerNotice(conflictNotice);
+    }
+    await loadChromeSessionIntoView(conflictSessionId, { silent: true });
   }
 }
 
+let loadSessionSeq = 0;
+
 function startNewChat() {
+  if (typeof detachPassiveStreamIfNeeded === "function") {
+    detachPassiveStreamIfNeeded();
+  }
   if (state.running) return;
+  loadSessionSeq += 1;
   state.currentSessionId = null;
   state.sessionTitle = "New thread";
   setInteractionMode("agent");
@@ -3197,6 +3287,9 @@ function startNewChat() {
   syncComposerTextareaLayout();
   syncSendButtonState();
   syncTabPanelState({ sessionId: null, interactionMode: "agent", draftText: promptInput?.value || "" }, true);
+  if (typeof notifyPortBoundSession === "function") {
+    notifyPortBoundSession(null);
+  }
   closeAllSheets();
   closeAllPopovers();
   promptInput.focus();
@@ -3204,7 +3297,11 @@ function startNewChat() {
 
 function renderSessionRecordIntoView(sess) {
   if (!sess) return;
+  if (typeof loadSessionSeq === "number") loadSessionSeq += 1;
   state.currentSessionId = sess.sessionId;
+  if (typeof notifyPortBoundSession === "function") {
+    notifyPortBoundSession(state.currentSessionId);
+  }
   state.sessionTitle = sess.title || "Thread";
   if (headerTitleEl) headerTitleEl.textContent = state.sessionTitle;
   setInteractionMode("agent");
@@ -3238,26 +3335,50 @@ function renderSessionRecordIntoView(sess) {
   scrollToBottom(true);
 }
 
-async function loadChromeSessionIntoView(sessionId) {
-  closeAllSheets();
-  closeAllPopovers();
+async function loadChromeSessionIntoView(sessionId, { silent = false } = {}) {
+  if (!state.managedRequestId && typeof detachPassiveStreamIfNeeded === "function") {
+    detachPassiveStreamIfNeeded();
+  }
+  if (state.running && state.managedRequestId && !silent) return;
+  const seq = typeof loadSessionSeq === "number" ? ++loadSessionSeq : 0;
+  if (!silent) {
+    closeAllSheets();
+    closeAllPopovers();
+  }
 
   const res = await sendRuntimeMessage({
     type: "sidepanel:loadSession",
     sessionId,
+    tabId: BOUND_TAB_ID || null,
   });
+  if (typeof loadSessionSeq === "number" && seq !== loadSessionSeq) return;
   if (!res?.ok || !res.session) {
-    messagesListEl.innerHTML = `<div class="error-bubble">${escapeHtml(
-      res?.error || "Unable to load thread.",
-    )}</div>`;
-    updateEmptyState();
+    if (!silent) {
+      messagesListEl.innerHTML = `<div class="error-bubble">${escapeHtml(
+        res?.error || "Unable to load thread.",
+      )}</div>`;
+      updateEmptyState();
+    }
     return;
   }
 
   const sess = res.session;
-  renderSessionRecordIntoView(sess);
+  const msgs = Array.isArray(sess.messages) ? sess.messages : [];
+  if (res.activeTurn && res.activeTurn.requestId) {
+    const hasTrailingAssistant =
+      msgs.length > 0 && msgs[msgs.length - 1]?.role === "assistant";
+    const priorMsgs = hasTrailingAssistant ? msgs.slice(0, -1) : msgs;
+    const userAlreadyRendered =
+      priorMsgs.length > 0 && priorMsgs[priorMsgs.length - 1]?.role === "user";
+    renderSessionRecordIntoView({ ...sess, messages: priorMsgs });
+    attachToActiveTurn(res.activeTurn, res.pendingPermissions || [], {
+      includeUserBubble: !userAlreadyRendered,
+    });
+  } else {
+    renderSessionRecordIntoView(sess);
+  }
   syncTabPanelState({ sessionId: sess.sessionId }, true);
-  if (sess.permissionMode && ["auto", "ask", "full"].includes(sess.permissionMode)) {
+  if (!silent && sess.permissionMode && ["auto", "ask", "full"].includes(sess.permissionMode)) {
     sendRuntimeMessage({
       type: "sidepanel:setConfig",
       payload: {
@@ -4221,33 +4342,145 @@ sendBtn.addEventListener("click", () => {
 
 function applyTurnEnded(msg = {}) {
   if (!msg.requestId) return;
-  if (state.managedRequestId && msg.requestId === state.managedRequestId) return;
-  if (!state.running || state.activeRequestId !== msg.requestId) return;
-  const refs = liveAssistantRefs;
-  if (refs) {
-    if (!msg.ok && msg.error) {
-      const errDiv = document.createElement("div");
-      errDiv.className = "error-bubble";
-      errDiv.textContent = msg.error || "Request failed.";
-      refs.mdBody.innerHTML = "";
-      refs.mdBody.appendChild(errDiv);
-    } else {
-      if (msg.sessionId) state.currentSessionId = msg.sessionId;
-      if (msg.title) {
-        state.sessionTitle = msg.title;
-        if (headerTitleEl) headerTitleEl.textContent = msg.title;
+  if (
+    (state.managedRequestId && msg.requestId === state.managedRequestId) ||
+    (typeof recentlyManagedRequestIds !== "undefined" && recentlyManagedRequestIds.has(msg.requestId))
+  ) {
+    if (typeof recentlyManagedRequestIds !== "undefined") {
+      recentlyManagedRequestIds.delete(msg.requestId);
+    }
+    return;
+  }
+  if (state.running && state.activeRequestId === msg.requestId) {
+    const refs = liveAssistantRefs;
+    if (refs) {
+      if (msg.ok === false || msg.error) {
+        const errDiv = document.createElement("div");
+        errDiv.className = "error-bubble";
+        errDiv.textContent = msg.error || "Request failed.";
+        refs.mdBody.innerHTML = "";
+        refs.mdBody.appendChild(errDiv);
+      } else {
+        if (msg.sessionId) state.currentSessionId = msg.sessionId;
+        if (msg.title) {
+          state.sessionTitle = msg.title;
+          if (headerTitleEl) headerTitleEl.textContent = msg.title;
+        }
+        if (!refs.rawText) {
+          refs.mdBody.innerHTML =
+            msg.stopReason === "cancelled" ? `<p><em>Stopped.</em></p>` : `<p><em>Completed.</em></p>`;
+        }
       }
-      if (!refs.rawText) {
-        refs.mdBody.innerHTML =
-          msg.stopReason === "cancelled" ? `<p><em>Stopped.</em></p>` : `<p><em>Completed.</em></p>`;
+      finalizeAssistantTurnDOM(refs);
+    }
+    if (typeof notifyPortBoundSession === "function" && msg.sessionId) {
+      notifyPortBoundSession(state.currentSessionId);
+    }
+    updateRunningUI(false);
+    state.activeRequestId = null;
+    liveAssistantRefs = null;
+    scrollToBottom(false);
+    return;
+  }
+  if (
+    !state.running &&
+    state.currentSessionId &&
+    msg.sessionId &&
+    msg.sessionId === state.currentSessionId &&
+    typeof loadChromeSessionIntoView === "function"
+  ) {
+    loadChromeSessionIntoView(state.currentSessionId, { silent: true }).catch(() => {});
+  }
+}
+
+function detachPassiveStreamIfNeeded() {
+  if (state.running && !state.managedRequestId) {
+    state.activeRequestId = null;
+    liveAssistantRefs = null;
+    updateRunningUI(false);
+  }
+}
+
+function attachToActiveTurn(turn, pendingPermissions = [], options = {}) {
+  if (!turn || !turn.requestId) return null;
+  const reqIdStr = String(turn.requestId);
+  if (turn.sessionId) {
+    state.currentSessionId = turn.sessionId;
+  }
+  if (turn.title) {
+    state.sessionTitle = turn.title;
+    if (headerTitleEl) headerTitleEl.textContent = turn.title;
+  }
+  if (typeof notifyPortBoundSession === "function") {
+    notifyPortBoundSession(state.currentSessionId);
+  }
+
+  const allUserNodes = Array.from(messagesListEl.querySelectorAll(".msg-user"));
+  const existingUserNode = allUserNodes.find((el) => el.dataset?.requestId === reqIdStr);
+  const existingAssistantNode = Array.from(messagesListEl.querySelectorAll(".msg-assistant")).find(
+    (el) => el.dataset?.requestId === reqIdStr,
+  );
+
+  if (!existingAssistantNode) {
+    const lastChild = messagesListEl.children[messagesListEl.children.length - 1];
+    const lastChildIsUser = Boolean(
+      lastChild &&
+        (lastChild.classList?.contains("user-turn-wrap") || lastChild.classList?.contains("msg-user")),
+    );
+    const shouldAppendUser =
+      options.includeUserBubble !== undefined
+        ? Boolean(options.includeUserBubble)
+        : !lastChildIsUser;
+
+    if (!existingUserNode) {
+      if (shouldAppendUser && (turn.userText || (Array.isArray(turn.attachments) && turn.attachments.length > 0))) {
+        appendUserMessageDOM(turn.userText || "", turn.attachments || [], { requestId: reqIdStr });
+        const updatedUserNodes = Array.from(messagesListEl.querySelectorAll(".msg-user"));
+        const appendedUser = updatedUserNodes[updatedUserNodes.length - 1];
+        if (appendedUser && !appendedUser.dataset.requestId) {
+          appendedUser.dataset.requestId = reqIdStr;
+        }
+        const appendedWrap = messagesListEl.children[messagesListEl.children.length - 1];
+        if (appendedWrap && appendedWrap.classList?.contains("user-turn-wrap") && !appendedWrap.dataset.requestId) {
+          appendedWrap.dataset.requestId = reqIdStr;
+        }
+      } else if (lastChildIsUser) {
+        const lastUser = allUserNodes[allUserNodes.length - 1];
+        if (lastUser && !lastUser.dataset.requestId) {
+          lastUser.dataset.requestId = reqIdStr;
+        }
+        if (lastChild && lastChild.classList?.contains("user-turn-wrap") && !lastChild.dataset.requestId) {
+          lastChild.dataset.requestId = reqIdStr;
+        }
       }
     }
-    finalizeAssistantTurnDOM(refs);
+
+    const turnRefs = createAssistantTurnDOM({
+      thoughts: turn.thoughts || turn.assistantMsg?.thoughts || "",
+      toolCalls: turn.toolCalls || turn.assistantMsg?.toolCalls || [],
+      text: turn.text || turn.assistantMsg?.text || "",
+      userPromptForShortcut: turn.userText || "",
+      streaming: true,
+    });
+    turnRefs.container.dataset.requestId = reqIdStr;
+    liveAssistantRefs = turnRefs;
   }
-  updateRunningUI(false);
-  state.activeRequestId = null;
-  liveAssistantRefs = null;
-  scrollToBottom(false);
+
+  state.activeRequestId = turn.requestId;
+  updateRunningUI(true);
+
+  if (Array.isArray(pendingPermissions) && pendingPermissions.length > 0 && liveAssistantRefs) {
+    for (const perm of pendingPermissions) {
+      if (!perm?.requestId || perm.requestId === state.activeRequestId) {
+        renderPermissionRequestCard(liveAssistantRefs, perm);
+      }
+    }
+  }
+
+  if (typeof scrollToBottom === "function") {
+    scrollToBottom(true);
+  }
+  return liveAssistantRefs;
 }
 
 function restoreActiveTurnFromInit(init = {}) {
@@ -4261,41 +4494,39 @@ function restoreActiveTurnFromInit(init = {}) {
             (state.currentSessionId && t.sessionId === state.currentSessionId),
         )
       : rawActiveTurns;
+  const pendingPermissions = Array.isArray(init.pendingPermissions) ? init.pendingPermissions : [];
   if (!state.running && activeTurns.length > 0) {
-    const matchingTurn = state.currentSessionId
-      ? activeTurns.find((t) => t.sessionId === state.currentSessionId)
-      : messagesListEl.children.length === 0
-        ? activeTurns[0]
-        : null;
+    let matchingTurn = null;
+    if (state.currentSessionId) {
+      matchingTurn = activeTurns.find((t) => t.sessionId === state.currentSessionId) || null;
+    } else if (messagesListEl.children.length === 0) {
+      const hasBoundTab = typeof BOUND_TAB_ID === "number" && Boolean(BOUND_TAB_ID);
+      const isInitSnapshot =
+        init && typeof init === "object" && ("tabState" in init || "boundSession" in init || "boundTabId" in init);
+      if (hasBoundTab) {
+        matchingTurn =
+          activeTurns.find(
+            (t) => !t.sessionId && (!t.tabId || Number(t.tabId) === BOUND_TAB_ID),
+          ) || null;
+      } else if (isInitSnapshot) {
+        matchingTurn = activeTurns.find((t) => !t.sessionId && !t.tabId) || null;
+      } else {
+        matchingTurn = activeTurns.find((t) => !t.tabId) || null;
+      }
+    }
     if (matchingTurn && matchingTurn.requestId) {
-      state.currentSessionId = matchingTurn.sessionId || state.currentSessionId;
-      if (matchingTurn.title) {
-        state.sessionTitle = matchingTurn.title;
-        if (headerTitleEl) headerTitleEl.textContent = matchingTurn.title;
-      }
-      const existingNode = Array.from(messagesListEl.querySelectorAll(".msg-assistant")).find(
-        (el) => el.dataset.requestId === String(matchingTurn.requestId),
+      const lastChild = messagesListEl.children[messagesListEl.children.length - 1];
+      const lastChildIsUser = Boolean(
+        lastChild &&
+          (lastChild.classList?.contains("user-turn-wrap") || lastChild.classList?.contains("msg-user")),
       );
-      if (!existingNode) {
-        if (messagesListEl.children.length === 0 && matchingTurn.userText) {
-          appendUserMessageDOM(matchingTurn.userText, []);
-        }
-        const turnRefs = createAssistantTurnDOM({
-          thoughts: matchingTurn.thoughts || matchingTurn.assistantMsg?.thoughts || "",
-          toolCalls: matchingTurn.toolCalls || matchingTurn.assistantMsg?.toolCalls || [],
-          text: matchingTurn.text || matchingTurn.assistantMsg?.text || "",
-          userPromptForShortcut: matchingTurn.userText || "",
-          streaming: true,
-        });
-        turnRefs.container.dataset.requestId = String(matchingTurn.requestId);
-        liveAssistantRefs = turnRefs;
-      }
-      state.activeRequestId = matchingTurn.requestId;
-      updateRunningUI(true);
+      attachToActiveTurn(matchingTurn, pendingPermissions, {
+        includeUserBubble: !lastChildIsUser,
+      });
+      return;
     }
   }
 
-  const pendingPermissions = Array.isArray(init.pendingPermissions) ? init.pendingPermissions : [];
   if (pendingPermissions.length > 0 && liveAssistantRefs) {
     for (const perm of pendingPermissions) {
       if (!perm?.requestId || perm.requestId === state.activeRequestId) {
@@ -4330,17 +4561,55 @@ function syncFromInitSnapshot(init) {
     }
   }
 
-  if (init.boundSession && messagesListEl.children.length === 0 && !state.running) {
-    const activeReqForBound = (init.activeTurns || []).find(
-      (t) => t.sessionId && t.sessionId === init.boundSession.sessionId,
-    );
-    if (!activeReqForBound) {
-      renderSessionRecordIntoView(init.boundSession);
-    } else {
-      const priorMsgs = Array.isArray(init.boundSession.messages)
-        ? init.boundSession.messages.slice(0, -1)
-        : [];
-      renderSessionRecordIntoView({ ...init.boundSession, messages: priorMsgs });
+  const activeReqForBound = init.boundSession
+    ? (init.activeTurns || []).find(
+        (t) => t.sessionId && t.sessionId === init.boundSession.sessionId,
+      )
+    : null;
+
+  let needsPassiveResync = false;
+  if (
+    state.running &&
+    !state.managedRequestId &&
+    init.boundSession &&
+    state.currentSessionId === init.boundSession.sessionId
+  ) {
+    detachPassiveStreamIfNeeded();
+    needsPassiveResync = true;
+  }
+
+  if (
+    !init.boundSession &&
+    !state.managedRequestId &&
+    state.currentSessionId &&
+    !init.tabState?.sessionId &&
+    !(init.sessions || []).some((s) => s.sessionId === state.currentSessionId)
+  ) {
+    detachPassiveStreamIfNeeded();
+    if (!state.running) startNewChat();
+  }
+
+  if (init.boundSession && !state.running) {
+    const renderedCount =
+      messagesListEl.querySelectorAll(".msg-user").length +
+      messagesListEl.querySelectorAll(".msg-assistant").length;
+    const backendMsgs = Array.isArray(init.boundSession.messages)
+      ? init.boundSession.messages
+      : [];
+    const shouldSyncEmpty = messagesListEl.children.length === 0;
+    const shouldCatchUpReconnect =
+      state.currentSessionId === init.boundSession.sessionId &&
+      (needsPassiveResync || backendMsgs.length > renderedCount || Boolean(activeReqForBound));
+
+    if (shouldSyncEmpty || shouldCatchUpReconnect) {
+      if (!activeReqForBound) {
+        renderSessionRecordIntoView(init.boundSession);
+      } else {
+        const hasTrailingAssistant =
+          backendMsgs.length > 0 && backendMsgs[backendMsgs.length - 1]?.role === "assistant";
+        const priorMsgs = hasTrailingAssistant ? backendMsgs.slice(0, -1) : backendMsgs;
+        renderSessionRecordIntoView({ ...init.boundSession, messages: priorMsgs });
+      }
     }
   }
 
@@ -4361,12 +4630,27 @@ function syncFromInitSnapshot(init) {
   populateAgentCatalog(init.agentStatus);
   renderBridgeStatus(init.bridgeStatus);
   restoreActiveTurnFromInit(init);
+  if (typeof notifyPortBoundSession === "function") {
+    notifyPortBoundSession(state.currentSessionId);
+  }
 }
 
 // Live Runtime Port & Initial Bootstrap
 let livePort = null;
 let reconnectPortTimer = null;
 let reconnectBackoffMs = 1000;
+
+function notifyPortBoundSession(sessionId = state.currentSessionId) {
+  if (typeof livePort === "undefined" || !livePort || typeof livePort.postMessage !== "function") {
+    return;
+  }
+  try {
+    livePort.postMessage({
+      type: "sidepanel:bindSession",
+      sessionId: sessionId || null,
+    });
+  } catch {}
+}
 
 function handleLivePortMessage(msg) {
   if (!msg || typeof msg !== "object") return;
@@ -4375,10 +4659,44 @@ function handleLivePortMessage(msg) {
     renderBridgeStatus(msg.status);
   } else if (msg.type === "sidepanel:tabsChanged") {
     refreshTabsList();
+  } else if (msg.type === "sidepanel:turnStarted") {
+    if (!msg.requestId) return;
+    if (msg.requestId === state.managedRequestId || msg.requestId === state.activeRequestId) return;
+    if (state.managedRequestId) return;
+    if (!state.currentSessionId || !msg.sessionId || msg.sessionId !== state.currentSessionId) return;
+    detachPassiveStreamIfNeeded();
+    attachToActiveTurn(
+      {
+        requestId: msg.requestId,
+        sessionId: msg.sessionId,
+        userText: msg.userText || "",
+        attachments: Array.isArray(msg.attachments) ? msg.attachments : [],
+        title: msg.title || null,
+        thoughts: "",
+        toolCalls: [],
+        text: "",
+      },
+      [],
+      { includeUserBubble: true },
+    );
   } else if (msg.type === "sidepanel:agentEvent") {
     handleIncomingAgentEvent(msg.payload);
   } else if (msg.type === "sidepanel:turnEnded") {
     applyTurnEnded(msg);
+  } else if (msg.type === "sidepanel:sessionDeleted") {
+    if (msg.sessionId && state.currentSessionId === msg.sessionId) {
+      state.activeRequestId = null;
+      state.managedRequestId = null;
+      liveAssistantRefs = null;
+      updateRunningUI(false);
+      startNewChat();
+    }
+    if (msg.sessionId && Array.isArray(state.sessions)) {
+      state.sessions = state.sessions.filter((s) => s.sessionId !== msg.sessionId);
+      if (historyDrawer && !historyDrawer.classList.contains("hidden")) {
+        renderHistoryDrawer();
+      }
+    }
   } else if (msg.type === "sidepanel:sessionsUpdated") {
     state.sessions = msg.sessions || [];
     if (!historyDrawer.classList.contains("hidden")) renderHistoryDrawer();
@@ -4455,6 +4773,9 @@ function connectLivePort() {
     const port = chrome.runtime.connect({ name: portName });
     livePort = port;
     port.onMessage.addListener(handleLivePortMessage);
+    if (state.currentSessionId) {
+      notifyPortBoundSession(state.currentSessionId);
+    }
     port.onDisconnect.addListener(() => {
       if (livePort === port) livePort = null;
       if (reconnectPortTimer) return;

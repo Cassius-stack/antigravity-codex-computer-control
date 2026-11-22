@@ -93,7 +93,7 @@ const pendingNativeRpcs = new Map(); // rpcId -> { resolve, reject, timer }
 
 // Live Side Panel UI Ports & Per-Tab Contextual Side Panel State
 const sidepanelPorts = new Set();
-const sidepanelPortMeta = new Map(); // port -> { tabId: number | null }
+const sidepanelPortMeta = new Map(); // port -> { tabId: number | null, sessionId: string | null, sessionExplicit?: boolean }
 const configuredSidePanelTabIds = new Set();
 const selectionPopupInjectedTabIds = new Set();
 const selectionPopupInFlightByTabId = new Map();
@@ -668,12 +668,46 @@ function setupContextMenus() {
   } catch {}
 }
 
-function hasConnectedSidePanelForTab(tabId = null) {
-  const tid = Number.isInteger(Number(tabId)) && Number(tabId) > 0 ? Number(tabId) : null;
-  if (tid === null) return sidepanelPorts.size > 0;
+function getEffectivePortSessionId(meta) {
+  if (!meta) return null;
+  if (meta.sessionExplicit) return meta.sessionId || null;
+  if (meta.sessionId) return meta.sessionId;
+  if (meta.tabId !== null) {
+    return tabPanelStateByTabId.get(meta.tabId)?.sessionId || null;
+  }
+  return null;
+}
+
+function syncPortMetaSessionForTab(tabId, sessionId, { explicit = true } = {}) {
+  const tid = Number(tabId);
+  if (!Number.isInteger(tid) || tid <= 0) return;
+  const cleanSid = typeof sessionId === "string" && sessionId.trim() ? sessionId.trim() : null;
   for (const port of sidepanelPorts) {
     const meta = sidepanelPortMeta.get(port);
-    if (!meta || meta.tabId === null || meta.tabId === tid) {
+    if (!meta || meta.tabId !== tid) continue;
+    if (explicit) {
+      meta.sessionId = cleanSid;
+      meta.sessionExplicit = true;
+    } else if (!meta.sessionExplicit && !meta.sessionId && cleanSid) {
+      meta.sessionId = cleanSid;
+    }
+  }
+}
+
+function hasConnectedSidePanelForTab(tabId = null, sessionId = null) {
+  const tid = Number.isInteger(Number(tabId)) && Number(tabId) > 0 ? Number(tabId) : null;
+  const sid = typeof sessionId === "string" && sessionId.trim() ? sessionId.trim() : null;
+  if (tid === null && !sid) return sidepanelPorts.size > 0;
+  for (const port of sidepanelPorts) {
+    const meta = sidepanelPortMeta.get(port);
+    if (!meta) return true;
+    if (meta.tabId === null) {
+      if (!meta.sessionId || !sid || meta.sessionId === sid) return true;
+      continue;
+    }
+    const portSid = getEffectivePortSessionId(meta);
+    if (sid && portSid === sid) return true;
+    if (tid !== null && meta.tabId === tid && (!sid || !meta.sessionExplicit || portSid === sid)) {
       return true;
     }
   }
@@ -683,11 +717,31 @@ function hasConnectedSidePanelForTab(tabId = null) {
 function broadcastToSidePanels(msg, opts = {}) {
   const rawTabId = opts?.tabId;
   const targetTabId = Number.isInteger(Number(rawTabId)) && Number(rawTabId) > 0 ? Number(rawTabId) : null;
+  const rawSessionId = opts?.sessionId;
+  const targetSessionId =
+    typeof rawSessionId === "string" && rawSessionId.trim() ? rawSessionId.trim() : null;
   for (const port of Array.from(sidepanelPorts)) {
-    if (targetTabId !== null) {
+    if (targetTabId !== null || targetSessionId) {
       const meta = sidepanelPortMeta.get(port);
-      if (meta && meta.tabId !== null && meta.tabId !== targetTabId) {
-        continue;
+      if (meta) {
+        const portSessionId = getEffectivePortSessionId(meta);
+        if (meta.tabId === null) {
+          // Legacy unscoped port: respect an explicitly bound sessionId, otherwise preserve global delivery.
+          if (targetSessionId && meta.sessionId && meta.sessionId !== targetSessionId) {
+            continue;
+          }
+        } else {
+          const matchesSession = Boolean(targetSessionId && portSessionId === targetSessionId);
+          const matchesTab =
+            targetTabId !== null &&
+            meta.tabId === targetTabId &&
+            (!targetSessionId ||
+              (!meta.sessionExplicit && !meta.sessionId) ||
+              portSessionId === targetSessionId);
+          if (!matchesSession && !matchesTab) {
+            continue;
+          }
+        }
       }
     }
     try {
@@ -736,6 +790,9 @@ function updateTabPanelState(tabId, patch = {}) {
     updatedAt: Date.now(),
   };
   tabPanelStateByTabId.set(tid, next);
+  if (patch.sessionId !== undefined) {
+    syncPortMetaSessionForTab(tid, next.sessionId, { explicit: true });
+  }
   if (tabPanelStateByTabId.size > 100) {
     const oldest = tabPanelStateByTabId.keys().next().value;
     if (oldest !== undefined) tabPanelStateByTabId.delete(oldest);
@@ -925,6 +982,7 @@ async function restoreSessionState() {
                 ...st,
                 interactionMode: "agent",
               });
+              syncPortMetaSessionForTab(tid, st.sessionId || null, { explicit: false });
             } else if (eagerSessionOnlyTabIds.has(tid)) {
               tabPanelStateByTabId.set(tid, {
                 ...st,
@@ -935,6 +993,7 @@ async function restoreSessionState() {
                   typeof st.includeActiveTab === "boolean" ? st.includeActiveTab : existing.includeActiveTab,
                 interactionMode: "agent",
               });
+              syncPortMetaSessionForTab(tid, existing.sessionId || null, { explicit: false });
               eagerSessionOnlyTabIds.delete(tid);
             }
           }
@@ -1722,10 +1781,12 @@ function handleAgentStreamEvent(params = {}) {
   const turn = requestId ? activeTurnByRequest.get(requestId) : null;
   const turnTabId = turn?.tabId || null;
   const isInlineTurn = Boolean(turn?.isInlineAsk);
+  let effectiveSid = sessionId || turn?.sessionId || null;
+  let broadcastTabId = turnTabId;
 
   if (event === "permission_request") {
     const permId = params.permRequestId ? String(params.permRequestId) : "";
-    if (isInlineTurn || !hasConnectedSidePanelForTab(turnTabId)) {
+    if (isInlineTurn || !hasConnectedSidePanelForTab(turnTabId, effectiveSid)) {
       const denyOptionId = pickDenyPermissionOptionId(params.options);
       const toolDesc = describeToolCallForActivity(params.toolCall);
       if (turn) {
@@ -1757,7 +1818,7 @@ function handleAgentStreamEvent(params = {}) {
         event: "permission_request",
         requestId: requestId || null,
         permRequestId: permId,
-        sessionId: sessionId || turn?.sessionId || null,
+        sessionId: effectiveSid,
         tabId: turnTabId,
         toolCall: params.toolCall || null,
         options: Array.isArray(params.options) ? params.options : [],
@@ -1765,10 +1826,14 @@ function handleAgentStreamEvent(params = {}) {
       });
     }
   } else if (event === "permission_resolved") {
-    if (params.permRequestId) {
-      pendingPermissionRequests.delete(String(params.permRequestId));
+    const permId = params.permRequestId ? String(params.permRequestId) : "";
+    const existingPerm = permId ? pendingPermissionRequests.get(permId) || null : null;
+    if (permId) {
+      pendingPermissionRequests.delete(permId);
     }
     if (isInlineTurn) return;
+    if (!broadcastTabId && existingPerm?.tabId) broadcastTabId = existingPerm.tabId;
+    if (!effectiveSid && existingPerm?.sessionId) effectiveSid = existingPerm.sessionId;
   } else if (event === "session_created" && sessionId) {
     if (turn) {
       turn.sessionId = sessionId;
@@ -1871,9 +1936,13 @@ function handleAgentStreamEvent(params = {}) {
   broadcastToSidePanels(
     {
       type: "sidepanel:agentEvent",
-      payload: turnTabId ? { ...params, tabId: turnTabId } : params,
+      payload: {
+        ...params,
+        ...(broadcastTabId ? { tabId: broadcastTabId } : {}),
+        ...(effectiveSid ? { sessionId: effectiveSid } : {}),
+      },
     },
-    { tabId: turnTabId },
+    { tabId: broadcastTabId, sessionId: effectiveSid },
   );
 }
 
@@ -1976,6 +2045,20 @@ async function runSidePanelPrompt({
     err.code = -32010;
     throw err;
   }
+
+  const assertNoConcurrentSessionTurn = () => {
+    if (isInlineAsk || !sessionId) return;
+    for (const activeTurn of activeTurnByRequest.values()) {
+      if (activeTurn && !activeTurn.isInlineAsk && activeTurn.sessionId === sessionId) {
+        const busyErr = new Error(
+          "This thread is already running in another tab. Wait for it to finish or stop it first.",
+        );
+        busyErr.code = -32022;
+        throw busyErr;
+      }
+    }
+  };
+  assertNoConcurrentSessionTurn();
 
   const confirmedHostsSet = new Set(
     (Array.isArray(siteAccessConfirmedHosts) ? siteAccessConfirmedHosts : [])
@@ -2163,6 +2246,8 @@ async function runSidePanelPrompt({
     isInlineAsk: Boolean(isInlineAsk),
   });
 
+  assertNoConcurrentSessionTurn();
+
   const now = Date.now();
   if (sessionId && chromeSessions.has(sessionId)) {
     const rec = chromeSessions.get(sessionId);
@@ -2221,6 +2306,21 @@ async function runSidePanelPrompt({
     scheduledTaskName,
     assistantMsg,
   });
+
+  if (!isInlineAsk && sessionId) {
+    broadcastToSidePanels(
+      {
+        type: "sidepanel:turnStarted",
+        requestId,
+        tabId: ownerTabId,
+        sessionId,
+        userText: cleanText,
+        attachments,
+        title: chromeSessions.get(sessionId)?.title || initialTitle,
+      },
+      { tabId: ownerTabId, sessionId },
+    );
+  }
 
   if (!isInlineAsk && effectiveInteractionMode === "agent") {
     recordBrowserActivity({
@@ -2287,7 +2387,7 @@ async function runSidePanelPrompt({
     const activeTurn = activeTurnByRequest.get(requestId);
     const endedSid = finalResult?.sessionId || activeTurn?.sessionId || sessionId || null;
     const endedTabId = activeTurn?.tabId || ownerTabId || null;
-    if (!isInlineAsk && endedTabId && endedSid) {
+    if (!isInlineAsk && endedTabId && endedSid && chromeSessions.has(endedSid)) {
       updateTabPanelState(endedTabId, { sessionId: endedSid });
     }
     for (const [permId, perm] of Array.from(pendingPermissionRequests.entries())) {
@@ -2296,10 +2396,11 @@ async function runSidePanelPrompt({
       }
     }
     activeTurnByRequest.delete(requestId);
-    if (!isInlineAsk) {
+    if (!isInlineAsk && (!endedSid || chromeSessions.has(endedSid))) {
       broadcastToSidePanels(
         {
           type: "sidepanel:turnEnded",
+          ok: !turnError,
           requestId,
           tabId: endedTabId,
           sessionId: endedSid,
@@ -2307,7 +2408,7 @@ async function runSidePanelPrompt({
           stopReason: finalResult?.stopReason || (turnError ? "error" : "end_turn"),
           error: turnError,
         },
-        { tabId: endedTabId },
+        { tabId: endedTabId, sessionId: endedSid },
       );
     }
   }
@@ -4530,8 +4631,40 @@ chrome.runtime.onConnect.addListener((port) => {
   const spMatch = /^ag-sidepanel(?::(\d+))?$/.exec(String(port.name || ""));
   if (spMatch) {
     const boundTabId = spMatch[1] ? Number(spMatch[1]) : null;
+    const cleanTabId = Number.isInteger(boundTabId) && boundTabId > 0 ? boundTabId : null;
+    const initialSessionId =
+      cleanTabId && tabPanelStateByTabId.get(cleanTabId)?.sessionId
+        ? String(tabPanelStateByTabId.get(cleanTabId).sessionId)
+        : null;
+    const meta = {
+      tabId: cleanTabId,
+      sessionId: initialSessionId,
+      sessionExplicit: false,
+    };
     sidepanelPorts.add(port);
-    sidepanelPortMeta.set(port, { tabId: Number.isInteger(boundTabId) && boundTabId > 0 ? boundTabId : null });
+    sidepanelPortMeta.set(port, meta);
+    if (port.onMessage?.addListener) {
+      port.onMessage.addListener((msg) => {
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "sidepanel:bindSession") {
+          const cleanSid =
+            typeof msg.sessionId === "string" && msg.sessionId.trim() ? msg.sessionId.trim() : null;
+          meta.sessionId = cleanSid;
+          meta.sessionExplicit = true;
+          if (meta.tabId && sessionStateRestoredDone && tabPanelStateByTabId.has(meta.tabId)) {
+            const existing = tabPanelStateByTabId.get(meta.tabId);
+            if (existing && existing.sessionId !== cleanSid) {
+              tabPanelStateByTabId.set(meta.tabId, {
+                ...existing,
+                sessionId: cleanSid,
+                updatedAt: Date.now(),
+              });
+              persistTabPanelStates().catch(() => {});
+            }
+          }
+        }
+      });
+    }
     port.onDisconnect.addListener(() => {
       sidepanelPorts.delete(port);
       sidepanelPortMeta.delete(port);
@@ -4617,6 +4750,39 @@ async function buildPopupStatus() {
     picker: getPickerSnapshot(),
     activityCount: browserActivityLog.length,
     lastFocusedWindowId,
+  };
+}
+
+function buildActiveTurnSnapshot(t) {
+  if (!t) return null;
+  const toolCalls = Array.isArray(t.assistantMsg?.toolCalls)
+    ? t.assistantMsg.toolCalls.map((tc) => ({ ...tc }))
+    : [];
+  const attachments = Array.isArray(t.attachments) ? t.attachments.map((a) => ({ ...a })) : [];
+  const thoughts = t.assistantMsg?.thoughts || "";
+  const text = t.assistantMsg?.text || "";
+  return {
+    requestId: t.requestId,
+    tabId: t.tabId || null,
+    sessionId: t.sessionId || null,
+    userText: t.userText || "",
+    attachments,
+    interactionMode: t.interactionMode || "agent",
+    permissionMode: t.permissionMode || "auto",
+    modelId: t.modelId || "",
+    title:
+      t.sessionId && chromeSessions.has(t.sessionId)
+        ? chromeSessions.get(t.sessionId).title
+        : t.initialTitle,
+    thoughts,
+    toolCalls,
+    text,
+    assistantMsg: {
+      role: "assistant",
+      text,
+      thoughts,
+      toolCalls,
+    },
   };
 }
 
@@ -4869,39 +5035,31 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const tabState = rawTabState
         ? { ...rawTabState, interactionMode: rawTabState.interactionMode || "agent" }
         : null;
+      if (reqTabId && tabState?.sessionId) {
+        syncPortMetaSessionForTab(reqTabId, tabState.sessionId, { explicit: false });
+      }
       const boundSession =
         tabState?.sessionId && chromeSessions.has(tabState.sessionId)
           ? chromeSessions.get(tabState.sessionId)
           : null;
       const allActiveTurns = Array.from(activeTurnByRequest.values())
         .filter((t) => !t.isInlineAsk)
-        .map((t) => ({
-          requestId: t.requestId,
-          tabId: t.tabId || null,
-          sessionId: t.sessionId || null,
-          userText: t.userText || "",
-          attachments: t.attachments || [],
-          interactionMode: t.interactionMode || "agent",
-          permissionMode: t.permissionMode || "auto",
-          modelId: t.modelId || "",
-          title: t.sessionId && chromeSessions.has(t.sessionId) ? chromeSessions.get(t.sessionId).title : t.initialTitle,
-          thoughts: t.assistantMsg?.thoughts || "",
-          toolCalls: Array.isArray(t.assistantMsg?.toolCalls) ? t.assistantMsg.toolCalls : [],
-          text: t.assistantMsg?.text || "",
-          assistantMsg: t.assistantMsg || { role: "assistant", text: "", thoughts: "", toolCalls: [] },
-        }));
+        .map((t) => buildActiveTurnSnapshot(t));
       const activeTurns = reqTabId
         ? allActiveTurns.filter(
             (t) =>
-              t.tabId === reqTabId ||
-              (tabState?.sessionId && t.sessionId && t.sessionId === tabState.sessionId),
+              (tabState?.sessionId && t.sessionId && t.sessionId === tabState.sessionId) ||
+              (t.tabId === reqTabId && (!t.sessionId || t.sessionId === tabState?.sessionId)),
           )
         : allActiveTurns;
       const activeReqIds = new Set(activeTurns.map((t) => t.requestId));
       const allPendingPerms = Array.from(pendingPermissionRequests.values());
       const pendingPermissions = reqTabId
         ? allPendingPerms.filter(
-            (p) => p.tabId === reqTabId || (p.requestId && activeReqIds.has(p.requestId)),
+            (p) =>
+              (p.requestId && activeReqIds.has(p.requestId)) ||
+              (tabState?.sessionId && p.sessionId && p.sessionId === tabState.sessionId) ||
+              (p.tabId === reqTabId && (!p.sessionId || p.sessionId === tabState?.sessionId)),
           )
         : allPendingPerms;
       const pickerSnap = getPickerSnapshot();
@@ -5137,11 +5295,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "sidepanel:cancelPrompt") {
+    let cancelSid = msg.sessionId || null;
+    let cancelReqId = msg.requestId || null;
+    if (!cancelReqId && cancelSid) {
+      for (const [reqId, t] of activeTurnByRequest.entries()) {
+        if (t && !t.isInlineAsk && t.sessionId === cancelSid) {
+          cancelReqId = reqId;
+          break;
+        }
+      }
+    } else if (cancelReqId && !cancelSid) {
+      cancelSid = activeTurnByRequest.get(cancelReqId)?.sessionId || null;
+    }
     callNativeAgentRpc(
       "agent.cancel",
       {
-        sessionId: msg.sessionId || null,
-        requestId: msg.requestId || null,
+        sessionId: cancelSid,
+        requestId: cancelReqId,
       },
       8_000,
     )
@@ -5151,8 +5321,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === "sidepanel:respondPermission") {
-    if (msg.permRequestId) {
-      pendingPermissionRequests.delete(String(msg.permRequestId));
+    const permId = msg.permRequestId ? String(msg.permRequestId) : "";
+    const perm = permId ? pendingPermissionRequests.get(permId) || null : null;
+    if (permId) {
+      pendingPermissionRequests.delete(permId);
+      broadcastToSidePanels(
+        {
+          type: "sidepanel:agentEvent",
+          payload: {
+            event: "permission_resolved",
+            permRequestId: msg.permRequestId,
+            requestId: perm?.requestId || null,
+            sessionId: perm?.sessionId || null,
+            tabId: perm?.tabId || null,
+          },
+        },
+        { tabId: perm?.tabId || null, sessionId: perm?.sessionId || null },
+      );
     }
     callNativeAgentRpc(
       "agent.respondPermission",
@@ -5169,8 +5354,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === "sidepanel:loadSession") {
     (async () => {
-      await ensureLocalStateLoaded();
+      await Promise.all([restoreSessionState(), ensureLocalStateLoaded()]);
       const sid = String(msg.sessionId || "").trim();
+      const reqTabId = Number.isInteger(Number(msg.tabId)) && Number(msg.tabId) > 0 ? Number(msg.tabId) : null;
       if (!sid || !chromeSessions.has(sid)) {
         sendResponse({
           ok: false,
@@ -5180,7 +5366,33 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         });
         return;
       }
+      if (reqTabId) {
+        updateTabPanelState(reqTabId, { sessionId: sid });
+      }
+      const findActiveSessionState = () => {
+        for (const t of activeTurnByRequest.values()) {
+          if (t && !t.isInlineAsk && t.sessionId === sid) {
+            return {
+              activeTurn: buildActiveTurnSnapshot(t),
+              pendingPermissions: Array.from(pendingPermissionRequests.values()).filter(
+                (p) => p && (p.requestId === t.requestId || p.sessionId === sid),
+              ),
+            };
+          }
+        }
+        return null;
+      };
       const localRec = chromeSessions.get(sid);
+      const inFlight = findActiveSessionState();
+      if (inFlight) {
+        sendResponse({
+          ok: true,
+          session: { ...localRec, messages: [...(localRec?.messages || [])] },
+          activeTurn: inFlight.activeTurn,
+          pendingPermissions: inFlight.pendingPermissions,
+        });
+        return;
+      }
       try {
         const effectiveCwd = localRec?.cwd || extensionSettings.cwd || null;
         const live = await callNativeAgentRpc(
@@ -5195,6 +5407,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           },
           18_000,
         );
+        const startedDuringLoad = findActiveSessionState();
+        if (startedDuringLoad) {
+          const latestRec = chromeSessions.get(sid) || localRec;
+          sendResponse({
+            ok: true,
+            session: { ...latestRec, messages: [...(latestRec?.messages || [])] },
+            activeTurn: startedDuringLoad.activeTurn,
+            pendingPermissions: startedDuringLoad.pendingPermissions,
+          });
+          return;
+        }
         if (live?.ok && Array.isArray(live.messages) && live.messages.length > 0) {
           const localUserMsgs = (localRec?.messages || []).filter((m) => m && m.role === "user");
           let userTurnIdx = 0;
@@ -5220,7 +5443,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       } catch {}
       sendResponse({
         ok: true,
-        session: localRec,
+        session: { ...localRec, messages: [...(localRec?.messages || [])] },
+        activeTurn: null,
+        pendingPermissions: [],
       });
     })();
     return true;
@@ -5238,6 +5463,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           clearedTabState = true;
         }
       }
+      if (sid) {
+        const canceledReqIds = new Set();
+        for (const [reqId, t] of Array.from(activeTurnByRequest.entries())) {
+          if (t && !t.isInlineAsk && t.sessionId === sid) {
+            canceledReqIds.add(reqId);
+            if (nativePort) {
+              callNativeAgentRpc("agent.cancel", { sessionId: sid, requestId: reqId }, 5_000).catch(() => {});
+            }
+          }
+        }
+        for (const [permId, perm] of Array.from(pendingPermissionRequests.entries())) {
+          if (perm && (perm.sessionId === sid || (perm.requestId && canceledReqIds.has(perm.requestId)))) {
+            pendingPermissionRequests.delete(permId);
+          }
+        }
+        for (const port of sidepanelPorts) {
+          const meta = sidepanelPortMeta.get(port);
+          if (meta && (meta.sessionId === sid || getEffectivePortSessionId(meta) === sid)) {
+            meta.sessionId = null;
+            meta.sessionExplicit = true;
+          }
+        }
+      }
       if (clearedTabState) persistTabPanelStates().catch(() => {});
       await flushChromeSessionsNow();
       if (sid && nativePort) {
@@ -5248,6 +5496,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         type: "sidepanel:sessionsUpdated",
         sessions,
       });
+      if (sid) {
+        broadcastToSidePanels({
+          type: "sidepanel:sessionDeleted",
+          sessionId: sid,
+        });
+      }
       sendResponse({ ok: true, sessions });
     })();
     return true;
