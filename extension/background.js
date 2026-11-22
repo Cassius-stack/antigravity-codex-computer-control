@@ -1910,6 +1910,32 @@ async function checkTabSiteAccessOrPrompt(tabId, confirmedHostsSet) {
   return null;
 }
 
+const SIDE_PANEL_LIQUID_UI_PROMPT = `Interactive Liquid UI: When an interactive visual genuinely elevates comprehension (formulas/calculations with simulator sliders, numeric charts, study quiz/flashcards, multi-option compare matrices, interactive checklists/steps, KPI metrics, or tabs — NEVER spam on simple 1-2 sentence replies), include ONE fenced \`\`\`liquid-ui block containing strictly valid JSON (zero HTML/JS, no comments, no trailing commas):
+- simulator: {"type":"simulator","title":"...","formulaDisplay":"...","inputs":[{"id":"x","label":"...","min":0,"max":100,"step":1,"value":25,"unit":""}],"outputs":[{"label":"...","formula":"x*2","decimals":1}],"plot":{"kind":"line","xVar":"x","xMin":0,"xMax":100,"formula":"x*2"}} (math ops: + - * / ^ % sqrt abs min max round floor ceil pow log ln log2 exp sin cos tan clamp pi e)
+- chart: {"type":"chart","variant":"bar|line|area|donut","title":"...","labels":[...],"series":[{"name":"...","values":[...]}],"unit":""}
+- quiz: {"type":"quiz","title":"...","questions":[{"prompt":"...","options":[...],"correctIndex":0,"explanation":"...","hint":"..."}]}
+- flashcards: {"type":"flashcards","title":"...","cards":[{"front":"...","back":"...","hint":"..."}]}
+- compare: {"type":"compare","title":"...","items":[{"name":"...","summary":"..."}],"rows":[{"feature":"...","values":[...]}]}
+- checklist: {"type":"checklist","title":"...","items":[{"label":"...","detail":"...","checked":false}]}
+- metrics: {"type":"metrics","title":"...","items":[{"label":"...","value":"...","delta":"...","trend":"up|down|neutral"}]}
+- tabs: {"type":"tabs","title":"...","tabs":[{"label":"...","summary":"...","widget":{...}}]}`;
+
+/**
+ * Assemble the ACP `systemPromptAppend` string for Side Panel or inline turns.
+ * Inline floating selection popups render compact plain markdown and omit Liquid UI schema guidance.
+ */
+function buildSidePanelSystemPromptAppend({ customInstructions = null, isInlineAsk = false } = {}) {
+  const userInstructions = String(customInstructions ?? extensionSettings.customInstructions ?? "").trim();
+  const parts = [];
+  if (!isInlineAsk) {
+    parts.push(SIDE_PANEL_LIQUID_UI_PROMPT);
+  }
+  if (userInstructions) {
+    parts.push(userInstructions);
+  }
+  return parts.join("\n\n") || null;
+}
+
 async function runSidePanelPrompt({
   requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   sessionId = null,
@@ -2132,7 +2158,10 @@ async function runSidePanelPrompt({
       : cleanText.replace(/\s+/g, " ").slice(0, 64) || originTitle || "Browser Chat";
 
   const effectiveCwd = String(cwd ?? extensionSettings.cwd ?? "").trim() || null;
-  const effectiveInstructions = String(customInstructions ?? extensionSettings.customInstructions ?? "").trim() || null;
+  const effectiveInstructions = buildSidePanelSystemPromptAppend({
+    customInstructions,
+    isInlineAsk: Boolean(isInlineAsk),
+  });
 
   const now = Date.now();
   if (sessionId && chromeSessions.has(sessionId)) {
@@ -5159,7 +5188,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           {
             sessionId: sid,
             cwd: effectiveCwd,
-            systemPromptAppend: extensionSettings.customInstructions || null,
+            systemPromptAppend: buildSidePanelSystemPromptAppend({
+              customInstructions: extensionSettings.customInstructions,
+              isInlineAsk: false,
+            }),
           },
           18_000,
         );

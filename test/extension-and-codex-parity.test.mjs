@@ -6724,3 +6724,982 @@ test("Legacy Theme Migration (themeDefaultVersion: 2), Persistent User Theme Acr
   assert.equal(initAfterReload.settings?.theme, "dark", "User-chosen dark theme with themeDefaultVersion: 2 must persist across reload");
   assert.equal(initAfterReload.settings?.themeDefaultVersion, 2);
 });
+
+test("Liquid UI Engine (extension/liquid-ui.js & liquid-ui.css): CSP Safety, safeEvaluateFormula, All 8 Widgets, Streaming Placeholder, and Markdown Enhancement", () => {
+  const luiJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.js"), "utf8");
+  const luiCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.css"), "utf8");
+
+  // 1. Strict Chrome MV3 CSP & borderless shadow-only CSS contracts
+  const luiCodeNoComments = luiJs.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  assert.ok(!/\beval\s*\(/.test(luiCodeNoComments), "liquid-ui.js must never call eval()");
+  assert.ok(!/\bnew\s+Function\b/.test(luiCodeNoComments), "liquid-ui.js must never call new Function()");
+  assert.ok(!/\.innerHTML\s*=/.test(luiCodeNoComments), "liquid-ui.js must have zero .innerHTML assignments");
+  assert.ok(!/\.outerHTML\s*=/.test(luiCodeNoComments), "liquid-ui.js must have zero .outerHTML assignments");
+  assert.ok(!luiCodeNoComments.includes("insertAdjacentHTML"), "liquid-ui.js must never call insertAdjacentHTML");
+  assert.ok(!/setTimeout\s*\(\s*["'`]/.test(luiCodeNoComments), "liquid-ui.js must never pass string code to setTimeout");
+
+  assert.ok(!/\bborder:\s*1px\b/i.test(luiCss), "liquid-ui.css must remain borderless (zero 1px borders)");
+  assert.ok(!/0\s+0\s+0\s+(?:0?\.\d+|[1-9](?:\.\d+)?)px/.test(luiCss), "liquid-ui.css must have zero 0 0 0 1px fake outline rings");
+  assert.ok(!/inset\s+0\s+1px\s+0/.test(luiCss), "liquid-ui.css must have zero inset 0 1px 0 hairlines");
+  assert.ok(!/#6366f1/i.test(luiCss), "liquid-ui.css must not use #6366f1");
+  assert.ok(!/#1a73e8/i.test(luiCss), "liquid-ui.css must not use #1a73e8");
+  assert.match(luiCss, /--lui-series-0:\s*#C96442/i, "liquid-ui.css light theme must define --lui-series-0");
+  assert.match(luiCss, /--lui-subsurface:\s*#F5F2EB/i, "liquid-ui.css light theme must define --lui-subsurface");
+  assert.match(luiCss, /html\[data-theme="dark"\][\s\S]*?--lui-series-0:\s*#D97757/i, "liquid-ui.css dark theme must define --lui-series-0");
+  assert.match(luiCss, /html\[data-theme="dark"\][\s\S]*?--lui-subsurface:\s*rgba\(255,\s*255,\s*255,\s*0\.045\)/, "liquid-ui.css dark theme must define elevated --lui-subsurface");
+  assert.match(luiCss, /\.md-body\s+\.lui-card\s+\.lui-title[\s\S]*?margin:\s*0;/, "liquid-ui.css must reset .md-body h4 top margin on .lui-title");
+  assert.match(luiCss, /\.lui-metrics-grid\s*>\s*\.lui-metric-cell:last-child:nth-child\(odd\)\s*\{\s*grid-column:\s*1\s*\/\s*-1;/, "liquid-ui.css must span odd trailing metric cell across row");
+  assert.ok(!/font-weight:\s*(?:480|520|550|560|620)\b/.test(luiCss), "liquid-ui.css must avoid macOS snap-to-bold weights");
+  assert.match(luiCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, "liquid-ui.css must support prefers-reduced-motion");
+
+  // 2. Pure Node-VM safeEvaluateFormula verification (no DOM required)
+  const formulaVm = vm.createContext({
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Error,
+    RegExp,
+    JSON,
+  });
+  vm.runInContext(luiJs, formulaVm, { filename: "extension/liquid-ui.js" });
+  const { safeEvaluateFormula } = formulaVm.AntigravityLiquidUI;
+  assert.equal(typeof safeEvaluateFormula, "function");
+
+  assert.equal(safeEvaluateFormula("2 + 3 * 4"), 14);
+  assert.equal(safeEvaluateFormula("(2 + 3) * 4"), 20);
+  assert.equal(safeEvaluateFormula("2 ^ 3 ^ 2"), 512, "Exponentiation must be right-associative");
+  assert.equal(safeEvaluateFormula("2 ^ -1"), 0.5, "Exponentiation must accept unary negative exponent");
+  assert.equal(safeEvaluateFormula("-2 ^ 2"), -4, "Unary minus must sit above power precedence");
+  assert.equal(safeEvaluateFormula("17 % 5 + 1.5e2"), 152);
+  assert.equal(safeEvaluateFormula("sqrt(81) + abs(-7) + min(9, 2, 5) + max(1, 4)"), 22);
+  assert.equal(safeEvaluateFormula("round(3.14159, 2) + floor(4.9) + ceil(1.1)"), 9.14);
+  assert.equal(safeEvaluateFormula("pow(3, 4) + log(100) + log(8, 2) + log2(16) + clamp(25, 0, 10)"), 100);
+  assert.ok(Math.abs(safeEvaluateFormula("ln(e) + exp(0) + sin(pi / 2) + cos(0) + tan(0)") - 4) < 1e-9);
+  assert.ok(
+    Math.abs(safeEvaluateFormula("p * (1 + r / 100) ^ t", { p: 10000, r: "6", t: 10 }) - 17908.4769654) < 1e-5,
+  );
+  assert.ok(Number.isNaN(safeEvaluateFormula("10 / 0")), "Division by zero must cleanly yield NaN");
+
+  for (const badExpr of [
+    "",
+    "   ",
+    "alert(1)",
+    "window.location",
+    "globalThis",
+    "document",
+    "eval('1')",
+    "Function('return 1')()",
+    "__proto__",
+    "constructor",
+    "prototype",
+    "toString",
+    "x; process.exit(1)",
+    "a = 1",
+    "$x + 1",
+    "arr[0]",
+    "unknownFn(2)",
+    "round()",
+    "clamp(1, 2)",
+    "missingVar + 1",
+    "1 + ".repeat(200) + "1",
+    "(".repeat(80) + "1" + ")".repeat(80),
+  ]) {
+    assert.throws(() => safeEvaluateFormula(badExpr, { x: 1 }), `Expected safeEvaluateFormula to reject "${badExpr.slice(0, 40)}"`);
+  }
+
+  // 3. Strict Trusted-Types DOM VM verification of renderWidget, createStreamingPlaceholder & enhanceMarkdownElement
+  function createStrictLiquidDomVm() {
+    class MockTextNode {
+      constructor(val) {
+        this.nodeType = 3;
+        this.nodeValue = String(val ?? "");
+        this.parentNode = null;
+        this.parentElement = null;
+      }
+      get textContent() {
+        return this.nodeValue;
+      }
+      set textContent(v) {
+        this.nodeValue = String(v ?? "");
+      }
+      remove() {
+        if (this.parentNode) this.parentNode.removeChild(this);
+      }
+    }
+
+    function matchesCompoundSelector(el, sel) {
+      if (!el || el.nodeType !== 1) return false;
+      const trimmed = sel.trim();
+      if (!trimmed) return false;
+      if (trimmed.includes("[")) {
+        const bracketIdx = trimmed.indexOf("[");
+        const base = trimmed.slice(0, bracketIdx);
+        const attrPart = trimmed.slice(bracketIdx + 1, -1);
+        const eqIdx = attrPart.indexOf("=");
+        if (base && !matchesCompoundSelector(el, base)) return false;
+        if (eqIdx === -1) return el.getAttribute(attrPart) !== null;
+        const k = attrPart.slice(0, eqIdx).trim();
+        const v = attrPart.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
+        return el.getAttribute(k) === v;
+      }
+      if (trimmed.startsWith(".")) {
+        const parts = trimmed.slice(1).split(".");
+        return parts.every((c) => el.classList.contains(c));
+      }
+      if (trimmed.startsWith("#")) {
+        return el.id === trimmed.slice(1);
+      }
+      if (trimmed.includes(".")) {
+        const [tag, ...classes] = trimmed.split(".");
+        return el.tagName === tag.toUpperCase() && classes.every((c) => el.classList.contains(c));
+      }
+      return el.tagName === trimmed.toUpperCase();
+    }
+
+    function matchesSimpleSelector(el, sel) {
+      const chain = sel.trim().split(/\s+/).filter(Boolean);
+      if (chain.length === 0) return false;
+      if (!matchesCompoundSelector(el, chain[chain.length - 1])) return false;
+      let cur = el.parentElement;
+      for (let i = chain.length - 2; i >= 0; i--) {
+        while (cur && !matchesCompoundSelector(cur, chain[i])) {
+          cur = cur.parentElement;
+        }
+        if (!cur) return false;
+        cur = cur.parentElement;
+      }
+      return true;
+    }
+
+    class MockElement {
+      constructor(tag) {
+        this.nodeType = 1;
+        this.tagName = String(tag || "div").toUpperCase();
+        this.parentNode = null;
+        this.parentElement = null;
+        this.childNodes = [];
+        this.attributes = new Map();
+        this.listeners = new Map();
+        this.dataset = {};
+        this._classes = new Set();
+        this.value = "";
+        this.disabled = false;
+        this.checked = false;
+        this.readOnly = false;
+        this.tabIndex = 0;
+        this.id = "";
+        this.focused = false;
+        const styleMap = {};
+        this.style = new Proxy(styleMap, {
+          get(target, prop) {
+            if (prop === "setProperty") return (k, v) => { target[k] = String(v); };
+            if (prop === "getPropertyValue") return (k) => target[k] || "";
+            return target[prop] ?? "";
+          },
+          set(target, prop, val) {
+            target[prop] = String(val);
+            return true;
+          },
+        });
+        this.classList = {
+          add: (...cs) => cs.forEach((c) => c && this._classes.add(c)),
+          remove: (...cs) => cs.forEach((c) => this._classes.delete(c)),
+          toggle: (c, force) => {
+            const on = force === undefined ? !this._classes.has(c) : Boolean(force);
+            if (on) this._classes.add(c);
+            else this._classes.delete(c);
+            return on;
+          },
+          contains: (c) => this._classes.has(c),
+        };
+      }
+      get className() {
+        return [...this._classes].join(" ");
+      }
+      set className(v) {
+        this._classes.clear();
+        String(v || "").split(/\s+/).filter(Boolean).forEach((c) => this._classes.add(c));
+      }
+      get children() {
+        return this.childNodes.filter((n) => n.nodeType === 1);
+      }
+      get firstChild() {
+        return this.childNodes[0] || null;
+      }
+      get textContent() {
+        return this.childNodes.map((n) => n.textContent || "").join("");
+      }
+      set textContent(v) {
+        this.childNodes = [];
+        if (v !== undefined && v !== null && String(v) !== "") {
+          this.appendChild(new MockTextNode(String(v)));
+        }
+      }
+      set innerHTML(_v) {
+        throw new TypeError("TrustedHTML assignment blocked");
+      }
+      set outerHTML(_v) {
+        throw new TypeError("TrustedHTML assignment blocked");
+      }
+      setAttribute(k, v) {
+        this.attributes.set(k, String(v));
+        if (k === "id") this.id = String(v);
+        if (k === "class") this.className = String(v);
+        if (k === "value") this.value = String(v);
+      }
+      getAttribute(k) {
+        if (k === "class") return this.className;
+        if (k === "id") return this.id || null;
+        return this.attributes.get(k) ?? null;
+      }
+      removeAttribute(k) {
+        this.attributes.delete(k);
+      }
+      appendChild(child) {
+        if (child.parentNode && child.parentNode !== this) {
+          child.parentNode.removeChild(child);
+        } else if (child.parentNode === this) {
+          this.childNodes = this.childNodes.filter((n) => n !== child);
+        }
+        child.parentNode = this;
+        child.parentElement = this;
+        this.childNodes.push(child);
+        return child;
+      }
+      removeChild(child) {
+        this.childNodes = this.childNodes.filter((n) => n !== child);
+        child.parentNode = null;
+        child.parentElement = null;
+        return child;
+      }
+      append(...nodes) {
+        for (const n of nodes) {
+          this.appendChild(typeof n === "string" ? new MockTextNode(n) : n);
+        }
+      }
+      remove() {
+        if (this.parentNode) this.parentNode.removeChild(this);
+      }
+      addEventListener(ev, fn) {
+        if (!this.listeners.has(ev)) this.listeners.set(ev, []);
+        this.listeners.get(ev).push(fn);
+      }
+      dispatchEvent(evObj) {
+        const ev = typeof evObj === "string" ? { type: evObj } : evObj;
+        const payload = {
+          preventDefault() {},
+          stopPropagation() {},
+          target: this,
+          currentTarget: this,
+          ...ev,
+        };
+        for (const fn of this.listeners.get(ev.type) || []) {
+          fn(payload);
+        }
+      }
+      click() {
+        if (this.disabled) return;
+        this.dispatchEvent({ type: "click" });
+      }
+      focus() {
+        this.focused = true;
+      }
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (matchesSimpleSelector(cur, sel)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      }
+      querySelectorAll(sel) {
+        const selectors = sel.split(",").map((s) => s.trim()).filter(Boolean);
+        const out = [];
+        const walk = (node) => {
+          for (const c of node.children || []) {
+            if (selectors.some((s) => matchesSimpleSelector(c, s))) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      }
+      querySelector(sel) {
+        return this.querySelectorAll(sel)[0] || null;
+      }
+      get tHead() {
+        return this.children.find((c) => c.tagName === "THEAD") || null;
+      }
+      get tBodies() {
+        return this.children.filter((c) => c.tagName === "TBODY");
+      }
+      get rows() {
+        return this.children.filter((c) => c.tagName === "TR");
+      }
+      get cells() {
+        return this.children.filter((c) => c.tagName === "TH" || c.tagName === "TD");
+      }
+    }
+
+    const doc = {
+      createElement: (tag) => new MockElement(tag),
+      createElementNS: (_ns, tag) => new MockElement(tag),
+      createTextNode: (txt) => new MockTextNode(txt),
+    };
+    const ctx = vm.createContext({
+      document: doc,
+      Math,
+      Number,
+      String,
+      Boolean,
+      Array,
+      Object,
+      Set,
+      Map,
+      Error,
+      RegExp,
+      JSON,
+    });
+    ctx.window = ctx;
+    vm.runInContext(luiJs, ctx, { filename: "extension/liquid-ui.js" });
+    return { api: ctx.AntigravityLiquidUI, doc, MockElement, MockTextNode };
+  }
+
+  const { api, doc, MockElement, MockTextNode } = createStrictLiquidDomVm();
+  const followUps = [];
+
+  // 3a. Simulator (+ calculator alias), slider reactivity, plot, Reset button, -0 guard, invalid formula fallback
+  const simCard = api.renderWidget(
+    {
+      type: "calculator",
+      title: "Compound Lab",
+      formulaDisplay: "A = P * (1 + r)^t",
+      inputs: [
+        { id: "p", label: "Principal", min: 0, max: 50000, step: 1000, value: 10000, format: "currency", decimals: 0 },
+        { id: "r", label: "Rate", min: 0, max: 20, step: 1, value: 5, unit: "%" },
+      ],
+      outputs: [
+        { id: "total", label: "Doubled", formula: "p * (1 + r / 100) - 0", format: "currency", decimals: 0 },
+        { label: "NegZeroCheck", formula: "-0 * p", decimals: 1 },
+        { label: "BadFormula", formula: "unknownVar + 1" },
+      ],
+      plot: { kind: "line", xVar: "x", xMin: 0, xMax: 10, steps: 6, formula: "p + x * 100" },
+      followUpPrompt: "Run sensitivity sweep",
+    },
+    { onFollowUp: (p) => followUps.push(p) },
+  );
+  assert.equal(simCard.dataset.luiType, "calculator");
+  const simOutValues = simCard.querySelectorAll(".lui-sim-output-value");
+  assert.equal(simOutValues[0].textContent, "$10,500");
+  assert.equal(simOutValues[1].textContent, "0.0", "Negative zero must normalize to positive 0.0");
+  assert.equal(simOutValues[2].textContent, "—", "Invalid formula inside output must degrade gracefully to em-dash");
+  assert.ok(simCard.querySelector(".lui-chart-svg"), "Simulator plot must render SVG curve");
+
+  const rangeInputs = simCard.querySelectorAll("input.lui-range");
+  rangeInputs[0].value = "20000";
+  rangeInputs[0].dispatchEvent("input");
+  assert.equal(simOutValues[0].textContent, "$21,000");
+
+  const resetBtn = simCard.querySelectorAll("button.lui-ghost-btn").find((b) => b.textContent.includes("Reset"));
+  assert.equal(resetBtn.disabled, false);
+  resetBtn.click();
+  assert.equal(simOutValues[0].textContent, "$10,500");
+
+  const followBtn = simCard.querySelector(".lui-footer .lui-ghost-btn");
+  followBtn.click();
+  assert.deepEqual(followUps, ["Run sensitivity sweep"]);
+
+  // 3b. Charts: bar, line, area, donut + theme-reactive CSS var colors + XSS color rejection + legend toggle
+  for (const variant of ["bar", "line", "area"]) {
+    const chartCard = api.renderWidget({
+      type: "chart",
+      variant,
+      title: `Chart ${variant}`,
+      labels: ["Q1", "Q2", "Q3"],
+      series: [
+        { name: "Actual", values: [10, 20, 30], color: "red; background:url(javascript:alert(1))" },
+        { name: "Target", values: [12, 18, 28], color: "#4A7C6F" },
+      ],
+      unit: "%",
+    });
+    const svg = chartCard.querySelector("svg.lui-chart-svg");
+    assert.ok(svg, `Expected SVG in ${variant} chart`);
+    const svgsSerialized = JSON.stringify(svg.querySelectorAll("rect").map((r) => r.getAttribute("fill")).concat(svg.querySelectorAll("path").map((p) => p.getAttribute("stroke"))));
+    assert.ok(svgsSerialized.includes("var(--lui-series-0)"), "Invalid XSS color must fall back to var(--lui-series-0)");
+    assert.ok(svgsSerialized.includes("#4A7C6F"), "Valid hex color must be preserved");
+
+    const legendBtns = chartCard.querySelectorAll("button.lui-legend-item");
+    assert.equal(legendBtns.length, 2);
+    legendBtns[0].click();
+    assert.equal(legendBtns[0].getAttribute("aria-pressed"), "false");
+  }
+
+  const donutCard = api.renderWidget({
+    type: "chart",
+    variant: "donut",
+    title: "Share",
+    data: [
+      { label: "A", value: 40 },
+      { label: "B", value: 60 },
+    ],
+    unit: "%",
+  });
+  const donutRows = donutCard.querySelectorAll("button.lui-donut-row");
+  assert.equal(donutRows.length, 2);
+  donutRows[0].dispatchEvent("mouseenter");
+  assert.equal(donutCard.querySelector(".lui-donut-center-val").textContent, "40%");
+
+  // 3c. Quiz + hint + explanation + score summary + restart
+  const quizCard = api.renderWidget({
+    type: "quiz",
+    title: "Quick Check",
+    questions: [
+      { prompt: "2+2?", options: ["3", "4"], correctIndex: 1, hint: "Even integer", explanation: "Four." },
+    ],
+  });
+  const hintBtn = quizCard.querySelector("button.lui-ghost-btn");
+  hintBtn.click();
+  assert.equal(quizCard.querySelector(".lui-quiz-hint-box").textContent, "Even integer");
+  const quizOpts = quizCard.querySelectorAll("button.lui-quiz-opt");
+  quizOpts[1].click();
+  assert.ok(quizCard.querySelectorAll("button.lui-quiz-opt")[1].classList.contains("is-correct"));
+  assert.equal(quizCard.querySelector(".lui-quiz-explanation").textContent, "Four.");
+  quizCard.querySelector(".lui-quiz-nav .lui-tonal-btn").click(); // See score
+  assert.match(quizCard.querySelector(".lui-quiz-score-big").textContent, /1 \/ 1 \(100%\)/);
+
+  // 3d. Flashcards flip + mastery
+  const flashCard = api.renderWidget({
+    type: "flashcards",
+    title: "Cards",
+    cards: [
+      { front: "Front 1", back: "Back 1" },
+      { front: "Front 2", back: "Back 2" },
+    ],
+  });
+  const surface = flashCard.querySelector("button.lui-flashcard-surface");
+  assert.equal(surface.classList.contains("is-flipped"), false);
+  surface.click();
+  assert.equal(flashCard.querySelector("button.lui-flashcard-surface").classList.contains("is-flipped"), true);
+  assert.equal(flashCard.querySelector(".lui-flashcard-body-back").textContent, "Back 1");
+  const gotItBtn = flashCard.querySelectorAll(".lui-flashcard-controls button").find((b) => b.textContent.includes("Got it"));
+  gotItBtn.click();
+  assert.match(flashCard.querySelector(".lui-progress-meta").textContent, /1 mastered/);
+
+  // 3e. Compare + Differences only filter
+  const compareCard = api.renderWidget({
+    type: "compare",
+    title: "Compare",
+    items: [{ name: "A", highlight: true }, { name: "B" }],
+    rows: [
+      { feature: "Same", values: ["Yes", "Yes"] },
+      { feature: "Diff", values: ["Fast", "Slow"] },
+    ],
+  });
+  assert.equal(compareCard.querySelectorAll("tbody tr").length, 2);
+  const diffBtn = compareCard.querySelector(".lui-header-actions button.lui-ghost-btn");
+  diffBtn.click();
+  assert.equal(compareCard.querySelectorAll("tbody tr").length, 1);
+
+  // 3f. Checklist (+ steps alias) + detail expand
+  const checklistCard = api.renderWidget({
+    type: "steps",
+    title: "Steps",
+    items: [
+      { label: "First", detail: "Details here", checked: false },
+      { label: "Second", checked: true },
+    ],
+  });
+  assert.match(checklistCard.querySelector(".lui-progress-meta").textContent, /1 of 2 completed/);
+  checklistCard.querySelector("button.lui-checkbox-btn").click();
+  assert.match(checklistCard.querySelector(".lui-progress-meta").textContent, /2 of 2 completed/);
+  checklistCard.querySelector('.lui-check-row button[aria-expanded="false"]').click();
+  assert.equal(checklistCard.querySelector(".lui-check-detail").textContent, "Details here");
+
+  // 3g. Metrics strip
+  const metricsCard = api.renderWidget({
+    type: "metrics",
+    title: "KPIs",
+    items: [
+      { label: "Accuracy", value: "98%", delta: "+2%", trend: "up" },
+      { label: "Errors", value: "1", delta: "-3", trend: "down" },
+    ],
+  });
+  assert.equal(metricsCard.querySelectorAll(".lui-metric-cell").length, 2);
+  assert.ok(metricsCard.querySelector(".lui-metric-delta.is-up"));
+  assert.ok(metricsCard.querySelector(".lui-metric-delta.is-down"));
+
+  // 3h. Tabs + nested widget + depth guard
+  const tabsCard = api.renderWidget({
+    type: "tabs",
+    title: "Views",
+    tabs: [
+      { label: "Summary", summary: "First tab body", widget: { type: "metrics", items: [{ label: "Latency", value: "12ms" }] } },
+      { label: "Items", items: ["Step A", "Step B"] },
+    ],
+  });
+  const tabBtns = tabsCard.querySelectorAll('button[role="tab"]');
+  assert.equal(tabBtns.length, 2);
+  assert.ok(tabsCard.querySelector(".lui-card-nested"), "Tabs must render nested widget cleanly");
+  tabBtns[1].click();
+  assert.equal(tabBtns[1].getAttribute("aria-selected"), "true");
+  assert.equal(tabsCard.querySelectorAll(".lui-tab-list li").length, 2);
+
+  // 3i. Malformed JSON & unknown type fallbacks (never throw!)
+  const badJsonCard = api.renderWidget("{not valid json");
+  assert.ok(badJsonCard.classList.contains("lui-fallback"));
+  const unknownCard = api.renderWidget({ type: "nonexistent_widget", title: "Mystery" });
+  assert.ok(unknownCard.classList.contains("lui-fallback"));
+
+  // 3j. Streaming placeholder shimmer
+  const shimmerCard = api.createStreamingPlaceholder("Forecast Lab");
+  assert.ok(shimmerCard.classList.contains("lui-streaming-card"));
+  assert.equal(shimmerCard.querySelector(".lui-streaming-label").textContent, "Forecast Lab");
+
+  // 3k. enhanceMarkdownElement: sortable tables (skipping .lui-compare-table) + interactive task checkboxes preserving inline markup
+  const mdRoot = doc.createElement("div");
+  const mdTable = doc.createElement("table");
+  const thead = doc.createElement("thead");
+  const headRow = doc.createElement("tr");
+  const thName = doc.createElement("th");
+  thName.textContent = "Model";
+  const thLatency = doc.createElement("th");
+  thLatency.textContent = "Latency";
+  headRow.append(thName, thLatency);
+  thead.appendChild(headRow);
+  const tbody = doc.createElement("tbody");
+  for (const [m, lat] of [["SlowModel", "120 ms"], ["FastModel", "8 ms"], ["MidModel", "32 ms"]]) {
+    const tr = doc.createElement("tr");
+    const td1 = doc.createElement("td");
+    td1.textContent = m;
+    const td2 = doc.createElement("td");
+    td2.textContent = lat;
+    tr.append(td1, td2);
+    tbody.appendChild(tr);
+  }
+  mdTable.append(thead, tbody);
+
+  const taskUl = doc.createElement("ul");
+  const liOpen = doc.createElement("li");
+  liOpen.appendChild(new MockTextNode("[ ] Ship "));
+  const strongEl = doc.createElement("strong");
+  strongEl.textContent = "Liquid UI";
+  liOpen.appendChild(strongEl);
+  const liDone = doc.createElement("li");
+  liDone.appendChild(new MockTextNode("[x] Verify CSP"));
+  taskUl.append(liOpen, liDone);
+
+  mdRoot.append(mdTable, compareCard, taskUl);
+  api.enhanceMarkdownElement(mdRoot);
+
+  assert.equal(thLatency.getAttribute("aria-sort"), "none");
+  assert.equal(compareCard.querySelector("th").getAttribute("aria-sort"), null, ".lui-compare-table headers must not become sortable");
+
+  thLatency.click();
+  assert.equal(thLatency.getAttribute("aria-sort"), "ascending");
+  assert.deepEqual(
+    tbody.rows.map((r) => r.cells[0].textContent),
+    ["FastModel", "MidModel", "SlowModel"],
+    "Numeric unit sorting (8 ms < 32 ms < 120 ms) must sort numerically, not lexicographically",
+  );
+  thLatency.dispatchEvent({ type: "keydown", key: "Enter" });
+  assert.equal(thLatency.getAttribute("aria-sort"), "descending");
+  assert.deepEqual(
+    tbody.rows.map((r) => r.cells[0].textContent),
+    ["SlowModel", "MidModel", "FastModel"],
+  );
+
+  const checkBtns = taskUl.querySelectorAll("button.lui-checkbox-btn");
+  assert.equal(checkBtns.length, 2);
+  assert.equal(checkBtns[0].getAttribute("aria-checked"), "false");
+  assert.equal(checkBtns[1].getAttribute("aria-checked"), "true");
+  assert.equal(liOpen.querySelector("strong").textContent, "Liquid UI", "Task enhancement must preserve inline <strong> children");
+  checkBtns[0].click();
+  assert.equal(checkBtns[0].getAttribute("aria-checked"), "true");
+  assert.equal(liOpen.classList.contains("is-checked"), true);
+});
+
+test("Side Panel Iconography, Dynamic Popover Anchoring, Thin Scrollbars, Wide Sheet Centering & Segment-Preserving Streaming Hydration", () => {
+  const spHtml = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.html"), "utf8");
+  const spCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.css"), "utf8");
+  const spJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.js"), "utf8");
+  const popupHtml = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "popup.html"), "utf8");
+  const popupCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "popup.css"), "utf8");
+  const popupJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "popup.js"), "utf8");
+
+  // 1. HTML script/stylesheet wiring & cohesive monochrome SVG icons across Side Panel and Popup
+  assert.match(spHtml, /<link\s+rel="stylesheet"\s+href="liquid-ui\.css"\s*\/>/);
+  const luiScriptIdx = spHtml.indexOf('<script src="liquid-ui.js"></script>');
+  const spScriptIdx = spHtml.indexOf('<script src="sidepanel.js"></script>');
+  assert.ok(luiScriptIdx > 0 && spScriptIdx > luiScriptIdx, "sidepanel.html must load liquid-ui.js before sidepanel.js");
+
+  const modelFooterStart = spHtml.indexOf('class="popover-controls-footer"');
+  const modelFooterEnd = spHtml.indexOf('id="bridge-reconnect-row"', modelFooterStart);
+  const modelFooterSlice = spHtml.slice(modelFooterStart, modelFooterEnd);
+  assert.equal((modelFooterSlice.match(/class="popover-row-icon"/g) || []).length, 2, "Effort & Access labels must each have a .popover-row-icon SVG");
+
+  const settingsStart = spHtml.indexOf('id="settings-popover"');
+  const settingsEnd = spHtml.indexOf('id="page-preview-popover"', settingsStart);
+  const settingsSlice = spHtml.slice(settingsStart, settingsEnd);
+  assert.equal((settingsSlice.match(/class="settings-row-icon"/g) || []).length, 7, "All 7 Settings rows must have a .settings-row-icon SVG");
+
+  const previewStart = spHtml.indexOf('id="page-preview-popover"');
+  const previewEnd = spHtml.indexOf('id="stage-body"', previewStart);
+  const previewSlice = spHtml.slice(previewStart, previewEnd);
+  assert.ok((previewSlice.match(/<svg\b/g) || []).length >= 5, "Page Context must have crisp icons on Back, Favicon/Globe, Site access, Selection, and Excerpt");
+
+  for (const btnId of ["open-sidepanel-btn", "finish-btn", "reconnect-btn"]) {
+    const m = popupHtml.match(new RegExp(`id="${btnId}"[^>]*>[\\s\\S]*?<svg\\b[\\s\\S]*?<span>`));
+    assert.ok(m, `popup.html #${btnId} must pair an inline SVG icon with a <span> label`);
+  }
+  assert.match(popupHtml, /class="site-access-label"[^>]*>[\s\S]*?<svg\b[\s\S]*?<span>Site access<\/span>/);
+  assert.ok(!/reconnectBtn\.textContent\s*=/.test(popupJs) && !/finishBtn\.textContent\s*=/.test(popupJs), "popup.js must preserve inline SVG icons inside buttons");
+  assert.match(popupCss, /\.btn-primary\s*\{[^}]*display:\s*flex;[^}]*gap:\s*7px;/s);
+  assert.match(popupCss, /\.btn-ghost\s*\{[^}]*display:\s*inline-flex;[^}]*gap:\s*5px;/s);
+
+  // 2. CSS Scrollbar Chrome 121+ fix, aligned Effort/Access grid, centered 520px wide columns, zero borders/rings
+  assert.match(spCss, /@supports\s+not\s+selector\(::-webkit-scrollbar\)\s*\{\s*\*\s*\{[\s\S]*?scrollbar-width:\s*thin;/);
+  assert.match(spCss, /::-webkit-scrollbar\s*\{[\s\S]*?width:\s*3px;/);
+  assert.match(spCss, /::-webkit-scrollbar-track\s*\{[\s\S]*?margin-block:\s*10px;/);
+  assert.match(spCss, /\.configured-sites-list\s*\{[\s\S]*?overflow-x:\s*hidden;/);
+  assert.match(spCss, /\.settings-label-stack\s*>\s*\.settings-hint\s*\{[\s\S]*?padding-left:\s*23px;/);
+  assert.match(spCss, /\.popover-inline-row\s*\{[\s\S]*?grid-template-columns:\s*82px\s+minmax\(0,\s*1fr\);/);
+  assert.match(spCss, /\.sheet-header[\s\S]*?calc\(\(100%\s*-\s*520px\)\s*\/\s*2\)/);
+  assert.match(spCss, /\.model-popover\s*\{[^}]*width:\s*min\(296px,\s*calc\(100vw\s*-\s*20px\)\)/s);
+  assert.ok(!/\bborder:\s*1px\b/i.test(spCss), "sidepanel.css must retain zero 1px borders");
+  assert.ok(!/0\s+0\s+0\s+(?:0?\.\d+|[1-9](?:\.\d+)?)px/.test(spCss), "sidepanel.css must retain zero 0 0 0 1px rings");
+
+  // 3. sidepanel.js Model family icons, dynamic popover anchoring & segment-preserving hydration in VM
+  const fnSlice = (startSig, endSig) => {
+    const start = spJs.indexOf(startSig);
+    const end = spJs.indexOf(endSig, start + 1);
+    assert.ok(start !== -1 && end > start, `Missing '${startSig}'.. '${endSig}' in sidepanel.js`);
+    return spJs.slice(start, end);
+  };
+
+  const familyIconsMatch = spJs.match(/const MODEL_FAMILY_ICONS\s*=\s*\{([\s\S]*?)\};/);
+  assert.ok(familyIconsMatch, "MODEL_FAMILY_ICONS map must exist in sidepanel.js");
+  for (const fam of ["orchestrator", "flash", "hydrogen", "carbon", "argon", "neon", "claude", "gpt"]) {
+    assert.ok(new RegExp(`\\b${fam}:`).test(familyIconsMatch[1]), `MODEL_FAMILY_ICONS must define ${fam}`);
+  }
+  assert.ok(!spJs.includes("model-opt-sub"), "Model rows must remain single-line without .model-opt-sub");
+
+  const makeBoxEl = (rect) => ({
+    className: "",
+    dataset: {},
+    style: {},
+    children: [],
+    offsetWidth: rect.width,
+    offsetHeight: rect.height,
+    scrollHeight: rect.height,
+    classList: {
+      _s: new Set(),
+      add: (...c) => c.forEach((k) => this?._s?.add(k)),
+      contains: () => false,
+    },
+    getBoundingClientRect: () => rect,
+  });
+
+  let viewportW = 400;
+  let viewportH = 820;
+  const dockBox = makeBoxEl({ left: 0, top: 740, right: 400, bottom: 820, width: 400, height: 80 });
+  const cardBox = makeBoxEl({ left: 16, top: 748, right: 384, bottom: 804, width: 368, height: 56 });
+  const modelBtnBox = makeBoxEl({ left: 230, top: 758, right: 342, bottom: 792, width: 112, height: 34 });
+  const addBtnBox = makeBoxEl({ left: 26, top: 758, right: 58, bottom: 792, width: 32, height: 34 });
+  const modelPopBox = makeBoxEl({ left: 0, top: 0, right: 296, bottom: 320, width: 296, height: 320 });
+  const addPopBox = makeBoxEl({ left: 0, top: 0, right: 216, bottom: 180, width: 216, height: 180 });
+  const shellBox = { classList: { _set: new Set(), contains: (c) => shellBox.classList._set.has(c) } };
+
+  const spHelperVm = vm.createContext({
+    state: { running: false },
+    composerDock: dockBox,
+    composerCard: cardBox,
+    appShellEl: shellBox,
+    modelPopover: modelPopBox,
+    modelMenuBtn: modelBtnBox,
+    addMenuPopover: addPopBox,
+    addMenuBtn: addBtnBox,
+    tabsPopover: null,
+    slashPopover: null,
+    promptInput: null,
+    navigator: { clipboard: { writeText: () => {} } },
+    get innerWidth() {
+      return viewportW;
+    },
+    get innerHeight() {
+      return viewportH;
+    },
+    document: { documentElement: { clientWidth: 400, clientHeight: 820 } },
+    renderMarkdownSafe: (txt) => `<p>${txt}</p>`,
+    Math,
+    Map,
+    Set,
+    Array,
+    String,
+    Boolean,
+    Number,
+    JSON,
+  });
+  const hydrationAndAnchorCode = [
+    fnSlice("function splitLiquidUiMarkdownSegments(", "function closeAllPopovers("),
+    `globalThis.__helpers = { splitLiquidUiMarkdownSegments, renderMarkdownIntoElement, positionPopoverToTrigger };`,
+  ].join("\n\n");
+  vm.runInContext(hydrationAndAnchorCode, spHelperVm, { filename: "sidepanel-helpers.js" });
+
+  // 3a. Verify positionPopoverToTrigger at 400px active-chat (upward, right-flush) and 620px wide (upward, right-flush)
+  const { positionPopoverToTrigger, splitLiquidUiMarkdownSegments, renderMarkdownIntoElement } = spHelperVm.__helpers;
+  positionPopoverToTrigger(modelPopBox, modelBtnBox, { align: "right" });
+  assert.equal(modelPopBox.dataset.placement, "top");
+  const popLeft400 = parseFloat(modelPopBox.style.left);
+  assert.equal(popLeft400 + 296, modelBtnBox.getBoundingClientRect().right, "400px model popover right edge must align flush with trigger");
+
+  viewportW = 620;
+  dockBox.getBoundingClientRect = () => ({ left: 50, top: 740, right: 570, bottom: 820, width: 520, height: 80 });
+  cardBox.getBoundingClientRect = () => ({ left: 66, top: 748, right: 554, bottom: 804, width: 488, height: 56 });
+  modelBtnBox.getBoundingClientRect = () => ({ left: 400, top: 758, right: 512, bottom: 792, width: 112, height: 34 });
+  addBtnBox.getBoundingClientRect = () => ({ left: 76, top: 758, right: 108, bottom: 792, width: 32, height: 34 });
+  positionPopoverToTrigger(modelPopBox, modelBtnBox, { align: "right" });
+  assert.equal(50 + parseFloat(modelPopBox.style.left) + 296, 512, "620px wide model popover right edge must align flush with trigger");
+
+  positionPopoverToTrigger(addPopBox, addBtnBox, { align: "left" });
+  assert.equal(50 + parseFloat(addPopBox.style.left), 76, "620px + add-menu popover left edge must align flush with #add-menu-btn");
+
+  // Welcome state (is-empty) centered vertically -> prefers below when spaceBelow >= 180
+  shellBox.classList._set.add("is-empty");
+  dockBox.getBoundingClientRect = () => ({ left: 50, top: 340, right: 570, bottom: 420, width: 520, height: 80 });
+  cardBox.getBoundingClientRect = () => ({ left: 66, top: 348, right: 554, bottom: 404, width: 488, height: 56 });
+  modelBtnBox.getBoundingClientRect = () => ({ left: 400, top: 358, right: 512, bottom: 392, width: 112, height: 34 });
+  positionPopoverToTrigger(modelPopBox, modelBtnBox, { align: "right" });
+  assert.equal(modelPopBox.dataset.placement, "bottom", "Empty welcome state must flip model popover downward when room exists below");
+
+  // 3b. Verify splitLiquidUiMarkdownSegments + segment-preserving hydration
+  const streamingSegments = splitLiquidUiMarkdownSegments('Intro\n\n```liquid-ui\n{"type":"simulator","title":"Growth Lab"');
+  assert.equal(streamingSegments.length, 2);
+  assert.equal(streamingSegments[0].type, "markdown");
+  assert.equal(streamingSegments[1].type, "liquid-streaming");
+  assert.equal(streamingSegments[1].titleHint, "Growth Lab");
+
+  const placeholderCalls = [];
+  const widgetCalls = [];
+  const makeMiniEl = (tag) => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      dataset: {},
+      children: [],
+      _innerHTML: "",
+      textContent: "",
+      appendChild(c) {
+        this.children.push(c);
+        return c;
+      },
+      insertBefore(c, ref) {
+        this.children = this.children.filter((x) => x !== c);
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, c);
+        else this.children.push(c);
+        return c;
+      },
+      remove() {},
+      querySelector: () => null,
+      set innerHTML(v) {
+        this._innerHTML = String(v);
+      },
+      get innerHTML() {
+        return this._innerHTML;
+      },
+    };
+    return node;
+  };
+
+  spHelperVm.document = { createElement: (t) => makeMiniEl(t) };
+  spHelperVm.AntigravityLiquidUI = {
+    createStreamingPlaceholder: (hint) => {
+      placeholderCalls.push(hint);
+      return makeMiniEl("div");
+    },
+    renderWidget: (json) => {
+      widgetCalls.push(json);
+      return makeMiniEl("div");
+    },
+    enhanceMarkdownElement: () => {},
+  };
+
+  const targetMdBody = makeMiniEl("div");
+  const refs = {
+    streaming: true,
+    liquidCache: new Map(),
+    mdSegmentCache: new Map(),
+    streamingPlaceholderCache: new Map(),
+  };
+
+  renderMarkdownIntoElement(targetMdBody, '```liquid-ui\n{"type":"simulator","title":"Growth Lab"', refs);
+  assert.deepEqual(placeholderCalls, ["Growth Lab"]);
+
+  const completeBlock = '```liquid-ui\n{"type":"metrics","title":"KPIs","items":[]}\n```';
+  renderMarkdownIntoElement(targetMdBody, `${completeBlock}\n\nFirst chunk`, refs);
+  assert.equal(widgetCalls.length, 1);
+  const firstMountNode = targetMdBody.children[0];
+
+  // Appending trailing markdown while streaming must reuse cached Liquid UI widget DOM node without recreating it!
+  renderMarkdownIntoElement(targetMdBody, `${completeBlock}\n\nFirst chunk expanded`, refs);
+  assert.equal(widgetCalls.length, 1, "Trailing streaming text must NOT destroy/recreate already-mounted Liquid UI widget");
+  assert.equal(targetMdBody.children[0], firstMountNode);
+});
+
+test("Background System Prompt Liquid UI Guidance (Included on Side Panel Turns, Excluded on Inline Selection Asks)", async (t) => {
+  const bgCode = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "background.js"), "utf8");
+
+  // 1. Unit check of buildSidePanelSystemPromptAppend
+  const helperStart = bgCode.indexOf("const SIDE_PANEL_LIQUID_UI_PROMPT =");
+  const helperEnd = bgCode.indexOf("async function runSidePanelPrompt(", helperStart);
+  assert.ok(helperStart > 0 && helperEnd > helperStart, "Could not locate Liquid UI system prompt helper in background.js");
+  const bgSandbox = vm.createContext({
+    extensionSettings: { customInstructions: "Keep replies concise." },
+    String,
+    Boolean,
+  });
+  vm.runInContext(
+    `${bgCode.slice(helperStart, helperEnd)}\nglobalThis.__bgPrompt = { SIDE_PANEL_LIQUID_UI_PROMPT, buildSidePanelSystemPromptAppend };`,
+    bgSandbox,
+  );
+  const { SIDE_PANEL_LIQUID_UI_PROMPT, buildSidePanelSystemPromptAppend } = bgSandbox.__bgPrompt;
+  for (const widgetName of ["simulator", "chart", "quiz", "flashcards", "compare", "checklist", "metrics", "tabs"]) {
+    assert.ok(SIDE_PANEL_LIQUID_UI_PROMPT.includes(widgetName), `SIDE_PANEL_LIQUID_UI_PROMPT must document ${widgetName}`);
+  }
+  const spAppend = buildSidePanelSystemPromptAppend({ customInstructions: "Keep replies concise.", isInlineAsk: false });
+  assert.ok(spAppend.includes("```liquid-ui"), "Side Panel prompt must include Liquid UI guidance");
+  assert.ok(spAppend.includes("Keep replies concise."), "Side Panel prompt must preserve user customInstructions");
+
+  const inlineAppend = buildSidePanelSystemPromptAppend({ customInstructions: "Keep replies concise.", isInlineAsk: true });
+  assert.ok(!inlineAppend.includes("```liquid-ui"), "Inline Ask prompt must EXCLUDE Liquid UI guidance");
+  assert.equal(inlineAppend, "Keep replies concise.");
+  assert.equal(
+    buildSidePanelSystemPromptAppend({ customInstructions: "", isInlineAsk: true }),
+    null,
+    "Inline Ask without customInstructions must yield null systemPromptAppend",
+  );
+
+  // 2. End-to-end real background.js + real native host + mock ACP verification of session/new systemAppend
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-liquid-prompt-e2e-"));
+  const sockDir = path.join(tmpDir, "socks");
+  const mockAgyPath = path.join(tmpDir, "mock-agy");
+  const acpLogPath = path.join(tmpDir, "acp-liquid-prompt-log.json");
+
+  const mockAgyScript = `#!/usr/bin/env node
+const fs = require("fs");
+const readline = require("readline");
+if (process.argv[2] === "models") {
+  process.stdout.write("gemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n");
+  process.exit(0);
+}
+const logPath = ${JSON.stringify(acpLogPath)};
+const log = { newSessions: [] };
+const flush = () => fs.writeFileSync(logPath, JSON.stringify(log, null, 2));
+flush();
+let seq = 1;
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") {
+    send({ jsonrpc: "2.0", id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: "Mock ACP", version: "1.0" } } });
+    return;
+  }
+  if (method === "session/new") {
+    const sid = "sess-prompt-" + (seq++);
+    log.newSessions.push({
+      sessionId: sid,
+      systemAppend: params?._meta?.antigravity?.systemPrompt?.append ?? null,
+    });
+    flush();
+    send({ jsonrpc: "2.0", id, result: { sessionId: sid } });
+    return;
+  }
+  if (method === "session/set_mode" || method === "session/set_model" || method === "session/resume" || method === "session/close") {
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+  if (method === "session/prompt") {
+    const sid = params.sessionId;
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } } } });
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+});
+`;
+  fs.writeFileSync(mockAgyPath, mockAgyScript, { mode: 0o755 });
+  fs.chmodSync(mockAgyPath, 0o755);
+
+  const env = launchNativeHostWithRealExtension({
+    sockDir,
+    brand: "chrome",
+    initialLocalStorage: {
+      agExtensionSettings: {
+        theme: "light",
+        themeDefaultVersion: 2,
+        customInstructions: "Answer in plain English.",
+        defaultApprovalMode: "auto",
+      },
+    },
+    extraHostEnv: {
+      AGY_BIN: mockAgyPath,
+      AG_ACP_APP_DATA_DIR: "antigravity",
+      AG_ACP_DEFAULT_CWD: tmpDir,
+      AG_CHROME_SESSIONS_FILE: path.join(tmpDir, "sessions.json"),
+    },
+    initialTabs: [
+      { id: 10, windowId: 1, active: true, title: "Docs", url: "https://docs.example.test/page" },
+    ],
+  });
+  t.after(async () => {
+    await env.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+  await env.waitForSocket();
+
+  // Side Panel turn -> MUST include Liquid UI prompt + customInstructions
+  const spRes = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      requestId: "req-sp-liquid-check",
+      userText: "Model compound interest",
+      includeActiveTab: false,
+      interactionMode: "chat",
+      permissionMode: "auto",
+    },
+  });
+  assert.equal(spRes.ok, true);
+
+  // Inline Ask turn -> MUST exclude Liquid UI prompt while keeping customInstructions
+  const inlinePort = env.connectInlineAskPort(10);
+  const inlineDone = new Promise((resolve) => {
+    inlinePort.onMessage((m) => {
+      if (m.type === "done" || m.type === "error") resolve(m);
+    });
+  });
+  inlinePort.postMessage({
+    type: "ask",
+    requestId: "req-inline-liquid-check",
+    question: "Define latency",
+    selectionText: "p95 latency",
+    pageUrl: "https://docs.example.test/page",
+    pageTitle: "Docs",
+  });
+  const inlineRes = await inlineDone;
+  assert.equal(inlineRes.type, "done");
+  inlinePort.disconnect();
+
+  const recorded = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
+  assert.equal(recorded.newSessions.length, 2);
+  const [spSess, inlineSess] = recorded.newSessions;
+  assert.match(spSess.systemAppend || "", /```liquid-ui/, "Side Panel ACP session must receive Liquid UI guidance");
+  assert.match(spSess.systemAppend || "", /Answer in plain English\./, "Side Panel ACP session must preserve customInstructions");
+  assert.doesNotMatch(inlineSess.systemAppend || "", /```liquid-ui/, "Inline Ask ACP session must NOT receive Liquid UI guidance");
+  assert.doesNotMatch(inlineSess.systemAppend || "", /Interactive Liquid UI:/, "Inline Ask ACP session must NOT receive Liquid UI guidance");
+  assert.match(inlineSess.systemAppend || "", /Answer in plain English\.$/, "Inline Ask ACP session must preserve customInstructions without Liquid UI guidance");
+});
+

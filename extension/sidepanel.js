@@ -187,7 +187,32 @@ const SVG = {
   retrySm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M15.8 7.5A6 6 0 1 0 16 12.2M16 4v3.8h-3.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   openExtSm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M11.5 4.5h4v4M15.5 4.5L8.5 11.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 5.5H5.8A1.8 1.8 0 0 0 4 7.3v6.9A1.8 1.8 0 0 0 5.8 16h6.9a1.8 1.8 0 0 0 1.8-1.8V11" stroke-linecap="round"/></svg>`,
   slashSm: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5.5 3.8h9a1 1 0 0 1 1 1v12l-5.5-3.3L4.5 16.8v-12a1 1 0 0 1 1-1Z" stroke-linejoin="round"/></svg>`,
+  threadSm: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>`,
 };
+
+const MODEL_FAMILY_ICONS = {
+  orchestrator: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l8 4-8 4-8-4Z"/><path d="M4 12l8 4 8-4"/><path d="M4 16l8 4 8-4"/></svg>`,
+  flash: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L5.5 13.5H12L11 21L18.5 10.5H12Z"/></svg>`,
+  neon: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z"/></svg>`,
+  hydrogen: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><ellipse cx="12" cy="12" rx="9" ry="3.8" transform="rotate(42 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.8" transform="rotate(-42 12 12)"/></svg>`,
+  carbon: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 3 19.5 7.5 19.5 16.5 12 21 4.5 16.5 4.5 7.5"/><circle cx="12" cy="12" r="1.5"/></svg>`,
+  argon: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="3.4"/></svg>`,
+  claude: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M5.1 8l13.8 8M18.9 8L5.1 16"/></svg>`,
+  gpt: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.2"/><path d="M12 3.8v4.2M19.1 7.9l-3.6 2.1M19.1 16.1l-3.6-2.1M12 20.2V16M4.9 16.1l3.6-2.1M4.9 7.9l3.6 2.1"/></svg>`,
+};
+
+function getModelFamilyIconSvg(familyId = "", name = "") {
+  const key = `${familyId} ${name}`.toLowerCase();
+  if (key.includes("orchestrator")) return MODEL_FAMILY_ICONS.orchestrator;
+  if (key.includes("flash")) return MODEL_FAMILY_ICONS.flash;
+  if (key.includes("hydrogen")) return MODEL_FAMILY_ICONS.hydrogen;
+  if (key.includes("carbon")) return MODEL_FAMILY_ICONS.carbon;
+  if (key.includes("argon")) return MODEL_FAMILY_ICONS.argon;
+  if (key.includes("neon")) return MODEL_FAMILY_ICONS.neon;
+  if (key.includes("claude")) return MODEL_FAMILY_ICONS.claude;
+  if (key.includes("gpt") || key.includes("openai")) return MODEL_FAMILY_ICONS.gpt;
+  return MODEL_FAMILY_ICONS.neon;
+}
 
 // DOM References
 const appShellEl = document.getElementById("app-shell");
@@ -288,6 +313,7 @@ const tabsPickerListEl = document.getElementById("tabs-picker-list");
 const groupMentionedBtn = document.getElementById("group-mentioned-btn");
 
 const composerNoticeEl = document.getElementById("composer-notice");
+const composerDock = document.getElementById("composer-dock");
 const composerCard = document.getElementById("composer-card");
 const thinkingWave = document.getElementById("thinking-wave");
 const activeTabChipEl = document.getElementById("active-tab-chip");
@@ -1103,6 +1129,321 @@ function scrollToBottom(force = false) {
   }
 }
 
+function splitLiquidUiMarkdownSegments(rawMarkdown) {
+  const src = String(rawMarkdown ?? "").replace(/\r\n/g, "\n");
+  const lines = src.split("\n");
+  const segments = [];
+  let mdLines = [];
+  let inFence = false;
+  let fenceLang = "";
+  let fenceBodyLines = [];
+  let liquidIdx = 0;
+
+  const flushMd = () => {
+    if (mdLines.length === 0) return;
+    const text = mdLines.join("\n");
+    if (text.trim()) segments.push({ type: "markdown", text });
+    mdLines = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!inFence) {
+      const openMatch = /^```([a-zA-Z0-9_+-]*)[ \t]*$/.exec(trimmed);
+      if (openMatch) {
+        const lang = (openMatch[1] || "").toLowerCase();
+        inFence = true;
+        fenceLang = lang;
+        if (lang === "liquid-ui") {
+          flushMd();
+          fenceBodyLines = [];
+        } else {
+          mdLines.push(line);
+        }
+        continue;
+      }
+      mdLines.push(line);
+    } else {
+      if (/^```[ \t]*$/.test(trimmed)) {
+        if (fenceLang === "liquid-ui") {
+          segments.push({
+            type: "liquid-complete",
+            index: liquidIdx++,
+            rawJson: fenceBodyLines.join("\n").trim(),
+          });
+          fenceBodyLines = [];
+        } else {
+          mdLines.push(line);
+        }
+        inFence = false;
+        fenceLang = "";
+        continue;
+      }
+      if (fenceLang === "liquid-ui") {
+        fenceBodyLines.push(line);
+      } else {
+        mdLines.push(line);
+      }
+    }
+  }
+
+  if (inFence && fenceLang === "liquid-ui") {
+    const partial = fenceBodyLines.join("\n");
+    const titleMatch = /"title"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/.exec(partial);
+    let titleHint = "";
+    if (titleMatch) {
+      try {
+        titleHint = JSON.parse(`"${titleMatch[1]}"`);
+      } catch {
+        titleHint = titleMatch[1];
+      }
+    }
+    segments.push({
+      type: "liquid-streaming",
+      index: liquidIdx++,
+      titleHint,
+      rawPartial: partial,
+    });
+  } else {
+    flushMd();
+  }
+
+  return segments;
+}
+
+function getLiquidUiBridge() {
+  return (typeof window !== "undefined" ? window.AntigravityLiquidUI : globalThis.AntigravityLiquidUI) || null;
+}
+
+function handleLiquidUiFollowUp(promptText) {
+  const text = String(promptText || "").trim();
+  if (!text) return;
+  if (typeof sendPromptNow === "function" && !state.running) {
+    sendPromptNow(text);
+    return;
+  }
+  if (promptInput) {
+    promptInput.value = text;
+    if (typeof syncComposerTextareaLayout === "function") syncComposerTextareaLayout();
+    if (typeof syncSendButtonState === "function") syncSendButtonState();
+    promptInput.focus();
+  }
+}
+
+function renderMarkdownIntoElement(targetEl, rawMarkdown, refs = null) {
+  if (!targetEl) return;
+  const src = String(rawMarkdown ?? "");
+  const liquidUI = getLiquidUiBridge();
+  if (!liquidUI || typeof document?.createElement !== "function") {
+    targetEl.innerHTML = renderMarkdownSafe(src);
+    return;
+  }
+
+  const segments = splitLiquidUiMarkdownSegments(src);
+  const hasLiquidSegment = segments.some((s) => s.type !== "markdown");
+  if (!hasLiquidSegment) {
+    targetEl.innerHTML = renderMarkdownSafe(src);
+    if (typeof liquidUI.enhanceMarkdownElement === "function") {
+      liquidUI.enhanceMarkdownElement(targetEl, { onFollowUp: handleLiquidUiFollowUp });
+    }
+    return;
+  }
+
+  const liquidCache = refs?.liquidCache instanceof Map ? refs.liquidCache : new Map();
+  const mdSegmentCache = refs?.mdSegmentCache instanceof Map ? refs.mdSegmentCache : new Map();
+  const streamingCache = refs?.streamingPlaceholderCache instanceof Map ? refs.streamingPlaceholderCache : new Map();
+  const isStreaming = Boolean(refs?.streaming ?? refs?.container?.dataset?.streaming);
+  const onCopy = (txt) => navigator.clipboard?.writeText?.(String(txt ?? ""));
+  const nextNodes = [];
+
+  segments.forEach((seg, segPos) => {
+    if (seg.type === "markdown") {
+      const cachedMd = mdSegmentCache.get(segPos);
+      if (cachedMd) {
+        if (cachedMd.text !== seg.text) {
+          cachedMd.text = seg.text;
+          cachedMd.el.innerHTML = renderMarkdownSafe(seg.text);
+          if (typeof liquidUI.enhanceMarkdownElement === "function") {
+            liquidUI.enhanceMarkdownElement(cachedMd.el, { onFollowUp: handleLiquidUiFollowUp });
+          }
+        }
+        nextNodes.push(cachedMd.el);
+        return;
+      }
+      const wrap = document.createElement("div");
+      wrap.className = "lui-md-segment";
+      wrap.innerHTML = renderMarkdownSafe(seg.text);
+      if (typeof liquidUI.enhanceMarkdownElement === "function") {
+        liquidUI.enhanceMarkdownElement(wrap, { onFollowUp: handleLiquidUiFollowUp });
+      }
+      mdSegmentCache.set(segPos, { text: seg.text, el: wrap });
+      nextNodes.push(wrap);
+    } else if (seg.type === "liquid-complete") {
+      const cacheKey = `${seg.index}:${seg.rawJson}`;
+      let mountEl = liquidCache.get(cacheKey);
+      if (!mountEl && typeof liquidUI.renderWidget === "function") {
+        const widgetEl = liquidUI.renderWidget(seg.rawJson, {
+          onFollowUp: handleLiquidUiFollowUp,
+          onCopy,
+        });
+        if (widgetEl) {
+          mountEl = document.createElement("div");
+          mountEl.className = "liquid-ui-mount";
+          mountEl.dataset.liquidIdx = String(seg.index);
+          mountEl.appendChild(widgetEl);
+          liquidCache.set(cacheKey, mountEl);
+        }
+      }
+      if (mountEl) {
+        nextNodes.push(mountEl);
+      }
+    } else if (seg.type === "liquid-streaming") {
+      if (!isStreaming && typeof liquidUI.renderWidget === "function") {
+        const widgetEl = liquidUI.renderWidget(seg.rawPartial || "", {
+          onFollowUp: handleLiquidUiFollowUp,
+          onCopy,
+        });
+        if (widgetEl) {
+          const mountEl = document.createElement("div");
+          mountEl.className = "liquid-ui-mount";
+          mountEl.dataset.liquidIdx = String(seg.index);
+          mountEl.appendChild(widgetEl);
+          nextNodes.push(mountEl);
+        }
+      } else if (typeof liquidUI.createStreamingPlaceholder === "function") {
+        const streamKey = `stream:${seg.index}`;
+        let entry = streamingCache.get(streamKey);
+        const hint = seg.titleHint || "";
+        if (!entry) {
+          const placeholderEl = liquidUI.createStreamingPlaceholder(hint);
+          const mountEl = document.createElement("div");
+          mountEl.className = "liquid-ui-mount";
+          mountEl.dataset.liquidIdx = String(seg.index);
+          mountEl.appendChild(placeholderEl);
+          entry = { el: mountEl, hint };
+          streamingCache.set(streamKey, entry);
+        } else if (hint && entry.hint !== hint) {
+          const titleEl = entry.el.querySelector?.(".lui-streaming-label, .lui-streaming-title");
+          if (titleEl) {
+            titleEl.textContent = hint;
+            entry.hint = hint;
+          } else {
+            const placeholderEl = liquidUI.createStreamingPlaceholder(hint);
+            const mountEl = document.createElement("div");
+            mountEl.className = "liquid-ui-mount";
+            mountEl.dataset.liquidIdx = String(seg.index);
+            mountEl.appendChild(placeholderEl);
+            entry = { el: mountEl, hint };
+            streamingCache.set(streamKey, entry);
+          }
+        }
+        nextNodes.push(entry.el);
+      }
+    }
+  });
+
+  if (typeof targetEl.insertBefore === "function") {
+    const currentChildren = Array.from(targetEl.children || []);
+    const isIdenticalOrder =
+      currentChildren.length === nextNodes.length &&
+      nextNodes.every((node, i) => currentChildren[i] === node);
+    if (!isIdenticalOrder) {
+      const keepSet = new Set(nextNodes);
+      for (const child of currentChildren) {
+        if (!keepSet.has(child)) {
+          child.remove?.();
+        }
+      }
+      for (let i = 0; i < nextNodes.length; i++) {
+        const desired = nextNodes[i];
+        const currentAtI = targetEl.children?.[i] || null;
+        if (currentAtI !== desired) {
+          targetEl.insertBefore(desired, currentAtI);
+        }
+      }
+    }
+  } else if (typeof targetEl.replaceChildren === "function") {
+    targetEl.replaceChildren(...nextNodes);
+  } else {
+    targetEl.innerHTML = "";
+    for (const node of nextNodes) targetEl.appendChild(node);
+  }
+}
+
+function positionPopoverToTrigger(popoverEl, triggerEl, { align = "right" } = {}) {
+  if (!popoverEl || popoverEl.classList?.contains?.("hidden")) return;
+  if (typeof popoverEl.getBoundingClientRect !== "function" || typeof triggerEl?.getBoundingClientRect !== "function") {
+    return;
+  }
+  const dockEl = composerDock || composerCard?.parentElement || popoverEl.offsetParent;
+  if (!dockEl || typeof dockEl.getBoundingClientRect !== "function") return;
+
+  const dockRect = dockEl.getBoundingClientRect();
+  const trigRect = triggerEl.getBoundingClientRect();
+  const cardRect = typeof composerCard?.getBoundingClientRect === "function" ? composerCard.getBoundingClientRect() : trigRect;
+  const vw = globalThis.innerWidth || document.documentElement?.clientWidth || 400;
+  const vh = globalThis.innerHeight || document.documentElement?.clientHeight || 820;
+  const edgePad = 10;
+  const gap = 8;
+
+  popoverEl.style.maxHeight = "";
+
+  if (align === "stretch") {
+    const targetW = Math.min(cardRect.width || trigRect.width || 320, vw - edgePad * 2);
+    const leftVp = Math.max(edgePad, Math.min(cardRect.left, vw - targetW - edgePad));
+    popoverEl.style.left = `${Math.round(leftVp - dockRect.left)}px`;
+    popoverEl.style.right = "auto";
+    popoverEl.style.width = `${Math.round(targetW)}px`;
+  } else {
+    const fallbackW = popoverEl === addMenuPopover ? 216 : 296;
+    const popW = Math.min(popoverEl.offsetWidth || popoverEl.getBoundingClientRect().width || fallbackW, vw - edgePad * 2);
+    const idealLeft = align === "right" ? trigRect.right - popW : trigRect.left;
+    const leftVp = Math.max(edgePad, Math.min(idealLeft, vw - popW - edgePad));
+    popoverEl.style.left = `${Math.round(leftVp - dockRect.left)}px`;
+    popoverEl.style.right = "auto";
+  }
+
+  const anchorTop = Math.min(trigRect.top, cardRect.top);
+  const anchorBottom = Math.max(trigRect.bottom, cardRect.bottom);
+  const naturalH = Math.min(450, popoverEl.scrollHeight || popoverEl.offsetHeight || 280);
+  const spaceAbove = Math.max(0, anchorTop - edgePad - gap);
+  const spaceBelow = Math.max(0, vh - anchorBottom - edgePad - gap);
+  const isEmpty = Boolean(appShellEl?.classList?.contains?.("is-empty"));
+  const placeAbove = isEmpty
+    ? spaceBelow < Math.min(naturalH, 180) && spaceAbove > spaceBelow
+    : spaceAbove >= Math.min(naturalH, 180) || spaceAbove >= spaceBelow;
+
+  if (placeAbove) {
+    popoverEl.style.bottom = `${Math.round(dockRect.bottom - anchorTop + gap)}px`;
+    popoverEl.style.top = "auto";
+    popoverEl.dataset.placement = "top";
+    popoverEl.style.transformOrigin = align === "right" ? "bottom right" : align === "left" ? "bottom left" : "bottom center";
+  } else {
+    popoverEl.style.top = `${Math.round(anchorBottom - dockRect.top + gap)}px`;
+    popoverEl.style.bottom = "auto";
+    popoverEl.dataset.placement = "bottom";
+    popoverEl.style.transformOrigin = align === "right" ? "top right" : align === "left" ? "top left" : "top center";
+  }
+
+  const availH = placeAbove ? spaceAbove : spaceBelow;
+  popoverEl.style.maxHeight = `${Math.floor(Math.max(120, Math.min(450, availH)))}px`;
+}
+
+function repositionOpenPopover() {
+  if (modelPopover && !modelPopover.classList.contains("hidden")) {
+    positionPopoverToTrigger(modelPopover, modelMenuBtn, { align: "right" });
+  }
+  if (addMenuPopover && !addMenuPopover.classList.contains("hidden")) {
+    positionPopoverToTrigger(addMenuPopover, addMenuBtn, { align: "left" });
+  }
+  if (tabsPopover && !tabsPopover.classList.contains("hidden")) {
+    positionPopoverToTrigger(tabsPopover, composerCard, { align: "stretch" });
+  }
+  if (slashPopover && !slashPopover.classList.contains("hidden")) {
+    positionPopoverToTrigger(slashPopover, composerCard, { align: "stretch" });
+  }
+}
+
 function closeAllPopovers() {
   modelPopover?.classList.add("hidden");
   modelMenuBtn?.setAttribute("aria-expanded", "false");
@@ -1122,6 +1463,7 @@ function updateEmptyState() {
   const isEmpty = !messagesListEl || messagesListEl.children.length === 0;
   appShellEl?.classList.toggle("is-empty", isEmpty);
   welcomeStateEl?.classList.toggle("hidden", !isEmpty);
+  if (typeof repositionOpenPopover === "function") repositionOpenPopover();
 }
 
 function syncComposerTextareaLayout() {
@@ -1130,6 +1472,7 @@ function syncComposerTextareaLayout() {
   if (!val) {
     promptInput.style.height = "auto";
     composerCard?.classList.remove("is-multiline");
+    if (typeof repositionOpenPopover === "function") repositionOpenPopover();
     return;
   }
   const hasNewline = val.includes("\n");
@@ -1159,6 +1502,7 @@ function syncComposerTextareaLayout() {
   if (scrollH > 0) {
     promptInput.style.height = `${Math.min(148, scrollH)}px`;
   }
+  if (typeof repositionOpenPopover === "function") repositionOpenPopover();
 }
 
 function syncSendButtonState() {
@@ -1450,7 +1794,7 @@ function renderModelMenu() {
       btn.className = `model-option-btn${selected ? " selected" : ""}`;
       btn.setAttribute("role", "menuitemradio");
       btn.setAttribute("aria-checked", selected ? "true" : "false");
-      btn.innerHTML = `<span class="model-opt-name">${escapeHtml(formatModelDisplayName(fam.name))}</span>${SVG.check}`;
+      btn.innerHTML = `<span class="model-opt-icon" aria-hidden="true">${getModelFamilyIconSvg(fam.familyId, fam.name)}</span><span class="model-opt-name">${escapeHtml(formatModelDisplayName(fam.name))}</span>${SVG.check}`;
       btn.addEventListener("click", () => {
         state.userSelectedModel = true;
         const nextModelId = resolveFamilyModelIdForEffort(fam, state.thoughtLevel);
@@ -1497,6 +1841,9 @@ function renderModelMenu() {
   }
 
   updateApprovalUI();
+  if (modelPopover && !modelPopover.classList.contains("hidden")) {
+    positionPopoverToTrigger(modelPopover, modelMenuBtn, { align: "right" });
+  }
 }
 
 function renderSettingsPopover() {
@@ -1616,6 +1963,7 @@ function renderBridgeStatus(status) {
   }
 
   syncSharedPageChipUI();
+  if (typeof repositionOpenPopover === "function") repositionOpenPopover();
 }
 
 function populateAgentCatalog(agentStatus) {
@@ -2245,11 +2593,24 @@ function createAssistantTurnDOM({
 
   const mdBody = document.createElement("div");
   mdBody.className = "md-body";
+  const liquidCache = new Map();
+  const mdSegmentCache = new Map();
+  const streamingPlaceholderCache = new Map();
   if (streaming) {
     container.dataset.streaming = "1";
   }
   if (text) {
-    mdBody.innerHTML = renderMarkdownSafe(text);
+    if (typeof renderMarkdownIntoElement === "function") {
+      renderMarkdownIntoElement(mdBody, text, {
+        container,
+        liquidCache,
+        mdSegmentCache,
+        streamingPlaceholderCache,
+        streaming: Boolean(streaming),
+      });
+    } else {
+      mdBody.innerHTML = renderMarkdownSafe(text);
+    }
   } else if (streaming && !thoughts && (!Array.isArray(toolCalls) || toolCalls.length === 0)) {
     mdBody.innerHTML = `<span class="streaming-placeholder">Thinking…</span>`;
   }
@@ -2305,6 +2666,10 @@ function createAssistantTurnDOM({
     upsertToolCard,
     mdBody,
     footer,
+    liquidCache,
+    mdSegmentCache,
+    streamingPlaceholderCache,
+    streaming: Boolean(streaming),
     rawText: text || "",
     rawThoughts: thoughts || "",
   };
@@ -2334,6 +2699,10 @@ function createAssistantTurnDOM({
 function finalizeAssistantTurnDOM(refs) {
   if (!refs) return;
   delete refs.container.dataset.streaming;
+  refs.streaming = false;
+  if (refs.rawText && typeof renderMarkdownIntoElement === "function") {
+    renderMarkdownIntoElement(refs.mdBody, refs.rawText, refs);
+  }
   refs.sparkleEl.classList.remove("streaming");
   refs.thoughtToggleBtn.classList.remove("is-streaming");
   if (refs.rawThoughts) {
@@ -2603,7 +2972,11 @@ function handleIncomingAgentEvent(payload = {}) {
       liveAssistantRefs.thoughtToggleBtn.setAttribute("aria-expanded", "false");
       liveAssistantRefs.thoughtBody.classList.add("hidden");
       liveAssistantRefs.thoughtLabel.textContent = "Show thinking";
-      liveAssistantRefs.mdBody.innerHTML = renderMarkdownSafe(liveAssistantRefs.rawText);
+      if (typeof renderMarkdownIntoElement === "function") {
+        renderMarkdownIntoElement(liveAssistantRefs.mdBody, liveAssistantRefs.rawText, liveAssistantRefs);
+      } else {
+        liveAssistantRefs.mdBody.innerHTML = renderMarkdownSafe(liveAssistantRefs.rawText);
+      }
     }
 
     if (stickBottom) scrollToBottom(true);
@@ -2970,7 +3343,10 @@ function renderHistoryDrawer() {
       const when = formatThreadTimestamp(s.updatedAt, groupName);
       card.innerHTML = `
         <div class="tonal-card-top">
-          <div class="tonal-card-title">${escapeHtml(s.title || "Thread")}</div>
+          <div class="tonal-card-title-row">
+            <span class="tonal-card-icon" aria-hidden="true">${SVG.threadSm}</span>
+            <div class="tonal-card-title">${escapeHtml(s.title || "Thread")}</div>
+          </div>
           <div class="tonal-card-actions">
             <button type="button" class="text-link-btn open-app-btn" title="Open in Antigravity.app">Open ↗</button>
             <button type="button" class="chip-dismiss-btn del-sess-btn" title="Delete thread" aria-label="Delete">${SVG.closeXs}</button>
@@ -3219,6 +3595,9 @@ function renderTabsPicker(filterText = "") {
     tabsPickerListEl.appendChild(row);
   }
   syncPopoverKeyboardHighlight(tabsPickerListEl);
+  if (tabsPopover && !tabsPopover.classList.contains("hidden")) {
+    positionPopoverToTrigger(tabsPopover, composerCard, { align: "stretch" });
+  }
 }
 
 async function toggleElementPickerFromUI() {
@@ -3350,8 +3729,13 @@ modelMenuBtn.addEventListener("click", (e) => {
     renderModelMenu();
     modelPopover.classList.remove("hidden");
     modelMenuBtn.setAttribute("aria-expanded", "true");
+    positionPopoverToTrigger(modelPopover, modelMenuBtn, { align: "right" });
     modelOptionsListEl?.querySelector(".model-option-btn.selected")?.scrollIntoView?.({ block: "nearest" });
   }
+});
+
+globalThis.addEventListener?.("resize", () => {
+  repositionOpenPopover();
 });
 
 settingsBtn.addEventListener("click", (e) => {
@@ -3618,6 +4002,7 @@ addMenuBtn.addEventListener("click", (e) => {
   if (willOpen) {
     addMenuPopover.classList.remove("hidden");
     addMenuBtn.classList.add("active");
+    positionPopoverToTrigger(addMenuPopover, addMenuBtn, { align: "left" });
   }
 });
 
@@ -3680,6 +4065,7 @@ menuShareTabsBtn.addEventListener("click", async (e) => {
   await refreshTabsList();
   renderTabsPicker("");
   tabsPopover.classList.remove("hidden");
+  positionPopoverToTrigger(tabsPopover, composerCard, { align: "stretch" });
 });
 
 if (pickElementBtn) {
@@ -3746,6 +4132,7 @@ promptInput.addEventListener("input", () => {
     tabsPopover.classList.add("hidden");
     slashPopover.classList.remove("hidden");
     renderSlashPopover(val);
+    positionPopoverToTrigger(slashPopover, composerCard, { align: "stretch" });
     return;
   }
   slashPopover?.classList.add("hidden");
@@ -3757,6 +4144,7 @@ promptInput.addEventListener("input", () => {
     addMenuPopover.classList.add("hidden");
     tabsPopover.classList.remove("hidden");
     renderTabsPicker(filter);
+    positionPopoverToTrigger(tabsPopover, composerCard, { align: "stretch" });
     if (wasHidden) {
       refreshTabsList()
         .then(() => {

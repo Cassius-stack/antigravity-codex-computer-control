@@ -578,6 +578,10 @@ html[data-theme="light"] .neural-canvas {
   transform-origin: bottom center;
 }
 
+.glass-popover[data-placement="bottom"] {
+  animation-name: popRevealDownSpring;
+}
+
 @keyframes popRevealSpring {
   from {
     opacity: 0;
@@ -601,20 +605,14 @@ html[data-theme="light"] .neural-canvas {
 }
 
 .upward-popover {
-  bottom: calc(100% + 10px);
-  left: 12px;
-  right: 12px;
-  max-height: min(336px, calc(100vh - 132px));
+  max-height: min(352px, calc(100vh - 110px));
   display: flex;
   flex-direction: column;
 }
 
 .model-popover {
-  left: auto;
-  right: 12px;
-  bottom: calc(100% + 10px);
-  width: min(264px, calc(100vw - 24px));
-  max-height: min(344px, calc(100vh - 116px));
+  width: min(296px, calc(100vw - 20px));
+  max-height: min(450px, calc(100vh - 108px));
   border-radius: 15px;
   padding: 6px;
   overflow: hidden;
@@ -622,48 +620,18 @@ html[data-theme="light"] .neural-canvas {
 }
 
 .add-menu {
-  left: 12px;
-  right: auto;
-  width: min(212px, calc(100vw - 24px));
+  width: min(216px, calc(100vw - 20px));
   border-radius: 14px;
   padding: 5px;
   transform-origin: bottom left;
 }
 
-/* In empty hero state (composer centered), open popovers cleanly below the capsule */
-.app-shell.is-empty .upward-popover {
-  top: calc(100% + 10px);
-  bottom: auto;
-  left: 0;
-  right: 0;
-  max-height: min(340px, calc(44vh - 16px));
-  animation-name: popRevealDownSpring;
-  transform-origin: top center;
-}
-
-.app-shell.is-empty .model-popover {
-  top: calc(100% + 10px);
-  bottom: auto;
-  left: auto;
-  right: 0;
-  max-height: min(340px, calc(44vh - 16px));
-  transform-origin: top right;
-}
-
-.app-shell.is-empty .add-menu {
-  top: calc(100% + 10px);
-  bottom: auto;
-  left: 0;
-  right: auto;
-  transform-origin: top left;
-}
-
 .popover-controls-footer {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin-top: 6px;
-  padding: 4px 4px 3px;
+  gap: 3px;
+  margin-top: 4px;
+  padding: 3px 0 1px;
   flex-shrink: 0;
 }
 
@@ -672,24 +640,36 @@ html[data-theme="light"] .neural-canvas {
 }
 
 .popover-inline-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 0 4px;
+  min-height: 28px;
+  padding: 0 9px;
   flex-shrink: 0;
 }
 
 .popover-inline-label {
-  width: 44px;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 11.5px;
   font-weight: 500;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.popover-row-icon {
+  width: 14px;
+  height: 14px;
   color: var(--text-muted);
   flex-shrink: 0;
 }
 
 .popover-inline-row .segmented-control {
-  flex: 1;
+  justify-self: end;
   justify-content: flex-end;
 }
 
@@ -724,11 +704,11 @@ html[data-theme="light"] .neural-canvas {
   gap: 1px;
   flex: 1 1 auto;
   min-height: 88px;
-  max-height: 188px;
+  max-height: min(312px, calc(100vh - 200px));
   overflow-y: auto;
-  padding-bottom: 6px;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent 100%);
+  padding: 1px 4px 4px 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 4px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 4px), transparent 100%);
 }
 
 .model-option-btn {
@@ -737,9 +717,9 @@ html[data-theme="light"] .neural-canvas {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  height: 31px;
-  min-height: 31px;
-  padding: 0 10px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
   border: none;
   border-radius: 9px;
   background: transparent;
@@ -751,7 +731,20 @@ html[data-theme="light"] .neural-canvas {
   transition: background 130ms var(--ease-standard), color 130ms var(--ease-standard);
 }
 
+.model-opt-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: color 130ms var(--ease-standard);
+}
+
 .model-opt-name {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
   font-weight: inherit;
   color: inherit;
@@ -765,10 +758,18 @@ html[data-theme="light"] .neural-canvas {
   color: var(--text-primary);
 }
 
+.model-option-btn:hover .model-opt-icon {
+  color: var(--text-primary);
+}
+
 .model-option-btn.selected {
   background: var(--fill-popover-selected);
   color: var(--text-strong);
   font-weight: 500;
+}
+
+.model-option-btn.selected .model-opt-icon {
+  color: var(--text-strong);
 }
 
 .model-option-check {
@@ -989,10 +990,11 @@ html[data-theme="dark"] .primary-pill-btn {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: 6px;
+  margin: 4px -6px 0;
   border-top: none;
-  padding-top: 2px;
+  padding: 2px 6px 0;
   max-height: 104px;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -1003,7 +1005,6 @@ html[data-theme="dark"] .primary-pill-btn {
   gap: 8px;
   height: 24px;
   padding: 0 6px;
-  margin: 0 -6px;
   border-radius: 7px;
   background: transparent;
   border: none;
@@ -1183,8 +1184,12 @@ html[data-theme="dark"] .primary-pill-btn {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  width: 100%;
   height: 46px;
-  padding: 0 12px 0 18px;
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-left: max(18px, calc((100% - 520px) / 2));
+  padding-right: max(12px, calc((100% - 520px) / 2));
   background: var(--surface-sheet-header);
   border-bottom: none;
   flex-shrink: 0;
@@ -1216,7 +1221,8 @@ html[data-theme="dark"] .primary-pill-btn {
 }
 
 .sheet-footer {
-  padding: 6px 14px 10px;
+  width: 100%;
+  padding: 6px max(14px, calc((100% - 520px) / 2)) 10px;
   background: var(--surface-sheet-header);
   border-top: none;
   flex-shrink: 0;
@@ -1254,10 +1260,11 @@ html[data-theme="dark"] .primary-pill-btn {
 .drawer-panel {
   flex: 1;
   min-height: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 8px 16px 10px;
+  padding: 8px max(16px, calc((100% - 520px) / 2)) 10px;
   overflow: hidden;
 }
 
@@ -1298,15 +1305,16 @@ html[data-theme="dark"] .primary-pill-btn {
 .settings-scroll {
   flex: 1;
   min-height: 0;
+  width: 100%;
   overflow-y: auto;
-  padding: 10px 20px 22px;
+  padding: 10px max(20px, calc((100% - 520px) / 2)) 22px;
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
 
 #settings-popover .settings-scroll {
-  padding: 8px 20px 18px;
+  padding: 8px max(20px, calc((100% - 520px) / 2)) 18px;
   gap: 16px;
 }
 
@@ -1327,6 +1335,19 @@ html[data-theme="dark"] .primary-pill-btn {
   font-weight: 500;
   letter-spacing: 0.015em;
   color: var(--text-muted);
+}
+
+.settings-title-with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-title-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .settings-card {
@@ -1369,6 +1390,25 @@ html[data-theme="dark"] .primary-pill-btn {
   gap: 2px;
   min-width: 0;
   flex: 1;
+}
+
+.settings-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-row-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.settings-label-stack > .host-pill,
+.settings-label-stack > .settings-hint {
+  padding-left: 23px;
 }
 
 .settings-label {
@@ -1673,13 +1713,41 @@ html[data-theme="light"] .settings-switch-input:checked {
   gap: 8px;
 }
 
+.tonal-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tonal-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  color: var(--text-muted);
+  opacity: 0.62;
+  flex-shrink: 0;
+  transition: opacity 130ms var(--ease-standard), color 130ms var(--ease-standard);
+}
+
 .tonal-card-title {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
   font-weight: 500;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tonal-list-card:hover .tonal-card-icon,
+.tonal-list-card.is-current .tonal-card-icon {
+  opacity: 0.95;
+  color: var(--text-secondary);
 }
 
 .tonal-list-card:hover .tonal-card-title,
@@ -1836,14 +1904,14 @@ html[data-theme="light"] .settings-switch-input:checked {
 .app-shell.is-empty .stage-body {
   justify-content: center;
   align-items: center;
-  padding: 0 16px 12vh;
+  padding: 0 16px 15vh;
   overflow-y: auto;
   overflow-x: hidden;
 }
 
 @media (min-width: 600px) {
   .app-shell.is-empty .stage-body {
-    padding: 0 24px 12vh;
+    padding: 0 24px 15vh;
   }
 }
 
@@ -2199,6 +2267,14 @@ html[data-theme="dark"] .thought-body {
 }
 
 .md-body > *:last-child {
+  margin-bottom: 0;
+}
+
+.md-body .lui-md-segment > *:first-child {
+  margin-top: 0;
+}
+
+.md-body .lui-md-segment > *:last-child {
   margin-bottom: 0;
 }
 
@@ -3260,22 +3336,38 @@ html[data-theme="light"] .send-fab.running:hover:not(:disabled) {
    Scrollbars & Narrow Side Panel Fit (360px – 400px Budget)
    ============================================================================ */
 
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(142, 147, 160, 0.22) transparent;
+  }
+}
+
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 3px;
+  height: 3px;
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
+  margin-block: 10px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(142, 147, 160, 0.24);
+  background: rgba(31, 30, 29, 0.14);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(142, 147, 160, 0.42);
+  background: rgba(31, 30, 29, 0.28);
+}
+
+html[data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.30);
 }
 
 @media (max-width: 385px) {
@@ -3284,7 +3376,7 @@ html[data-theme="light"] .send-fab.running:hover:not(:disabled) {
   }
 
   .app-shell.is-empty .stage-body {
-    padding: 0 12px 12vh;
+    padding: 0 12px 15vh;
   }
 
   .composer-dock {
@@ -3323,22 +3415,6 @@ html[data-theme="light"] .send-fab.running:hover:not(:disabled) {
 
   .model-effort-tag {
     font-size: 12.5px;
-  }
-
-  .app-shell:not(.is-empty) .upward-popover {
-    left: 10px;
-    right: 10px;
-  }
-
-  .app-shell:not(.is-empty) .model-popover {
-    left: auto;
-    right: 10px;
-    width: min(262px, calc(100vw - 20px));
-  }
-
-  .app-shell:not(.is-empty) .add-menu {
-    left: 10px;
-    right: auto;
   }
 }
 

@@ -57,12 +57,25 @@
       </header>
 
       <div class="primary-cta-wrap">
-        <button type="button" class="btn btn-primary" id="open-sidepanel-btn">Open Side Panel</button>
+        <button type="button" class="btn btn-primary" id="open-sidepanel-btn">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+            <path d="M14.5 4.5v15" />
+          </svg>
+          <span>Open Side Panel</span>
+        </button>
       </div>
 
       <section class="site-access-box" id="site-access-box">
         <div class="site-access-meta">
-          <span class="site-access-label">Site access</span>
+          <span class="site-access-label">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="8.5" />
+              <path d="M3.8 12h16.4" />
+              <ellipse cx="12" cy="12" rx="3.7" ry="8.5" />
+            </svg>
+            <span>Site access</span>
+          </span>
           <span class="site-host" id="popup-host-label">Current tab</span>
         </div>
         <div class="seg-row" id="popup-site-policy" role="radiogroup" aria-label="Site access">
@@ -82,8 +95,20 @@
       </section>
 
       <footer class="actions">
-        <button type="button" class="btn btn-ghost" id="finish-btn">Take control</button>
-        <button type="button" class="btn btn-ghost" id="reconnect-btn">Reconnect</button>
+        <button type="button" class="btn btn-ghost" id="finish-btn">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.5" />
+            <path d="M8.8 12.2l2.2 2.2 4.3-4.5" />
+          </svg>
+          <span>Take control</span>
+        </button>
+        <button type="button" class="btn btn-ghost" id="reconnect-btn">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19.5 8.5A7.8 7.8 0 0 0 6.4 6.2L4.5 8M4.5 4v4h4" />
+            <path d="M4.5 15.5a7.8 7.8 0 0 0 13.1 2.3l1.9-1.8M19.5 20v-4h-4" />
+          </svg>
+          <span>Reconnect</span>
+        </button>
       </footer>
     </div>
     <script src="popup.js"></script>
