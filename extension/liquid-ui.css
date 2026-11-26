@@ -306,16 +306,118 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 }
 
 /* Simulator / Calculator */
+.lui-hidden {
+  display: none !important;
+}
+
 .lui-formula-strip {
-  padding: 7px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 11px;
   border-radius: 10px;
   background: var(--lui-subsurface);
   font-family: var(--font-mono);
   font-size: 11.5px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--text-secondary);
   overflow-x: auto;
-  white-space: nowrap;
+}
+
+.lui-formula-symbolic {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  white-space: pre-wrap;
+}
+
+.lui-formula-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+}
+
+.lui-var-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin: 0 1px;
+  border: none;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--lui-var-accent, var(--accent-warm)) 14%, transparent);
+  color: var(--lui-var-accent, var(--accent-warm-strong));
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 130ms ease, transform 110ms var(--ease-spring, ease);
+}
+
+.lui-var-chip:hover,
+.lui-var-chip.is-linked-active {
+  background: color-mix(in srgb, var(--lui-var-accent, var(--accent-warm)) 24%, transparent);
+  transform: translateY(-0.5px);
+}
+
+.lui-var-live-val {
+  color: var(--lui-var-accent, var(--text-strong));
+  font-weight: 500;
+}
+
+.lui-formula-caption {
+  padding-top: 2px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.lui-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.lui-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 25px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 7px;
+  background: var(--lui-subsurface);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.lui-preset-btn:hover {
+  background: var(--lui-subsurface-hover);
+  color: var(--text-strong);
+}
+
+.lui-preset-btn.is-active {
+  background: var(--accent-warm-soft);
+  color: var(--accent-warm-strong);
+}
+
+.lui-var-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .lui-sim-outputs {
@@ -374,6 +476,14 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  border-radius: 9px;
+  transition: background 130ms ease;
+}
+
+.lui-slider-row.is-linked-active {
+  background: var(--fill-hover);
 }
 
 .lui-slider-top {
@@ -384,10 +494,16 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 }
 
 .lui-slider-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12.5px;
   font-weight: 450;
   color: var(--text-primary);
   min-width: 0;
+}
+
+.lui-slider-label-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1247,6 +1363,312 @@ html[data-theme="dark"] .lui-checkbox-btn[aria-checked="true"] {
   color: var(--text-secondary);
 }
 
+/* Guided Steps / Walkthrough */
+.lui-card:focus-visible {
+  outline: 1.5px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.lui-guided-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+}
+
+.lui-guided-step {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: var(--lui-subsurface);
+  min-width: 0;
+}
+
+.lui-guided-step-title {
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.38;
+  letter-spacing: -0.01em;
+  color: var(--text-strong);
+}
+
+.lui-guided-step-body {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.56;
+  color: var(--text-primary);
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.lui-guided-code {
+  border-radius: 10px;
+  background: var(--surface-card);
+  box-shadow: var(--shadow-micro);
+  overflow: hidden;
+  min-width: 0;
+}
+
+html[data-theme="dark"] .lui-guided-code {
+  background: var(--surface-code);
+  box-shadow: none;
+}
+
+.lui-guided-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 2px 11px;
+}
+
+.lui-guided-code-lang {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.lui-guided-copy-btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+.lui-guided-copy-btn.is-copied {
+  color: var(--ok);
+}
+
+.lui-guided-code-pre {
+  margin: 0;
+  padding: 4px 11px 10px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.md-body .lui-guided-code-pre code,
+.lui-guided-code-pre code {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.lui-guided-hint-btn {
+  align-self: flex-start;
+  margin-left: -6px;
+}
+
+.lui-guided-hint-box {
+  background: var(--surface-card);
+}
+
+html[data-theme="dark"] .lui-guided-hint-box {
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.lui-guided-done-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--tonal-green-bg);
+  color: var(--ok);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.lui-guided-done-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lui-guided-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lui-guided-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.lui-guided-stepper {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lui-step-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 6px;
+  background: var(--lui-subsurface);
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.lui-step-pill:hover {
+  background: var(--lui-subsurface-hover);
+  color: var(--text-strong);
+}
+
+.lui-step-pill.is-visited {
+  background: var(--fill-active-pill);
+  color: var(--text-primary);
+}
+
+.lui-step-pill.is-active {
+  background: var(--accent-warm-soft);
+  color: var(--accent-warm-strong);
+  font-weight: 600;
+}
+
+.lui-guided-nested {
+  margin-top: 2px;
+  min-width: 0;
+}
+
+/* Interactive Concept / Process Diagram */
+.lui-diagram-canvas {
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--lui-subsurface);
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.lui-diagram-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  user-select: none;
+}
+
+.lui-diagram-edge {
+  transition: opacity 150ms ease, stroke 150ms ease;
+}
+
+.lui-diagram-edge-label {
+  fill: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 9px;
+  font-weight: 500;
+}
+
+.lui-diagram-node {
+  cursor: pointer;
+  outline: none;
+  transition: opacity 150ms ease;
+}
+
+.lui-diagram-node.is-dimmed {
+  opacity: 0.28;
+}
+
+.lui-diagram-node:focus-visible .lui-diagram-node-rect {
+  stroke: var(--border-focus);
+  stroke-width: 1.5;
+}
+
+.lui-diagram-node-label {
+  fill: var(--text-strong);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.lui-diagram-node-sub {
+  fill: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+}
+
+.lui-diagram-inspector {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--lui-subsurface);
+  min-width: 0;
+}
+
+.lui-diagram-inspector-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.lui-diagram-inspector-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.lui-diagram-inspector-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.lui-diagram-inspector-sub {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.lui-diagram-inspector-detail {
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--text-primary);
+}
+
+.lui-diagram-inspector-flow {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.lui-diagram-ask-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
 /* Fallback */
 .lui-fallback-pre {
   margin: 0;
@@ -1344,6 +1766,11 @@ html[data-theme="dark"] .lui-checkbox-btn[aria-checked="true"] {
   .lui-skeleton-line,
   .lui-progress-fill,
   .lui-flashcard-surface,
+  .lui-var-chip,
+  .lui-preset-btn,
+  .lui-step-pill,
+  .lui-diagram-edge,
+  .lui-diagram-node,
   .lui-range::-webkit-slider-thumb {
     animation: none !important;
     transition: none !important;

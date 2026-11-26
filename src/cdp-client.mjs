@@ -20,11 +20,14 @@ import {
   buildPrepareBrowserCursorForScreenshotExpr,
   buildPrepareElementExpr,
   buildRemoveBrowserCursorExpr,
+  buildResolveElementRefExpr,
   buildSecondaryActionExpr,
   buildSelectTextExpr,
   buildSetActiveTabIndicatorExpr,
   buildSetBrowserCursorTemporarilyHiddenExpr,
   buildSetValueExpr,
+  buildWaitPredicateExpr,
+  parseLocatorTargetToSteps,
 } from "./browser-ax.mjs";
 import { ExtensionBridgeManager, ExtensionCDPConnection } from "./extension-bridge.mjs";
 import { CDP_MODIFIER_BITS, hasCDPModifier, parseCDPKeyChord } from "./keys.mjs";
@@ -52,26 +55,40 @@ function resolveViewportScrollAnchor(anchor) {
   };
 }
 
-function parseLocatorTargetToSteps(target) {
-  const s = String(target ?? "").trim();
-  if (!s) throw new TypeError("Locator selector must be a non-empty string");
-  if (s.startsWith("text=")) {
-    return [{ kind: "text", text: s.slice(5).trim(), exact: false }];
+export function formatCdpExceptionDetails(exceptionDetails, fallback = "Unknown Runtime.evaluate error") {
+  if (!exceptionDetails) return fallback;
+  const desc = exceptionDetails.exception?.description;
+  if (typeof desc === "string" && desc.trim()) return desc.trim();
+  const val = exceptionDetails.exception?.value;
+  if (val !== undefined && val !== null && String(val).trim()) return String(val).trim();
+  const text = exceptionDetails.text;
+  if (typeof text === "string" && text.trim() && text.trim().toLowerCase() !== "uncaught") {
+    return text.trim();
   }
-  if (s.startsWith("role=")) {
-    return [{ kind: "role", role: s.slice(5).trim(), exact: false }];
-  }
-  if (s.startsWith("label=")) {
-    return [{ kind: "label", text: s.slice(6).trim(), exact: false }];
-  }
-  if (s.startsWith("placeholder=")) {
-    return [{ kind: "placeholder", text: s.slice(12).trim(), exact: false }];
-  }
-  if (s.startsWith("testid=")) {
-    return [{ kind: "testid", testId: s.slice(7).trim(), exact: true }];
-  }
-  return [{ kind: "css", selector: s }];
+  if (typeof text === "string" && text.trim()) return text.trim();
+  return fallback;
 }
+
+export function parseFrameTargetRef(target) {
+  if (typeof target !== "string") return null;
+  const m = /^\s*\[?(f\d+):(\d+)\]?\s*$/i.exec(target);
+  if (!m) return null;
+  return {
+    frameKey: m[1].toLowerCase(),
+    elementIndex: Number(m[2]),
+  };
+}
+
+function logSemanticRebindIfAny(target, res) {
+  if (res?.rebound) {
+    const meta = res.reboundFrom || {};
+    console.error(
+      `[computer-use] Rebound detached element ${JSON.stringify(target)} -> ${meta.role || "node"} ${meta.name ? JSON.stringify(meta.name) : ""}`.trim(),
+    );
+  }
+}
+
+export { parseLocatorTargetToSteps };
 
 async function assertControllerPostNavigationSafety(tabCtrl, resetFn) {
   let liveUrl = "";
@@ -766,6 +783,11 @@ export class CDPTabController {
     this._dialogWaiters = new Set();
     this._navigatingByAgent = false;
     this.childFrames = new Map();
+    this.oopifRegistry = new Map();
+    this._sessionIdToFrameKey = new Map();
+    this._nextFrameSeq = 1;
+    this._inflightNetworkIds = new Map();
+    this._lastNetworkActivityAt = Date.now();
     this.takenOverByUser = false;
     this._activeIndicatorInjected = false;
     this._activeCaptchaState = { detected: false, url: "", providers: [] };
@@ -780,10 +802,26 @@ export class CDPTabController {
     }
   }
 
+  get canonicalId() {
+    if (this.isExtensionTab && this.chromeTabId != null) {
+      return `ext-tab-${this.chromeTabId}`;
+    }
+    return this.id;
+  }
+
+  resumeAfterTakeover() {
+    this.takenOverByUser = false;
+    return { ok: true, tabId: this.canonicalId, takenOverByUser: false };
+  }
+
   _matchesTabEvent(ev) {
     if (!ev) return false;
     if (this.isExtensionTab && this.chromeTabId != null && ev.tabId != null) {
-      return Number(ev.tabId) === this.chromeTabId;
+      const evNum = Number(ev.tabId);
+      if (evNum === this.chromeTabId) return true;
+      const resolved = typeof this.conn?.resolveTabId === "function" ? this.conn.resolveTabId(evNum) : null;
+      if (resolved != null && Number(resolved) === this.chromeTabId) return true;
+      return false;
     }
     if (ev.targetId && ev.targetId === this.targetId) return true;
     const rootSession = this.conn.targetSessions?.get(this.targetId);
@@ -812,6 +850,13 @@ export class CDPTabController {
 
     if (method === "Target.detachedFromTarget" && params.sessionId) {
       this.childFrames.delete(params.sessionId);
+      const fk = this._sessionIdToFrameKey.get(params.sessionId);
+      if (fk) {
+        this._sessionIdToFrameKey.delete(params.sessionId);
+        if (this.oopifRegistry.get(fk)?.sessionId === params.sessionId) {
+          this.oopifRegistry.delete(fk);
+        }
+      }
       return;
     }
 
@@ -830,6 +875,9 @@ export class CDPTabController {
       if (method === "Page.frameNavigated" && params.frame?.url) {
         const nextUrl = String(params.frame.url);
         this.cachedMeta.url = nextUrl;
+        this._inflightNetworkIds.clear();
+        this._lastNetworkActivityAt = Date.now();
+        this.oopifRegistry.clear();
         if (this._activeCaptchaState?.url && nextUrl !== this._activeCaptchaState.url) {
           this._activeCaptchaState = { detected: false, url: "", providers: [] };
         }
@@ -912,7 +960,7 @@ export class CDPTabController {
 
     if (method === "Runtime.exceptionThrown") {
       const det = params.exceptionDetails || {};
-      const text = det.exception?.description || det.text || "Uncaught exception";
+      const text = formatCdpExceptionDetails(det, "Uncaught exception");
       this.consoleLogs.push({
         level: "exception",
         text,
@@ -928,13 +976,18 @@ export class CDPTabController {
 
     if (method === "Network.requestWillBeSent" && params.requestId) {
       const rid = String(params.requestId);
+      const resType = params.type || "Other";
+      if (resType !== "WebSocket" && resType !== "EventSource") {
+        this._inflightNetworkIds.set(rid, Date.now());
+        this._lastNetworkActivityAt = Date.now();
+      }
       let entry = this.networkById.get(rid);
       if (!entry) {
         entry = {
           requestId: rid,
           url: params.request?.url || "",
           method: params.request?.method || "GET",
-          resourceType: params.type || "Other",
+          resourceType: resType,
           requestHeaders: params.request?.headers || {},
           postData: params.request?.postData ?? null,
           status: null,
@@ -974,7 +1027,10 @@ export class CDPTabController {
     }
 
     if (method === "Network.loadingFinished" && params.requestId) {
-      const entry = this.networkById.get(String(params.requestId));
+      const rid = String(params.requestId);
+      this._inflightNetworkIds.delete(rid);
+      this._lastNetworkActivityAt = Date.now();
+      const entry = this.networkById.get(rid);
       if (entry) {
         entry.encodedDataLength = params.encodedDataLength ?? entry.encodedDataLength;
         entry.finishedAt = Date.now();
@@ -983,7 +1039,10 @@ export class CDPTabController {
     }
 
     if (method === "Network.loadingFailed" && params.requestId) {
-      const entry = this.networkById.get(String(params.requestId));
+      const rid = String(params.requestId);
+      this._inflightNetworkIds.delete(rid);
+      this._lastNetworkActivityAt = Date.now();
+      const entry = this.networkById.get(rid);
       if (entry) {
         entry.errorText = params.errorText || "Loading failed";
         entry.canceled = Boolean(params.canceled);
@@ -1066,10 +1125,20 @@ export class CDPTabController {
   }
 
   async send(method, params = {}, timeoutMs = 15000, sendOptions = {}) {
+    if (this.takenOverByUser && !sendOptions?.allowAfterTakeover) {
+      throw new Error(
+        `Tab ${this.canonicalId} has been handed off to the user (takenOverByUser=true). Wait for the user to finish or explicitly resume control before automating this tab.`,
+      );
+    }
+
     const injectIndicatorIfFirstAttach = (wasAttached, sessionId) => {
-      if (!wasAttached && !this._activeIndicatorInjected && method !== "Page.captureScreenshot") {
+      if (
+        !wasAttached &&
+        !this._activeIndicatorInjected &&
+        !this.takenOverByUser &&
+        method !== "Page.captureScreenshot"
+      ) {
         this._activeIndicatorInjected = true;
-        this.takenOverByUser = false;
         this.conn
           .send(
             "Runtime.evaluate",
@@ -1087,8 +1156,11 @@ export class CDPTabController {
       injectIndicatorIfFirstAttach(wasAttached, sessionId);
       return await this.conn.send(method, params, sessionId, timeoutMs, sendOptions);
     } catch (err) {
-      // Retry once if session detached (e.g. cross-process navigation)
-      if (/Session with given id not found|No session|Target closed|Debugger is not attached/i.test(err.message)) {
+      // Retry once if session detached (e.g. cross-process navigation), unless user took over
+      if (
+        !this.takenOverByUser &&
+        /Session with given id not found|No session|Target closed|Debugger is not attached/i.test(err.message)
+      ) {
         this.conn.targetSessions.delete(this.targetId);
         this._activeIndicatorInjected = false;
         this.screencastActive = false;
@@ -1106,6 +1178,7 @@ export class CDPTabController {
    * and keeping CSS animations ticking in non-headless Chrome (e.g. cdp-9223).
    */
   async ensureCompositorAwake(keepAliveMs) {
+    if (this.takenOverByUser) return;
     const defaultIdle = Number(this.getCursorConfig?.()?.idleTimeoutMs ?? 8000);
     const holdMs = Math.max(2500, Number(keepAliveMs) || defaultIdle + 1500);
     if (this.screencastTimer) {
@@ -1113,7 +1186,7 @@ export class CDPTabController {
     }
     this.screencastTimer = setTimeout(() => {
       this.screencastTimer = null;
-      if (this.screencastActive) {
+      if (this.screencastActive && !this.takenOverByUser) {
         this.screencastActive = false;
         this.send("Page.stopScreencast", {}, 2000).catch(() => {});
       }
@@ -1337,20 +1410,224 @@ export class CDPTabController {
     return `[JS DIALOG OPEN: type="${d.type}" message=${JSON.stringify(d.message)}${promptPart} — call browser_tab_action action="handle_dialog" (accept=true/false, prompt_text=...) before interacting with DOM]`;
   }
 
+  _resolveOopifSession(frameKey) {
+    const normKey = String(frameKey ?? "")
+      .trim()
+      .replace(/^\[|\]$/g, "")
+      .toLowerCase();
+    const entry = this.oopifRegistry.get(normKey);
+    if (!entry || !this.childFrames.has(entry.sessionId)) {
+      throw new Error(
+        `Cross-origin frame [${normKey}] is not attached or stale in ${this.canonicalId}. Call browser_tab_state to refresh frame indices.`,
+      );
+    }
+    return entry;
+  }
+
+  async _evalInChildSession(sessionId, expression, timeoutMs = 10000, sendOptions = {}) {
+    if (this.takenOverByUser && !sendOptions?.allowAfterTakeover) {
+      throw new Error(
+        `Tab ${this.canonicalId} has been handed off to the user (takenOverByUser=true). Wait for the user to finish or explicitly resume control.`,
+      );
+    }
+    const exprStr = typeof expression === "function" ? `(${expression.toString()})()` : String(expression);
+    const res = await this.conn.send(
+      "Runtime.evaluate",
+      {
+        expression: exprStr,
+        returnByValue: true,
+        awaitPromise: true,
+      },
+      sessionId,
+      timeoutMs,
+      sendOptions,
+    );
+    if (res?.exceptionDetails) {
+      throw new Error(formatCdpExceptionDetails(res.exceptionDetails, "OOPIF Runtime.evaluate failed"));
+    }
+    return res?.result?.value;
+  }
+
+  _translateOopifPoint(entry, pt) {
+    const left = entry?.bounds?.left || 0;
+    const top = entry?.bounds?.top || 0;
+    return {
+      x: left + Number(pt.x || 0),
+      y: top + Number(pt.y || 0),
+      rect: pt.rect
+        ? {
+            x: left + Number(pt.rect.x || 0),
+            y: top + Number(pt.rect.y || 0),
+            width: Number(pt.rect.width || 0),
+            height: Number(pt.rect.height || 0),
+          }
+        : null,
+    };
+  }
+
+  async _collectOopifSnapshots(topSnap, maxElements = 300) {
+    if (!this.childFrames || this.childFrames.size === 0 || this.takenOverByUser) {
+      return { lines: [], captchaSignals: [], elementCount: 0, frameCount: 0 };
+    }
+    const hasTopIframeInventory = Array.isArray(topSnap?.crossOriginIframes);
+    const visibleIframes = hasTopIframeInventory
+      ? topSnap.crossOriginIframes.filter((f) => f && f.visible && Number(f.width) > 2 && Number(f.height) > 2)
+      : [];
+
+    const parseUrlSafe = (u) => {
+      try {
+        return new URL(String(u || ""));
+      } catch {
+        return null;
+      }
+    };
+
+    const usedIframes = new Set();
+    const matchedTargets = [];
+
+    for (const child of this.childFrames.values()) {
+      const childUrl = String(child.url || "").trim();
+      if (!childUrl || /^(?:about:blank|javascript:|data:)/i.test(childUrl)) continue;
+      const parsedChild = parseUrlSafe(childUrl);
+      if (!parsedChild || !/^https?:$/i.test(parsedChild.protocol)) continue;
+
+      let bounds = null;
+      if (hasTopIframeInventory) {
+        let hit = visibleIframes.find(
+          (f) => !usedIframes.has(f) && (f.resolvedSrc === childUrl || f.src === childUrl),
+        );
+        if (!hit) {
+          hit = visibleIframes.find((f) => {
+            if (usedIframes.has(f)) return false;
+            const pu = parseUrlSafe(f.resolvedSrc || f.src);
+            return pu && pu.origin === parsedChild.origin && pu.pathname === parsedChild.pathname;
+          });
+        }
+        if (!hit) {
+          const sameOriginCandidates = visibleIframes.filter((f) => {
+            if (usedIframes.has(f)) return false;
+            const pu = parseUrlSafe(f.resolvedSrc || f.src);
+            return pu && pu.origin === parsedChild.origin;
+          });
+          if (sameOriginCandidates.length === 1) {
+            hit = sameOriginCandidates[0];
+          }
+        }
+        if (!hit) {
+          // Hidden or tiny <= 2x2 tracking frame — skip!
+          continue;
+        }
+        usedIframes.add(hit);
+        bounds = {
+          left: Math.round(Number(hit.left) || 0),
+          top: Math.round(Number(hit.top) || 0),
+          width: Math.round(Number(hit.width) || 0),
+          height: Math.round(Number(hit.height) || 0),
+        };
+      } else {
+        bounds = { left: 0, top: 0, width: 0, height: 0 };
+      }
+
+      matchedTargets.push({ child, childUrl, origin: parsedChild.origin, bounds });
+      if (matchedTargets.length >= 6) break;
+    }
+
+    if (matchedTargets.length === 0) {
+      return { lines: [], captchaSignals: [], elementCount: 0, frameCount: 0 };
+    }
+
+    const perFrameBudget = Math.min(80, Math.max(30, Math.floor((Number(maxElements) || 300) / 4)));
+    const outLines = [];
+    const captchaSignals = [];
+    let totalCount = 0;
+    let frameCount = 0;
+
+    for (const item of matchedTargets) {
+      let frameKey = this._sessionIdToFrameKey.get(item.child.sessionId);
+      if (!frameKey) {
+        frameKey = `f${this._nextFrameSeq++}`;
+        this._sessionIdToFrameKey.set(item.child.sessionId, frameKey);
+      }
+      try {
+        const frameSnap = await this._evalInChildSession(
+          item.child.sessionId,
+          BUILD_AX_SNAPSHOT_EXPR(perFrameBudget, {
+            indexPrefix: `${frameKey}:`,
+            offsetX: item.bounds.left,
+            offsetY: item.bounds.top,
+          }),
+          2000,
+        );
+        if (!frameSnap || typeof frameSnap !== "object" || !Array.isArray(frameSnap.lines)) {
+          continue;
+        }
+        if (Array.isArray(frameSnap.captchaSignals) && frameSnap.captchaSignals.length > 0) {
+          captchaSignals.push(...frameSnap.captchaSignals);
+        }
+        const fvw = Number(frameSnap.viewport?.width || item.bounds.width || 0);
+        const fvh = Number(frameSnap.viewport?.height || item.bounds.height || 0);
+        if (!hasTopIframeInventory && (fvw <= 2 || fvh <= 2)) {
+          continue;
+        }
+        if (frameSnap.lines.length === 0) continue;
+
+        const finalBounds = {
+          left: item.bounds.left,
+          top: item.bounds.top,
+          width: item.bounds.width || fvw,
+          height: item.bounds.height || fvh,
+        };
+        const liveUrl = String(frameSnap.url || item.childUrl);
+        let liveOrigin = item.origin;
+        try {
+          liveOrigin = new URL(liveUrl).origin;
+        } catch {}
+
+        this.oopifRegistry.set(frameKey, {
+          frameKey,
+          sessionId: item.child.sessionId,
+          targetId: item.child.targetId,
+          url: liveUrl,
+          origin: liveOrigin,
+          bounds: finalBounds,
+        });
+
+        outLines.push(
+          `  Frame [${frameKey}] origin="${liveOrigin}" url="${liveUrl}" bounds=@(${finalBounds.left},${finalBounds.top} ${finalBounds.width}x${finalBounds.height})`,
+        );
+        for (const fl of frameSnap.lines) {
+          outLines.push(`  ${fl}`);
+        }
+        totalCount += Number(frameSnap.elementCount || 0);
+        frameCount += 1;
+      } catch {
+        // Skip cross-origin frame that detached or stalled during inspection
+      }
+    }
+
+    return { lines: outLines, captchaSignals, elementCount: totalCount, frameCount };
+  }
+
   /**
-   * Capture indexed AX/DOM state with Codex-compatible diffing, JS dialog surfacing, and CAPTCHA handoff detection.
+   * Capture indexed AX/DOM state with Codex-compatible diffing, priority budgeting, OOPIF [fN:M] snapshots,
+   * JS dialog surfacing, and CAPTCHA handoff detection.
    */
   async getAXState(options = {}) {
     const meta = await this.getMetadata();
     const diffKey = `tab:${this.id}`;
+    const maxElements = Number(options.maxElements ?? options.max_elements ?? 300);
 
     if (this.isPrivilegedNewTab(meta.url)) {
-      const text = `Tab #${this.id} "${meta.title || "New tab"}" url="${meta.url}"\n  (Browser internal page — call goto(url) to navigate to a website)`;
-      const formatted = this.diffTracker.format(diffKey, text, options);
+      const text = `Tab #${this.canonicalId} "${meta.title || "New tab"}" url="${meta.url}"\n  (Browser internal page — call goto(url) to navigate to a website)`;
+      const formatted = this.diffTracker.format(diffKey, text, {
+        ...options,
+        summaryMeta: { title: meta.title || "New tab", url: meta.url, elementCount: 0 },
+      });
       return {
         stateText: formatted.text,
         fullTree: text,
         isDiff: formatted.isDiff,
+        isSummary: Boolean(formatted.isSummary),
         meta,
       };
     }
@@ -1361,7 +1638,7 @@ export class CDPTabController {
         this.send(
           "Runtime.evaluate",
           {
-            expression: BUILD_AX_SNAPSHOT_EXPR(options.maxElements ?? 600),
+            expression: BUILD_AX_SNAPSHOT_EXPR(maxElements),
             returnByValue: true,
             awaitPromise: false,
           },
@@ -1370,17 +1647,21 @@ export class CDPTabController {
         sleep(220).then(() => null),
       ]);
       if (!quickEval || quickEval.exceptionDetails) {
-        const header = `Tab #${this.id} "${meta.title}" url="${meta.url}"`;
+        const header = `Tab #${this.canonicalId} "${meta.title}" url="${meta.url}"`;
         const fullTree = [
           dialogBanner,
           header,
           `  (DOM main thread paused by active JavaScript '${this.activeDialog.type}' dialog — handle dialog first)`,
         ].join("\n");
-        const formatted = this.diffTracker.format(diffKey, fullTree, options);
+        const formatted = this.diffTracker.format(diffKey, fullTree, {
+          ...options,
+          summaryMeta: { title: meta.title, url: meta.url, elementCount: 0 },
+        });
         return {
           stateText: formatted.text,
           fullTree,
           isDiff: formatted.isDiff,
+          isSummary: Boolean(formatted.isSummary),
           unchanged: formatted.unchanged,
           elementCount: 0,
           dialog: { ...this.activeDialog },
@@ -1392,7 +1673,7 @@ export class CDPTabController {
     await this.waitForDomSettled(1200);
     const evalRace = await this._raceWithDialog(
       this.send("Runtime.evaluate", {
-        expression: BUILD_AX_SNAPSHOT_EXPR(options.maxElements ?? 600),
+        expression: BUILD_AX_SNAPSHOT_EXPR(maxElements),
         returnByValue: true,
         awaitPromise: false,
       }),
@@ -1401,17 +1682,21 @@ export class CDPTabController {
 
     if (!evalRace.done) {
       const dialogBanner = this._formatActiveDialogBanner();
-      const header = `Tab #${this.id} "${meta.title}" url="${meta.url}"`;
+      const header = `Tab #${this.canonicalId} "${meta.title}" url="${meta.url}"`;
       const fullTree = [
         ...(dialogBanner ? [dialogBanner] : []),
         header,
         `  (DOM main thread paused by active JavaScript '${this.activeDialog?.type || "alert"}' dialog — handle dialog first)`,
       ].join("\n");
-      const formatted = this.diffTracker.format(diffKey, fullTree, options);
+      const formatted = this.diffTracker.format(diffKey, fullTree, {
+        ...options,
+        summaryMeta: { title: meta.title, url: meta.url, elementCount: 0 },
+      });
       return {
         stateText: formatted.text,
         fullTree,
         isDiff: formatted.isDiff,
+        isSummary: Boolean(formatted.isSummary),
         unchanged: formatted.unchanged,
         elementCount: 0,
         ...(this.activeDialog ? { dialog: { ...this.activeDialog } } : {}),
@@ -1422,7 +1707,7 @@ export class CDPTabController {
     const evalRes = evalRace.value;
     if (evalRes.exceptionDetails) {
       throw new Error(
-        `Failed to inspect tab DOM: ${evalRes.exceptionDetails.text || evalRes.exceptionDetails.exception?.description}`,
+        `Failed to inspect tab DOM: ${formatCdpExceptionDetails(evalRes.exceptionDetails, "Unknown Runtime.evaluate error")}`,
       );
     }
 
@@ -1436,6 +1721,11 @@ export class CDPTabController {
       captchaSignals: [],
     };
 
+    const oopif = await this._collectOopifSnapshots(snap, maxElements);
+    if (oopif.captchaSignals.length > 0) {
+      snap.captchaSignals = Array.from(new Set([...(snap.captchaSignals || []), ...oopif.captchaSignals]));
+    }
+
     const dialogBanner = this._formatActiveDialogBanner();
     const captcha = detectCaptchaChallenge(snap);
     if (snap.url) this.cachedMeta.url = snap.url;
@@ -1447,15 +1737,28 @@ export class CDPTabController {
           providers: captcha.providers || [],
         }
       : { detected: false, url: "", providers: [] };
-    const header = `Tab #${this.id} "${snap.title}" url="${snap.url}" viewport=${snap.viewport.width}x${snap.viewport.height} scroll=(${snap.scroll.x},${snap.scroll.y})`;
+
+    const totalElementCount = Number(snap.elementCount || 0) + Number(oopif.elementCount || 0);
+    const header = `Tab #${this.canonicalId} "${snap.title}" url="${snap.url}" viewport=${snap.viewport.width}x${snap.viewport.height} scroll=(${snap.scroll.x},${snap.scroll.y})`;
     const treeParts = [
       ...(dialogBanner ? [dialogBanner] : []),
       header,
       ...(snap.lines ?? []),
+      ...oopif.lines,
       ...(captcha.detected && captcha.banner ? [captcha.banner] : []),
     ];
     const fullTree = treeParts.join("\n");
-    const formatted = this.diffTracker.format(diffKey, fullTree, options);
+    const formatted = this.diffTracker.format(diffKey, fullTree, {
+      ...options,
+      summaryMeta: {
+        title: snap.title,
+        url: snap.url,
+        focused: snap.focused || null,
+        scroll: snap.scroll,
+        viewport: snap.viewport,
+        elementCount: totalElementCount,
+      },
+    });
     let stateText = formatted.text;
     if (captcha.detected && captcha.banner && !stateText.includes(captcha.banner)) {
       stateText = `${stateText}\n${captcha.banner}`;
@@ -1468,8 +1771,10 @@ export class CDPTabController {
       stateText,
       fullTree,
       isDiff: formatted.isDiff,
+      isSummary: Boolean(formatted.isSummary),
       unchanged: formatted.unchanged,
-      elementCount: snap.elementCount,
+      elementCount: totalElementCount,
+      ...(oopif.frameCount > 0 ? { oopifFrameCount: oopif.frameCount } : {}),
       captchaDetected: captcha.detected,
       ...(captcha.detected ? { captchaProviders: captcha.providers } : {}),
       ...(this.activeDialog ? { dialog: { ...this.activeDialog } } : {}),
@@ -1485,6 +1790,7 @@ export class CDPTabController {
         : {}),
       meta: {
         ...meta,
+        canonicalId: this.canonicalId,
         title: snap.title,
         url: snap.url,
       },
@@ -1492,16 +1798,30 @@ export class CDPTabController {
   }
 
   /**
-   * Capture background tab screenshot via CDP Page.captureScreenshot (requires zero macOS Screen Recording TCC).
-   * Hides the virtual cursor overlay (and active-tab perimeter edge shimmer) by default so screenshots stay clean.
+   * Capture background tab screenshot via CDP Page.captureScreenshot (capped at 6s, optimizeForSpeed,
+   * compact inline sizing targeting <=120KB) with automatic extension bridge captureVisibleTab fallback.
    */
-  async getScreenshot({ markOnly = true, format = "jpeg", quality = 82, includeCursor = false } = {}) {
+  async getScreenshot({
+    markOnly = true,
+    format = "jpeg",
+    quality = 68,
+    includeCursor = false,
+    maxDim = 1100,
+    maxBytes = 120 * 1024,
+    timeoutMs = 6000,
+    fullResolution = false,
+    allowDegrade = false,
+  } = {}) {
     if (markOnly) {
       this.diffTracker.markScreenshotOnly(`tab:${this.id}`);
     }
     const fmt = format === "png" ? "png" : "jpeg";
+    const capTimeoutMs = Math.max(500, Math.min(15000, Number(timeoutMs) || 6000));
+    const q = Math.max(25, Math.min(100, Number(quality) || 68));
     let didHideOverlay = false;
     let didPrepCursor = false;
+    let clip = null;
+
     if (!this.activeDialog) {
       if (!includeCursor) {
         const hideRes = await this.evaluate(buildSetBrowserCursorTemporarilyHiddenExpr(true)).catch(() => null);
@@ -1513,18 +1833,87 @@ export class CDPTabController {
         ).catch(() => null);
         didPrepCursor = Boolean(prepRes?.didPrep);
       }
+
+      if (!fullResolution && Number(maxDim) > 0) {
+        const vp = await this.evaluate(
+          `(() => ({ width: window.innerWidth || document.documentElement?.clientWidth || 0, height: window.innerHeight || document.documentElement?.clientHeight || 0, scrollX: Math.round(window.scrollX || 0), scrollY: Math.round(window.scrollY || 0) }))()`,
+          { timeoutMs: 1200 },
+        ).catch(() => null);
+        const vw = Number(vp?.width || 0);
+        const vh = Number(vp?.height || 0);
+        if (Number.isFinite(vw) && vw > 0 && Number.isFinite(vh) && vh > 0) {
+          const scale = Math.min(1, Number(maxDim) / Math.max(vw, vh));
+          clip = {
+            x: Number.isFinite(Number(vp?.scrollX)) ? Number(vp.scrollX) : 0,
+            y: Number.isFinite(Number(vp?.scrollY)) ? Number(vp.scrollY) : 0,
+            width: vw,
+            height: vh,
+            scale: Math.round(scale * 1000) / 1000,
+          };
+        }
+      }
     }
-    let shot;
+
+    const captureWithBudget = async (params, budgetMs) => {
+      let timer = null;
+      const timeoutP = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`CDP 'Page.captureScreenshot' timed out after ${budgetMs}ms`));
+        }, budgetMs);
+        timer.unref?.();
+      });
+      const sendP = this.send("Page.captureScreenshot", params, budgetMs);
+      sendP.catch(() => {});
+      try {
+        return await Promise.race([sendP, timeoutP]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
+    const tStart = Date.now();
+    let shot = null;
+    let cdpErr = null;
     try {
-      shot = await this.send(
-        "Page.captureScreenshot",
-        {
-          format: fmt,
-          ...(fmt === "jpeg" ? { quality } : {}),
-          captureBeyondViewport: false,
-        },
-        15000,
-      );
+      const cdpParams = {
+        format: fmt,
+        ...(fmt === "jpeg" ? { quality: q } : {}),
+        optimizeForSpeed: true,
+        captureBeyondViewport: false,
+        ...(clip ? { clip } : {}),
+      };
+      shot = await captureWithBudget(cdpParams, capTimeoutMs);
+
+      // If inline JPEG still exceeds target maxBytes (~120KB) and we captured quickly, do one compact adaptive pass
+      if (
+        shot?.data &&
+        fmt === "jpeg" &&
+        !fullResolution &&
+        Number(maxBytes) > 0 &&
+        Buffer.byteLength(shot.data, "base64") > maxBytes &&
+        Date.now() - tStart < Math.max(1500, capTimeoutMs * 0.45)
+      ) {
+        const retryQuality = Math.max(40, Math.round(q * 0.72));
+        const retryClip = clip
+          ? { ...clip, scale: Math.max(0.45, Math.round(clip.scale * 0.82 * 1000) / 1000) }
+          : undefined;
+        const retryBudget = Math.max(1200, capTimeoutMs - (Date.now() - tStart));
+        const smaller = await captureWithBudget(
+          {
+            format: "jpeg",
+            quality: retryQuality,
+            optimizeForSpeed: true,
+            captureBeyondViewport: false,
+            ...(retryClip ? { clip: retryClip } : {}),
+          },
+          retryBudget,
+        ).catch(() => null);
+        if (smaller?.data && smaller.data.length < shot.data.length) {
+          shot = smaller;
+        }
+      }
+    } catch (err) {
+      cdpErr = err;
     } finally {
       if (didHideOverlay) {
         await this.evaluate(buildSetBrowserCursorTemporarilyHiddenExpr(false)).catch(() => {});
@@ -1532,13 +1921,68 @@ export class CDPTabController {
         await this.evaluate(buildPrepareBrowserCursorForScreenshotExpr(false)).catch(() => {});
       }
     }
-    const bytes = Buffer.from(shot.data, "base64");
-    return {
-      mimeType: fmt === "png" ? "image/png" : "image/jpeg",
-      base64: shot.data,
-      bytes: new Uint8Array(bytes),
-      cursorComposited: Boolean(includeCursor),
-    };
+
+    if (shot?.data) {
+      const bytes = Buffer.from(shot.data, "base64");
+      return {
+        mimeType: fmt === "png" ? "image/png" : "image/jpeg",
+        base64: shot.data,
+        bytes: new Uint8Array(bytes),
+        cursorComposited: Boolean(includeCursor),
+      };
+    }
+
+    // Extension tab fallback: invoke bridge captureVisibleTab when CDP Page.captureScreenshot stalls/fails
+    if (this.isExtensionTab && this.chromeTabId != null) {
+      try {
+        let fb = null;
+        if (typeof this.conn?.captureVisibleTab === "function") {
+          fb = await this.conn.captureVisibleTab(this.chromeTabId, { format: fmt, quality: q });
+        } else if (typeof this.conn?.client?.request === "function") {
+          fb = await this.conn.client.request(
+            "captureVisibleTab",
+            { tabId: this.chromeTabId, format: fmt, quality: q },
+            4000,
+          );
+        }
+        const rawB64 =
+          fb?.data ||
+          fb?.base64 ||
+          (typeof fb?.dataUrl === "string" ? fb.dataUrl.replace(/^data:image\/[^;]+;base64,/, "") : "");
+        if (rawB64) {
+          const fbMime =
+            fb?.mimeType ||
+            (typeof fb?.dataUrl === "string" && fb.dataUrl.startsWith("data:image/png")
+              ? "image/png"
+              : fmt === "png"
+                ? "image/png"
+                : "image/jpeg");
+          const bytes = Buffer.from(rawB64, "base64");
+          return {
+            mimeType: fbMime,
+            base64: rawB64,
+            bytes: new Uint8Array(bytes),
+            cursorComposited: false,
+            mechanism: "captureVisibleTab_fallback",
+          };
+        }
+      } catch {
+        // Fall through to degrade or throw original error
+      }
+    }
+
+    if (allowDegrade) {
+      return {
+        ok: false,
+        degraded: true,
+        error: String(cdpErr?.message || cdpErr || "Screenshot capture failed"),
+        mimeType: null,
+        base64: null,
+        bytes: null,
+        cursorComposited: false,
+      };
+    }
+    throw cdpErr || new Error(`Screenshot capture returned empty data for ${this.canonicalId}`);
   }
 
   async getAXStateAndScreenshot(options = {}) {
@@ -1546,6 +1990,7 @@ export class CDPTabController {
     const shot = await this.getScreenshot({
       markOnly: false,
       includeCursor: Boolean(options.includeCursor),
+      allowDegrade: Boolean(options.allowDegrade),
     });
     return {
       stateText: ax.stateText,
@@ -1557,6 +2002,14 @@ export class CDPTabController {
   }
 
   async evaluate(expression, options = {}) {
+    if (options?.frame) {
+      const entry = this._resolveOopifSession(options.frame);
+      const timeoutMs = Number(options?.timeoutMs ?? 15000);
+      return await this._evalInChildSession(entry.sessionId, expression, timeoutMs, {
+        cache: options?.cache,
+        allowAfterTakeover: options?.allowAfterTakeover,
+      });
+    }
     if (typeof expression === "function") {
       expression = `(${expression.toString()})()`;
     }
@@ -1570,7 +2023,7 @@ export class CDPTabController {
           awaitPromise: true,
         },
         timeoutMs,
-        { cache: options?.cache },
+        { cache: options?.cache, allowAfterTakeover: options?.allowAfterTakeover },
       ),
       { settleDelayMs: 40 },
     );
@@ -1582,11 +2035,7 @@ export class CDPTabController {
     }
     const res = race.value;
     if (res.exceptionDetails) {
-      const desc =
-        res.exceptionDetails.exception?.description ||
-        res.exceptionDetails.text ||
-        "JavaScript evaluation failed";
-      throw new Error(desc);
+      throw new Error(formatCdpExceptionDetails(res.exceptionDetails, "JavaScript evaluation failed"));
     }
     return res.result?.value;
   }
@@ -1717,8 +2166,42 @@ export class CDPTabController {
     }
   }
 
+  async _prepareTarget(target, { focus = false } = {}) {
+    const frameRef = parseFrameTargetRef(target);
+    if (frameRef) {
+      const entry = this._resolveOopifSession(frameRef.frameKey);
+      const prep = await this._evalInChildSession(
+        entry.sessionId,
+        buildPrepareElementExpr(frameRef.elementIndex, { focus }),
+      );
+      logSemanticRebindIfAny(target, prep);
+      if (!prep?.ok) {
+        throw new Error(prep?.error || `Failed to locate target ${JSON.stringify(target)} in frame [${entry.frameKey}]`);
+      }
+      const pt = this._translateOopifPoint(entry, prep);
+      return {
+        ...prep,
+        x: pt.x,
+        y: pt.y,
+        rect: pt.rect,
+        oopif: entry,
+        innerTarget: frameRef.elementIndex,
+      };
+    }
+    const prep = await this.evaluate(buildPrepareElementExpr(target, { focus }));
+    logSemanticRebindIfAny(target, prep);
+    if (!prep?.ok) {
+      throw new Error(prep?.error || `Failed to locate target ${JSON.stringify(target)}`);
+    }
+    return {
+      ...prep,
+      oopif: null,
+      innerTarget: target,
+    };
+  }
+
   /**
-   * Hover / move virtual cursor + dispatch CDP mouseMoved event on elementIndex, [x, y], or selector.
+   * Hover / move virtual cursor + dispatch CDP mouseMoved event on elementIndex, [fN:M], [x, y], or selector.
    */
   async hover(target, options = {}) {
     let x, y;
@@ -1730,10 +2213,7 @@ export class CDPTabController {
         throw new TypeError("Coordinate hover target [x, y] must contain finite numbers");
       }
     } else if (typeof target === "number" || typeof target === "string") {
-      const prep = await this.evaluate(buildPrepareElementExpr(target));
-      if (!prep?.ok) {
-        throw new Error(prep?.error || `Failed to locate hover target ${JSON.stringify(target)}`);
-      }
+      const prep = await this._prepareTarget(target);
       x = prep.x;
       y = prep.y;
       rect = prep.rect ?? null;
@@ -1798,7 +2278,7 @@ export class CDPTabController {
   }
 
   /**
-   * Click by elementIndex (number), [x, y] tuple, or CSS/text selector string.
+   * Click by elementIndex (number), OOPIF [fN:M], [x, y] tuple, or CSS/locator selector string.
    */
   async click(target, options = {}) {
     await assertControllerInteractionAllowed(this, "click");
@@ -1815,10 +2295,7 @@ export class CDPTabController {
       }
     } else if (typeof target === "number" || typeof target === "string") {
       isElementTarget = true;
-      const prep = await this.evaluate(buildPrepareElementExpr(target));
-      if (!prep?.ok) {
-        throw new Error(prep?.error || `Failed to locate target ${JSON.stringify(target)}`);
-      }
+      const prep = await this._prepareTarget(target);
       x = prep.x;
       y = prep.y;
       rect = prep.rect ?? null;
@@ -1958,8 +2435,36 @@ export class CDPTabController {
 
   async setValue(elementIndex, value, options = {}) {
     await assertControllerInteractionAllowed(this, "setValue");
+    const frameRef = parseFrameTargetRef(elementIndex);
+    if (frameRef) {
+      const entry = this._resolveOopifSession(frameRef.frameKey);
+      if (options.showCursor !== false) {
+        const prep = await this._prepareTarget(elementIndex).catch(() => null);
+        if (prep?.ok) {
+          await this.glideCursorTo({ x: prep.x, y: prep.y, rect: prep.rect }, { showCursor: options.showCursor });
+        }
+      }
+      const res = await this._evalInChildSession(
+        entry.sessionId,
+        buildSetValueExpr(frameRef.elementIndex, value),
+      );
+      logSemanticRebindIfAny(elementIndex, res);
+      if (!res?.ok) {
+        throw new Error(res?.error || `Failed to setValue on element [${elementIndex}]`);
+      }
+      const pt = this._translateOopifPoint(entry, res);
+      if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+        await this.showVirtualCursor(
+          { x: pt.x, y: pt.y, rect: pt.rect, effectOnly: true, ripple: Boolean(options.ripple) },
+          { showCursor: options.showCursor },
+        );
+      }
+      await sleep(30);
+      return;
+    }
+
     if (elementIndex != null && options.showCursor !== false) {
-      const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
+      const prep = await this._prepareTarget(elementIndex).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
           { x: prep.x, y: prep.y, rect: prep.rect },
@@ -1968,6 +2473,7 @@ export class CDPTabController {
       }
     }
     const res = await this.evaluate(buildSetValueExpr(elementIndex, value));
+    logSemanticRebindIfAny(elementIndex, res);
     if (!res?.ok) {
       throw new Error(res?.error || `Failed to setValue on element [${elementIndex}]`);
     }
@@ -1991,15 +2497,19 @@ export class CDPTabController {
       throw new TypeError("typeText requires a string 'text'");
     }
     await assertControllerInteractionAllowed(this, "typeText");
+    let oopifEntry = null;
     if (elementIndex != null) {
-      const prep = await this.evaluate(buildPrepareElementExpr(elementIndex, { focus: true }));
-      if (!prep?.ok) {
-        throw new Error(prep?.error || `Failed to focus element [${elementIndex}]`);
-      }
+      const prep = await this._prepareTarget(elementIndex, { focus: true });
+      oopifEntry = prep.oopif;
       await this.glideCursorTo(
         { x: prep.x, y: prep.y, rect: prep.rect },
         { showCursor: options.showCursor },
       );
+      if (oopifEntry) {
+        // Ensure top-level browser focus routes keyboard input into the OOPIF element
+        await this.send("Input.dispatchMouseEvent", { type: "mousePressed", x: prep.x, y: prep.y, button: "left", buttons: 1, clickCount: 1 }).catch(() => {});
+        await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: prep.x, y: prep.y, button: "left", buttons: 0, clickCount: 1 }).catch(() => {});
+      }
     } else if (this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
         { effectOnly: true },
@@ -2018,7 +2528,15 @@ export class CDPTabController {
     const segments = text.split("\n");
     for (let i = 0; i < segments.length; i++) {
       if (segments[i].length > 0) {
-        await this.send("Input.insertText", { text: segments[i] });
+        if (oopifEntry) {
+          try {
+            await this.conn.send("Input.insertText", { text: segments[i] }, oopifEntry.sessionId, 5000);
+          } catch {
+            await this.send("Input.insertText", { text: segments[i] });
+          }
+        } else {
+          await this.send("Input.insertText", { text: segments[i] });
+        }
       }
       if (i < segments.length - 1) {
         await this.pressKey(null, "Return", { showCursor: false });
@@ -2035,15 +2553,33 @@ export class CDPTabController {
 
   async pressKey(elementIndex, key, options = {}) {
     await assertControllerInteractionAllowed(this, "pressKey");
+    let oopifEntry = null;
     if (elementIndex != null) {
-      const prep = await this.evaluate(buildPrepareElementExpr(elementIndex, { focus: true }));
-      if (!prep?.ok) {
-        throw new Error(prep?.error || `Failed to focus element [${elementIndex}]`);
-      }
+      const prep = await this._prepareTarget(elementIndex, { focus: true });
+      oopifEntry = prep.oopif;
       await this.glideCursorTo(
         { x: prep.x, y: prep.y, rect: prep.rect },
         { showCursor: options.showCursor },
       );
+      if (oopifEntry) {
+        // Move browser-side focus into the OOPIF renderer before dispatching key events
+        await this.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          x: prep.x,
+          y: prep.y,
+          button: "left",
+          buttons: 1,
+          clickCount: 1,
+        }).catch(() => {});
+        await this.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x: prep.x,
+          y: prep.y,
+          button: "left",
+          buttons: 0,
+          clickCount: 1,
+        }).catch(() => {});
+      }
     } else if (this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
         { effectOnly: true },
@@ -2059,7 +2595,7 @@ export class CDPTabController {
       }
     }
     const spec = parseCDPKeyChord(key);
-    await this.send("Input.dispatchKeyEvent", {
+    const keyDownPayload = {
       type: spec.text ? "keyDown" : "rawKeyDown",
       key: spec.key,
       code: spec.code,
@@ -2069,14 +2605,8 @@ export class CDPTabController {
       ...(spec.location ? { location: spec.location } : {}),
       ...(spec.text ? { text: spec.text, unmodifiedText: spec.text } : {}),
       ...(spec.commands ? { commands: spec.commands } : {}),
-    });
-    const dur = Number(options.durationMs ?? 0);
-    if (dur > 0) {
-      await sleep(Math.min(10000, dur));
-    } else {
-      await sleep(12);
-    }
-    await this.send("Input.dispatchKeyEvent", {
+    };
+    const keyUpPayload = {
       type: "keyUp",
       key: spec.key,
       code: spec.code,
@@ -2084,7 +2614,28 @@ export class CDPTabController {
       nativeVirtualKeyCode: spec.nativeVirtualKeyCode,
       modifiers: spec.modifiers,
       ...(spec.location ? { location: spec.location } : {}),
-    });
+    };
+
+    const dispatchKey = async (payload) => {
+      if (oopifEntry) {
+        try {
+          await this.conn.send("Input.dispatchKeyEvent", payload, oopifEntry.sessionId, 5000);
+          return;
+        } catch {
+          // Fall through to root session if child session rejects direct Input domain calls
+        }
+      }
+      await this.send("Input.dispatchKeyEvent", payload);
+    };
+
+    await dispatchKey(keyDownPayload);
+    const dur = Number(options.durationMs ?? 0);
+    if (dur > 0) {
+      await sleep(Math.min(10000, dur));
+    } else {
+      await sleep(12);
+    }
+    await dispatchKey(keyUpPayload);
     if (this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
         { effectOnly: true },
@@ -2096,8 +2647,34 @@ export class CDPTabController {
 
   async paste(elementIndex, text, options = {}) {
     await assertControllerInteractionAllowed(this, "paste");
+    const frameRef = parseFrameTargetRef(elementIndex);
+    if (frameRef) {
+      const entry = this._resolveOopifSession(frameRef.frameKey);
+      if (options.showCursor !== false) {
+        const prep = await this._prepareTarget(elementIndex).catch(() => null);
+        if (prep?.ok) {
+          await this.glideCursorTo({ x: prep.x, y: prep.y, rect: prep.rect }, { showCursor: options.showCursor });
+        }
+      }
+      const res = await this._evalInChildSession(
+        entry.sessionId,
+        buildPasteExpr(frameRef.elementIndex, text, options.format ?? "text"),
+      );
+      logSemanticRebindIfAny(elementIndex, res);
+      if (!res?.ok) throw new Error(res?.error || "Paste into OOPIF frame failed");
+      const pt = this._translateOopifPoint(entry, res);
+      if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+        await this.showVirtualCursor(
+          { x: pt.x, y: pt.y, rect: pt.rect, effectOnly: true, ripple: Boolean(options.ripple) },
+          { showCursor: options.showCursor },
+        );
+      }
+      await sleep(30);
+      return;
+    }
+
     if (elementIndex != null && options.showCursor !== false) {
-      const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
+      const prep = await this._prepareTarget(elementIndex).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
           { x: prep.x, y: prep.y, rect: prep.rect },
@@ -2106,6 +2683,7 @@ export class CDPTabController {
       }
     }
     const res = await this.evaluate(buildPasteExpr(elementIndex, text, options.format ?? "text"));
+    logSemanticRebindIfAny(elementIndex, res);
     if (!res?.ok) {
       throw new Error(res?.error || "Paste into browser tab failed");
     }
@@ -2125,8 +2703,27 @@ export class CDPTabController {
   }
 
   async selectText(elementIndex, text, options = {}) {
+    const frameRef = parseFrameTargetRef(elementIndex);
+    if (frameRef) {
+      const entry = this._resolveOopifSession(frameRef.frameKey);
+      const res = await this._evalInChildSession(
+        entry.sessionId,
+        buildSelectTextExpr(frameRef.elementIndex, text, options),
+      );
+      logSemanticRebindIfAny(elementIndex, res);
+      if (!res?.ok) throw new Error(res?.error || `selectText failed on element [${elementIndex}]`);
+      const pt = this._translateOopifPoint(entry, res);
+      if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+        await this.showVirtualCursor(
+          { x: pt.x, y: pt.y, rect: pt.rect, effectOnly: true, ripple: Boolean(options.ripple) },
+          { showCursor: options.showCursor },
+        );
+      }
+      return;
+    }
+
     if (elementIndex != null && options.showCursor !== false) {
-      const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
+      const prep = await this._prepareTarget(elementIndex).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
           { x: prep.x, y: prep.y, rect: prep.rect },
@@ -2135,6 +2732,7 @@ export class CDPTabController {
       }
     }
     const res = await this.evaluate(buildSelectTextExpr(elementIndex, text, options));
+    logSemanticRebindIfAny(elementIndex, res);
     if (!res?.ok) {
       throw new Error(res?.error || `selectText failed on element [${elementIndex}]`);
     }
@@ -2153,8 +2751,27 @@ export class CDPTabController {
   }
 
   async performSecondaryAction(elementIndex, action, options = {}) {
+    const frameRef = parseFrameTargetRef(elementIndex);
+    if (frameRef) {
+      const entry = this._resolveOopifSession(frameRef.frameKey);
+      const res = await this._evalInChildSession(
+        entry.sessionId,
+        buildSecondaryActionExpr(frameRef.elementIndex, action),
+      );
+      logSemanticRebindIfAny(elementIndex, res);
+      if (!res?.ok) throw new Error(res?.error || `performSecondaryAction('${action}') failed on element [${elementIndex}]`);
+      const pt = this._translateOopifPoint(entry, res);
+      if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+        await this.showVirtualCursor(
+          { x: pt.x, y: pt.y, rect: pt.rect, button: "secondary", ripple: options.ripple !== false, effectOnly: true },
+          { showCursor: options.showCursor },
+        );
+      }
+      return;
+    }
+
     if (elementIndex != null && options.showCursor !== false) {
-      const prep = await this.evaluate(buildPrepareElementExpr(elementIndex)).catch(() => null);
+      const prep = await this._prepareTarget(elementIndex).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo(
           { x: prep.x, y: prep.y, rect: prep.rect, button: "secondary" },
@@ -2163,6 +2780,7 @@ export class CDPTabController {
       }
     }
     const res = await this.evaluate(buildSecondaryActionExpr(elementIndex, action));
+    logSemanticRebindIfAny(elementIndex, res);
     if (!res?.ok) {
       throw new Error(res?.error || `performSecondaryAction('${action}') failed on element [${elementIndex}]`);
     }
@@ -2185,15 +2803,20 @@ export class CDPTabController {
     let x = null;
     let y = null;
     let rect = null;
+    let oopifEntry = null;
+    let innerTarget = target;
+
     if (Array.isArray(target) && target.length === 2) {
       x = Number(target[0]);
       y = Number(target[1]);
     } else if (typeof target === "number" || typeof target === "string") {
-      const prep = await this.evaluate(buildPrepareElementExpr(target));
+      const prep = await this._prepareTarget(target).catch(() => null);
       if (prep?.ok) {
         x = prep.x;
         y = prep.y;
         rect = prep.rect ?? null;
+        oopifEntry = prep.oopif;
+        innerTarget = prep.innerTarget;
       }
     }
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
@@ -2222,37 +2845,122 @@ export class CDPTabController {
       throw new TypeError(`Invalid scroll direction "${direction}"`);
     }
 
-    await this.ensureCompositorAwake();
-
-    if (target != null) {
-      await this.glideCursorTo({ x, y, rect }, { showCursor: options.showCursor });
+    const cfg = this.getCursorConfig?.() ?? { enabled: true };
+    const willDrawCursor = options.showCursor !== false && cfg.enabled !== false && !this.activeDialog;
+    // Skip screencast wake when cursor isn't drawn or on plain top-level scroll without an active cursor
+    if (willDrawCursor && (target != null || this.isCursorCurrentlyVisible())) {
+      await this.ensureCompositorAwake();
     }
-    await this.showVirtualCursor(
+
+    if (willDrawCursor) {
+      if (target != null) {
+        await this.glideCursorTo({ x, y, rect }, { showCursor: options.showCursor });
+      }
+      await this.showVirtualCursor(
+        {
+          x,
+          y,
+          rect,
+          scrollDirection: d,
+          effectOnly: target != null,
+          ripple: Boolean(options.ripple),
+        },
+        { showCursor: options.showCursor },
+      );
+    }
+
+    const wheelBudgetMs = Math.max(500, Math.min(10000, Number(options.wheelTimeoutMs) || 4000));
+    let wheelTimer = null;
+    let wheelStalled = false;
+    const wheelPromise = this.send(
+      "Input.dispatchMouseEvent",
       {
+        type: "mouseWheel",
         x,
         y,
-        rect,
-        scrollDirection: d,
-        effectOnly: target != null,
-        ripple: Boolean(options.ripple),
+        deltaX,
+        deltaY,
       },
-      { showCursor: options.showCursor },
+      wheelBudgetMs,
     );
+    wheelPromise.catch(() => {});
 
-    await this.send("Input.dispatchMouseEvent", {
-      type: "mouseWheel",
-      x,
-      y,
-      deltaX,
-      deltaY,
-    });
+    try {
+      await Promise.race([
+        wheelPromise,
+        new Promise((_, reject) => {
+          wheelTimer = setTimeout(() => {
+            wheelTimer = null;
+            reject(new Error(`mouseWheel stalled after ${wheelBudgetMs}ms`));
+          }, wheelBudgetMs);
+          wheelTimer.unref?.();
+        }),
+      ]);
+    } catch {
+      wheelStalled = true;
+    } finally {
+      if (wheelTimer) {
+        clearTimeout(wheelTimer);
+        wheelTimer = null;
+      }
+    }
+
+    if (wheelStalled) {
+      // Auto-fallback cleanly to DOM scrollBy / scrollIntoView when Chromium's compositor stalls
+      const localX = oopifEntry ? x - (oopifEntry.bounds?.left || 0) : x;
+      const localY = oopifEntry ? y - (oopifEntry.bounds?.top || 0) : y;
+      const domScrollExpr = `(() => {
+        const dx = ${Number(deltaX)};
+        const dy = ${Number(deltaY)};
+        const lx = ${Number(localX)};
+        const ly = ${Number(localY)};
+        const spec = ${JSON.stringify(typeof innerTarget === "number" ? innerTarget : null)};
+        let el = (typeof spec === "number" && window.__agCuaMap?.get(spec)) || document.elementFromPoint?.(lx, ly) || null;
+        while (el && el !== document.body && el !== document.documentElement) {
+          try {
+            const st = getComputedStyle(el);
+            const canY = (dy !== 0) && /(auto|scroll|overlay)/.test(st.overflowY) && el.scrollHeight > el.clientHeight + 1;
+            const canX = (dx !== 0) && /(auto|scroll|overlay)/.test(st.overflowX) && el.scrollWidth > el.clientWidth + 1;
+            if (canY || canX) {
+              el.scrollBy({ left: dx, top: dy, behavior: "instant" });
+              return { ok: true, mode: "container_scrollBy" };
+            }
+          } catch {}
+          el = el.parentElement;
+        }
+        const beforeX = window.scrollX || 0;
+        const beforeY = window.scrollY || 0;
+        window.scrollBy({ left: dx, top: dy, behavior: "instant" });
+        const moved = (window.scrollX || 0) !== beforeX || (window.scrollY || 0) !== beforeY;
+        if (!moved && typeof spec === "number") {
+          const mapped = window.__agCuaMap?.get(spec);
+          if (mapped && typeof mapped.scrollIntoView === "function") {
+            mapped.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+            return { ok: true, mode: "scrollIntoView" };
+          }
+        }
+        return { ok: true, mode: "window_scrollBy", moved };
+      })()`;
+      if (oopifEntry) {
+        await this._evalInChildSession(oopifEntry.sessionId, domScrollExpr, 3000).catch(() => null);
+      } else {
+        await this.evaluate(domScrollExpr, { timeoutMs: 3000 }).catch(() => null);
+      }
+    }
+
     await sleep(60);
-    if (this.isCursorCurrentlyVisible()) {
+    if (willDrawCursor && this.isCursorCurrentlyVisible()) {
       await this.showVirtualCursor(
         { x, y, rect, effectOnly: true },
         { showCursor: options.showCursor },
       );
     }
+    return {
+      ok: true,
+      mechanism: wheelStalled ? "dom_scroll_fallback" : "cdp_mouse_wheel",
+      deltaX,
+      deltaY,
+    };
   }
 
   async drag(from, to, options = {}) {
@@ -2267,10 +2975,7 @@ export class CDPTabController {
         return { x, y, rect: null };
       }
       if (typeof ep === "number" || typeof ep === "string") {
-        const prep = await this.evaluate(buildPrepareElementExpr(ep));
-        if (!prep?.ok) {
-          throw new Error(prep?.error || `Failed to locate drag ${label} ${JSON.stringify(ep)}`);
-        }
+        const prep = await this._prepareTarget(ep);
         return { x: prep.x, y: prep.y, rect: prep.rect ?? null };
       }
       throw new TypeError(`drag ${label} must be [x, y], elementIndex (number), or selector (string)`);
@@ -2333,10 +3038,45 @@ export class CDPTabController {
     await sleep(40);
   }
 
+  async _verifyAndDispatchFileInput(objectId, { sessionId = null } = {}) {
+    const fnDecl = `function() {
+      const count = this && this.files ? this.files.length : 0;
+      if (count > 0) {
+        this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        this.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+        return { verified: true, count };
+      }
+      return { verified: false, count: 0 };
+    }`;
+    const res = sessionId
+      ? await this.conn.send(
+          "Runtime.callFunctionOn",
+          { objectId, functionDeclaration: fnDecl, returnByValue: true },
+          sessionId,
+        )
+      : await this.send("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: fnDecl,
+          returnByValue: true,
+        });
+    const val = res?.result?.value;
+    if (val === true) return { verified: true, count: null };
+    if (val && typeof val === "object") {
+      return { verified: Boolean(val.verified && val.count > 0), count: Number(val.count || 0) };
+    }
+    return { verified: false, count: 0 };
+  }
+
   async _uploadViaDataTransfer(target, files, options = {}) {
     const uploadId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const CHUNK_CHARS = 262_144;
-    await this.evaluate(buildInitUploadStagingExpr(uploadId));
+    const oopifEntry = options.oopifEntry || null;
+    const evalInTarget = (expr, evalOpts = {}) =>
+      oopifEntry
+        ? this._evalInChildSession(oopifEntry.sessionId, expr, 15000, evalOpts)
+        : this.evaluate(expr, evalOpts);
+
+    await evalInTarget(buildInitUploadStagingExpr(uploadId));
 
     const metas = [];
     for (let i = 0; i < files.length; i++) {
@@ -2346,7 +3086,7 @@ export class CDPTabController {
       const b64 = buf.toString("base64");
       for (let off = 0; off < b64.length; off += CHUNK_CHARS) {
         const chunk = b64.slice(off, off + CHUNK_CHARS);
-        await this.evaluate(buildAppendUploadChunkExpr(uploadId, i, chunk), { cache: false });
+        await evalInTarget(buildAppendUploadChunkExpr(uploadId, i, chunk), { cache: false });
       }
       const mimeType = guessMimeType(fp);
       metas.push({
@@ -2357,7 +3097,7 @@ export class CDPTabController {
       });
     }
 
-    const commitRes = await this.evaluate(
+    const commitRes = await evalInTarget(
       buildCommitDataTransferUploadExpr({
         uploadId,
         targetSpec: target,
@@ -2367,9 +3107,10 @@ export class CDPTabController {
     if (!commitRes?.ok) {
       throw new Error(commitRes?.error || `Tier-2 DataTransfer upload failed on target ${JSON.stringify(target)}`);
     }
-    if (options.showCursor !== false && Number.isFinite(commitRes.x) && Number.isFinite(commitRes.y)) {
+    const pt = oopifEntry ? this._translateOopifPoint(oopifEntry, commitRes) : commitRes;
+    if (options.showCursor !== false && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
       await this.showVirtualCursor(
-        { x: commitRes.x, y: commitRes.y, rect: commitRes.rect ?? null, ripple: true, effectOnly: true },
+        { x: pt.x, y: pt.y, rect: pt.rect ?? null, ripple: true, effectOnly: true },
         { showCursor: options.showCursor },
       );
     }
@@ -2384,11 +3125,11 @@ export class CDPTabController {
 
   /**
    * Two-Tier Bulletproof File Upload:
-   * - Supports direct `<input type="file">` (`target`) AND button-triggered file choosers (`options.triggerTarget`).
-   * - Tier 1: `DOM.setFileInputFiles` (or `Page.setInterceptFileChooserDialog` + `Page.fileChooserOpened`).
+   * - Supports direct `<input type="file">` (`target`), OOPIF `[fN:M]`, AND button-triggered file choosers (`options.triggerTarget`).
+   * - Pre-resolves `triggerTarget` before arming CDP file-chooser interception/timers and cleans up timers/listeners/rejections in `finally`.
+   * - Tier 1 (`file_chooser_cdp` / `cdp_dom`): verifies `el.files?.length > 0` and dispatches `{ bubbles: true, composed: true }` `input` & `change` events.
    * - Tier 2 (Zero-Config Fallback): Chunked base64 -> `new File(..., { type, lastModified })` inside `new DataTransfer()`,
-   *   assigning `input.files = dt.files` + dispatching `input`/`change`, OR dispatching `dragenter`/`dragover`/`drop`
-   *   with `DataTransfer` onto custom dropzones!
+   *   walking nested open ShadowRoots recursively to find `<input type="file">`, OR dispatching dropzone events!
    */
   async uploadFiles(target, filePaths, options = {}) {
     const rawList = Array.isArray(filePaths) ? filePaths : [filePaths];
@@ -2408,55 +3149,129 @@ export class CDPTabController {
 
     const triggerTarget = options.triggerTarget ?? null;
     if (triggerTarget != null) {
+      // Pre-resolve triggerTarget BEFORE enabling file chooser interception or arming timer!
+      let triggerPrep = null;
+      if (typeof triggerTarget === "number" || typeof triggerTarget === "string") {
+        triggerPrep = await this._prepareTarget(triggerTarget);
+      } else if (!Array.isArray(triggerTarget) || triggerTarget.length !== 2) {
+        throw new TypeError("triggerTarget must be an elementIndex, [fN:M], [x, y], or selector string");
+      }
+
+      const oopifEntry = triggerPrep?.oopif || null;
       await this.send("Page.setInterceptFileChooserDialog", { enabled: true });
+      if (oopifEntry) {
+        await this.conn.send("Page.setInterceptFileChooserDialog", { enabled: true }, oopifEntry.sessionId).catch(() => {});
+      }
+
+      let chooserTimer = null;
       let onChooserEvent = null;
       const chooserPromise = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
+        chooserTimer = setTimeout(() => {
+          chooserTimer = null;
           if (onChooserEvent && typeof this.conn?.off === "function") {
             this.conn.off("cdpEvent", onChooserEvent);
+            onChooserEvent = null;
           }
           reject(new Error(`Timed out waiting for file chooser after clicking ${JSON.stringify(triggerTarget)}`));
         }, options.timeoutMs ?? 6000);
+        chooserTimer.unref?.();
 
         onChooserEvent = (ev) => {
           if (this._matchesTabEvent(ev) && ev.method === "Page.fileChooserOpened") {
-            clearTimeout(timer);
+            if (chooserTimer) {
+              clearTimeout(chooserTimer);
+              chooserTimer = null;
+            }
             if (typeof this.conn?.off === "function") {
               this.conn.off("cdpEvent", onChooserEvent);
+              onChooserEvent = null;
             }
-            resolve(ev.params || {});
+            resolve({
+              ...(ev.params || {}),
+              _sessionId: ev.sessionId && this.childFrames.has(ev.sessionId) ? ev.sessionId : null,
+            });
           }
         };
         if (typeof this.conn?.on === "function") {
           this.conn.on("cdpEvent", onChooserEvent);
         } else {
-          clearTimeout(timer);
+          if (chooserTimer) {
+            clearTimeout(chooserTimer);
+            chooserTimer = null;
+          }
           reject(new Error("CDP connection does not support fileChooserOpened events"));
         }
       });
+      // Immediately attach rejection handler so a failed click can NEVER leak an UnhandledPromiseRejection
+      chooserPromise.catch(() => {});
 
       try {
-        await this.click(triggerTarget, { showCursor: options.showCursor });
+        const clickArg = triggerPrep ? [triggerPrep.x, triggerPrep.y] : triggerTarget;
+        await this.click(clickArg, { showCursor: options.showCursor, rect: triggerPrep?.rect ?? null });
         const chooser = await chooserPromise;
+        const chooserSessionId = chooser._sessionId || oopifEntry?.sessionId || null;
+
         if (chooser.backendNodeId != null && !options.preferDataTransfer) {
           try {
-            await this.send("DOM.setFileInputFiles", {
-              backendNodeId: chooser.backendNodeId,
-              files,
-            });
-            return { ok: true, tier: "file_chooser_cdp", count: files.length, files };
+            if (chooserSessionId) {
+              await this.conn.send(
+                "DOM.setFileInputFiles",
+                { backendNodeId: chooser.backendNodeId, files },
+                chooserSessionId,
+              );
+            } else {
+              await this.send("DOM.setFileInputFiles", {
+                backendNodeId: chooser.backendNodeId,
+                files,
+              });
+            }
+
+            // Resolve backendNodeId to objectId so we can verify el.files?.length > 0 & dispatch input/change!
+            const resolvedNode = chooserSessionId
+              ? await this.conn
+                  .send("DOM.resolveNode", { backendNodeId: chooser.backendNodeId }, chooserSessionId)
+                  .catch(() => null)
+              : await this.send("DOM.resolveNode", { backendNodeId: chooser.backendNodeId }).catch(() => null);
+            const resolvedObjId = resolvedNode?.object?.objectId;
+            if (resolvedObjId) {
+              const verify = await this._verifyAndDispatchFileInput(resolvedObjId, {
+                sessionId: chooserSessionId,
+              }).catch(() => ({ verified: false, count: 0 }));
+              if (verify.verified) {
+                return { ok: true, tier: "file_chooser_cdp", count: verify.count || files.length, files };
+              }
+              // el.files?.length === 0 — cascade cleanly to DataTransfer fallback instead of fake ok!
+            } else {
+              return { ok: true, tier: "file_chooser_cdp", count: files.length, files };
+            }
           } catch (cdpErr) {
             if (!/Not allowed|file URLs|Invalid|Cannot/i.test(String(cdpErr?.message || cdpErr))) {
               throw cdpErr;
             }
           }
         }
-        return await this._uploadViaDataTransfer(target ?? "input[type='file']", files, options);
+        const fallbackTarget = target ?? 'input[type="file"]';
+        const fallbackFrameRef = parseFrameTargetRef(fallbackTarget);
+        const fallbackOopif = fallbackFrameRef ? this._resolveOopifSession(fallbackFrameRef.frameKey) : oopifEntry;
+        return await this._uploadViaDataTransfer(
+          fallbackFrameRef ? fallbackFrameRef.elementIndex : fallbackTarget,
+          files,
+          { ...options, oopifEntry: fallbackOopif },
+        );
       } finally {
+        if (chooserTimer) {
+          clearTimeout(chooserTimer);
+          chooserTimer = null;
+        }
         if (onChooserEvent && typeof this.conn?.off === "function") {
           this.conn.off("cdpEvent", onChooserEvent);
+          onChooserEvent = null;
         }
+        chooserPromise.catch(() => {});
         await this.send("Page.setInterceptFileChooserDialog", { enabled: false }).catch(() => {});
+        if (oopifEntry) {
+          await this.conn.send("Page.setInterceptFileChooserDialog", { enabled: false }, oopifEntry.sessionId).catch(() => {});
+        }
       }
     }
 
@@ -2464,43 +3279,51 @@ export class CDPTabController {
       throw new TypeError("uploadFiles requires element_index / selector or trigger_element_index / trigger_selector");
     }
 
+    const frameRef = parseFrameTargetRef(target);
+    const oopifEntry = frameRef ? this._resolveOopifSession(frameRef.frameKey) : null;
+    const innerTarget = frameRef ? frameRef.elementIndex : target;
+
     if (options.showCursor !== false) {
-      const prep = await this.evaluate(buildPrepareElementExpr(target)).catch(() => null);
+      const prep = await this._prepareTarget(target).catch(() => null);
       if (prep?.ok) {
         await this.glideCursorTo({ x: prep.x, y: prep.y, rect: prep.rect }, { showCursor: options.showCursor });
       }
     }
 
     if (options.preferDataTransfer) {
-      return await this._uploadViaDataTransfer(target, files, options);
+      return await this._uploadViaDataTransfer(innerTarget, files, { ...options, oopifEntry });
     }
 
-    const resolveExpr =
-      typeof target === "number"
-        ? `window.__agCuaMap?.get(${target})`
-        : `(() => {
-            const s = ${JSON.stringify(String(target))};
-            try { return document.querySelector(s); } catch { return null; }
-          })()`;
-    const evalRes = await this.send("Runtime.evaluate", { expression: resolveExpr }).catch(() => null);
+    // Unified open-Shadow-DOM & frame-piercing selector resolution (never raw document.querySelector alone)
+    const resolveExpr = buildResolveElementRefExpr(innerTarget);
+    const evalRes = oopifEntry
+      ? await this.conn.send("Runtime.evaluate", { expression: resolveExpr }, oopifEntry.sessionId).catch(() => null)
+      : await this.send("Runtime.evaluate", { expression: resolveExpr }).catch(() => null);
     const objectId = evalRes?.result?.objectId;
 
     if (objectId) {
-      const isFileInput = await this.send("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: "function() { return this.tagName && this.tagName.toLowerCase() === 'input' && this.type === 'file'; }",
-        returnByValue: true,
-      })
+      const checkFn = "function() { return this.tagName && this.tagName.toLowerCase() === 'input' && this.type === 'file'; }";
+      const isFileInput = await (oopifEntry
+        ? this.conn.send("Runtime.callFunctionOn", { objectId, functionDeclaration: checkFn, returnByValue: true }, oopifEntry.sessionId)
+        : this.send("Runtime.callFunctionOn", { objectId, functionDeclaration: checkFn, returnByValue: true })
+      )
         .then((r) => Boolean(r?.result?.value))
         .catch(() => false);
 
       if (isFileInput) {
         try {
-          await this.send("DOM.setFileInputFiles", {
-            objectId,
-            files,
-          });
-          return { ok: true, tier: "cdp_dom", count: files.length, files };
+          if (oopifEntry) {
+            await this.conn.send("DOM.setFileInputFiles", { objectId, files }, oopifEntry.sessionId);
+          } else {
+            await this.send("DOM.setFileInputFiles", { objectId, files });
+          }
+          const verify = await this._verifyAndDispatchFileInput(objectId, {
+            sessionId: oopifEntry?.sessionId || null,
+          }).catch(() => ({ verified: false, count: 0 }));
+          if (verify.verified) {
+            return { ok: true, tier: "cdp_dom", count: verify.count || files.length, files };
+          }
+          // el.files?.length === 0 — cascade cleanly to DataTransfer fallback instead of fake ok!
         } catch (err) {
           if (!/Not allowed|file URLs|Node is not a file input|Cannot find|Invalid/i.test(String(err?.message || err))) {
             throw err;
@@ -2509,8 +3332,8 @@ export class CDPTabController {
       }
     }
 
-    // Automatic Tier-2 zero-config fallback (works without "Allow access to file URLs" AND on custom dropzones!)
-    return await this._uploadViaDataTransfer(target, files, options);
+    // Automatic Tier-2 zero-config fallback (works without "Allow access to file URLs", across Shadow DOM, AND on custom dropzones!)
+    return await this._uploadViaDataTransfer(innerTarget, files, { ...options, oopifEntry });
   }
 
   async listDownloads({ limit = 30 } = {}) {
@@ -3007,9 +3830,7 @@ export class CDPTabController {
         resolved.childSessionId,
       );
       if (res.exceptionDetails) {
-        throw new Error(
-          res.exceptionDetails.exception?.description || res.exceptionDetails.text || "OOPIF evaluation failed",
-        );
+        throw new Error(formatCdpExceptionDetails(res.exceptionDetails, "OOPIF evaluation failed"));
       }
       return { resolved, value: res.result?.value };
     };
@@ -3043,7 +3864,7 @@ export class CDPTabController {
         return value;
       },
       async getAXState(opts = {}) {
-        const { resolved, value: snap } = await evalInFrame(BUILD_AX_SNAPSHOT_EXPR(opts.maxElements ?? 400));
+        const { resolved, value: snap } = await evalInFrame(BUILD_AX_SNAPSHOT_EXPR(opts.maxElements ?? 300));
         const header = `Frame "${snap?.title || iframeSelector}" url="${snap?.url || resolved.frameMeta.src}" offset=(${resolved.frameMeta.left},${resolved.frameMeta.top}) size=${resolved.frameMeta.width}x${resolved.frameMeta.height}`;
         const fullTree = [header, ...(snap?.lines ?? [])].join("\n");
         return {
@@ -3108,23 +3929,98 @@ export class CDPTabController {
     };
   }
 
-  async waitFor(selectorOrMs, timeoutMsOrOpts = 8000) {
-    if (typeof selectorOrMs === "number") {
-      await sleep(Math.min(30000, Math.max(0, selectorOrMs)));
+  _countActiveInflightNetwork(now = Date.now()) {
+    let active = 0;
+    for (const [rid, startedAt] of this._inflightNetworkIds.entries()) {
+      if (now - startedAt > 30_000) {
+        this._inflightNetworkIds.delete(rid);
+      } else {
+        active++;
+      }
+    }
+    return active;
+  }
+
+  async waitFor(selectorOrMsOrOpts, timeoutMsOrOpts = 8000) {
+    if (typeof selectorOrMsOrOpts === "number") {
+      await sleep(Math.min(30000, Math.max(0, selectorOrMsOrOpts)));
       return true;
     }
-    const opts = typeof timeoutMsOrOpts === "object" && timeoutMsOrOpts ? timeoutMsOrOpts : { timeout: timeoutMsOrOpts };
-    const timeoutMs = Number(opts.timeout ?? 8000);
-    const state = opts.state || "attached";
-    const sel = String(selectorOrMs);
-    const steps = parseLocatorTargetToSteps(sel);
+
+    const baseOpts =
+      selectorOrMsOrOpts && typeof selectorOrMsOrOpts === "object"
+        ? { ...selectorOrMsOrOpts }
+        : selectorOrMsOrOpts != null && String(selectorOrMsOrOpts).trim() !== ""
+          ? { selector: String(selectorOrMsOrOpts).trim() }
+          : {};
+    const extraOpts =
+      timeoutMsOrOpts && typeof timeoutMsOrOpts === "object"
+        ? timeoutMsOrOpts
+        : typeof timeoutMsOrOpts === "number"
+          ? { timeout: timeoutMsOrOpts }
+          : {};
+    const opts = { ...baseOpts, ...extraOpts };
+
+    const timeoutMs = Math.max(100, Number(opts.timeoutMs ?? opts.timeout_ms ?? opts.timeout ?? 8000));
+    const selector = opts.selector != null && String(opts.selector).trim() ? String(opts.selector).trim() : null;
+    const rawState = opts.state != null ? String(opts.state).trim().toLowerCase() : selector ? "attached" : "visible";
+    const state = ["visible", "hidden", "attached", "detached"].includes(rawState) ? rawState : "attached";
+    const text = opts.text != null && String(opts.text) !== "" ? String(opts.text) : null;
+    const textGone =
+      (opts.text_gone ?? opts.textGone) != null && String(opts.text_gone ?? opts.textGone) !== ""
+        ? String(opts.text_gone ?? opts.textGone)
+        : null;
+    const urlContains =
+      (opts.url_contains ?? opts.urlContains) != null && String(opts.url_contains ?? opts.urlContains) !== ""
+        ? String(opts.url_contains ?? opts.urlContains)
+        : null;
+    const networkIdleMs = Math.max(0, Number(opts.network_idle_ms ?? opts.networkIdleMs ?? 0));
+
+    const hasPredicate = Boolean(selector || text || textGone || urlContains || networkIdleMs > 0);
+    if (!hasPredicate) {
+      await sleep(Math.min(30000, timeoutMs));
+      return true;
+    }
+
+    const steps = selector ? parseLocatorTargetToSteps(selector) : null;
     const deadline = Date.now() + timeoutMs;
+
     while (Date.now() < deadline) {
-      const checkRes = await this.evaluate(buildLocatorPipelineExpr(steps, { op: "checkWait", state })).catch(() => null);
-      if (checkRes?.satisfied) return true;
+      let selectorOk = true;
+      if (steps) {
+        const checkRes = await this.evaluate(buildLocatorPipelineExpr(steps, { op: "checkWait", state })).catch(() => null);
+        selectorOk = Boolean(checkRes?.satisfied);
+      }
+
+      let docPredOk = true;
+      if (selectorOk && (text || textGone || urlContains)) {
+        const predRes = await this.evaluate(
+          buildWaitPredicateExpr({ text, textGone, urlContains }),
+          { timeoutMs: 2500 },
+        ).catch(() => null);
+        docPredOk = Boolean(predRes?.satisfied);
+      }
+
+      let netOk = true;
+      if (selectorOk && docPredOk && networkIdleMs > 0) {
+        const now = Date.now();
+        const inflight = this._countActiveInflightNetwork(now);
+        netOk = inflight === 0 && now - this._lastNetworkActivityAt >= networkIdleMs;
+      }
+
+      if (selectorOk && docPredOk && netOk) {
+        return true;
+      }
       await sleep(100);
     }
-    throw new Error(`Timed out waiting ${timeoutMs}ms for "${sel}" (state=${state})`);
+
+    const parts = [];
+    if (selector) parts.push(`selector="${selector}" state=${state}`);
+    if (text) parts.push(`text="${text}"`);
+    if (textGone) parts.push(`text_gone="${textGone}"`);
+    if (urlContains) parts.push(`url_contains="${urlContains}"`);
+    if (networkIdleMs > 0) parts.push(`network_idle_ms=${networkIdleMs}`);
+    throw new Error(`Timed out waiting ${timeoutMs}ms for ${parts.join(", ")}`);
   }
 
   /**
@@ -3415,7 +4311,8 @@ export class BrowserFallbackTabController {
     }
 
     await this.waitForDomSettled(900);
-    const snap = (await this.evaluate(BUILD_AX_SNAPSHOT_EXPR(options.maxElements ?? 600))) ?? {
+    const maxElements = Number(options.maxElements ?? options.max_elements ?? 300);
+    const snap = (await this.evaluate(BUILD_AX_SNAPSHOT_EXPR(maxElements))) ?? {
       title: meta.title,
       url: meta.url,
       viewport: { width: 1280, height: 800 },
@@ -3440,7 +4337,17 @@ export class BrowserFallbackTabController {
       ...(snap.lines ?? []),
       ...(captcha.detected && captcha.banner ? [captcha.banner] : []),
     ].join("\n");
-    const formatted = this.diffTracker.format(diffKey, fullTree, options);
+    const formatted = this.diffTracker.format(diffKey, fullTree, {
+      ...options,
+      summaryMeta: {
+        title: snap.title,
+        url: snap.url,
+        focused: snap.focused || null,
+        scroll: snap.scroll,
+        viewport: snap.viewport,
+        elementCount: snap.elementCount,
+      },
+    });
     let stateText = formatted.text;
     if (captcha.detected && captcha.banner && !stateText.includes(captcha.banner)) {
       stateText = `${stateText}\n${captcha.banner}`;
@@ -3450,6 +4357,7 @@ export class BrowserFallbackTabController {
       stateText,
       fullTree,
       isDiff: formatted.isDiff,
+      isSummary: Boolean(formatted.isSummary),
       unchanged: formatted.unchanged,
       elementCount: snap.elementCount,
       captchaDetected: captcha.detected,
@@ -4112,23 +5020,67 @@ export class BrowserFallbackTabController {
     throw new Error(`File input upload on ${this.id} requires a CDP browser tab (open_browser_tab).`);
   }
 
-  async waitFor(selectorOrMs, timeoutMsOrOpts = 8000) {
-    if (typeof selectorOrMs === "number") {
-      await sleep(Math.min(30000, Math.max(0, selectorOrMs)));
+  async waitFor(selectorOrMsOrOpts, timeoutMsOrOpts = 8000) {
+    if (typeof selectorOrMsOrOpts === "number") {
+      await sleep(Math.min(30000, Math.max(0, selectorOrMsOrOpts)));
       return true;
     }
-    const opts = typeof timeoutMsOrOpts === "object" && timeoutMsOrOpts ? timeoutMsOrOpts : { timeout: timeoutMsOrOpts };
-    const timeoutMs = Number(opts.timeout ?? 8000);
-    const state = opts.state || "attached";
-    const sel = String(selectorOrMs);
-    const steps = parseLocatorTargetToSteps(sel);
+    const baseOpts =
+      selectorOrMsOrOpts && typeof selectorOrMsOrOpts === "object"
+        ? { ...selectorOrMsOrOpts }
+        : selectorOrMsOrOpts != null && String(selectorOrMsOrOpts).trim() !== ""
+          ? { selector: String(selectorOrMsOrOpts).trim() }
+          : {};
+    const extraOpts =
+      timeoutMsOrOpts && typeof timeoutMsOrOpts === "object"
+        ? timeoutMsOrOpts
+        : typeof timeoutMsOrOpts === "number"
+          ? { timeout: timeoutMsOrOpts }
+          : {};
+    const opts = { ...baseOpts, ...extraOpts };
+    const timeoutMs = Math.max(100, Number(opts.timeoutMs ?? opts.timeout_ms ?? opts.timeout ?? 8000));
+    const selector = opts.selector != null && String(opts.selector).trim() ? String(opts.selector).trim() : null;
+    const rawState = opts.state != null ? String(opts.state).trim().toLowerCase() : selector ? "attached" : "visible";
+    const state = ["visible", "hidden", "attached", "detached"].includes(rawState) ? rawState : "attached";
+    const text = opts.text != null && String(opts.text) !== "" ? String(opts.text) : null;
+    const textGone =
+      (opts.text_gone ?? opts.textGone) != null && String(opts.text_gone ?? opts.textGone) !== ""
+        ? String(opts.text_gone ?? opts.textGone)
+        : null;
+    const urlContains =
+      (opts.url_contains ?? opts.urlContains) != null && String(opts.url_contains ?? opts.urlContains) !== ""
+        ? String(opts.url_contains ?? opts.urlContains)
+        : null;
+    const networkIdleMs = Math.max(0, Number(opts.network_idle_ms ?? opts.networkIdleMs ?? 0));
+
+    const hasPredicate = Boolean(selector || text || textGone || urlContains || networkIdleMs > 0);
+    if (!hasPredicate) {
+      await sleep(Math.min(30000, timeoutMs));
+      return true;
+    }
+
+    const steps = selector ? parseLocatorTargetToSteps(selector) : null;
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const checkRes = await this.evaluate(buildLocatorPipelineExpr(steps, { op: "checkWait", state })).catch(() => null);
-      if (checkRes?.satisfied) return true;
+      let selectorOk = true;
+      if (steps) {
+        const checkRes = await this.evaluate(buildLocatorPipelineExpr(steps, { op: "checkWait", state })).catch(() => null);
+        selectorOk = Boolean(checkRes?.satisfied);
+      }
+      let docPredOk = true;
+      if (selectorOk && (text || textGone || urlContains)) {
+        const predRes = await this.evaluate(buildWaitPredicateExpr({ text, textGone, urlContains })).catch(() => null);
+        docPredOk = Boolean(predRes?.satisfied);
+      }
+      if (selectorOk && docPredOk) {
+        if (networkIdleMs > 0) {
+          await sleep(Math.min(networkIdleMs, Math.max(0, deadline - Date.now())));
+        }
+        return true;
+      }
       await sleep(120);
     }
-    throw new Error(`Timed out waiting ${timeoutMs}ms for "${sel}" (state=${state})`);
+    throw new Error(`Timed out waiting ${timeoutMs}ms for waitFor condition`);
   }
 
   locator(selector) {
@@ -4194,6 +5146,9 @@ export class BrowserManager {
     this.fallbackTabs = new Map();
     /** @type {Map<string, string>} targetId -> tabId */
     this.targetToTabId = new Map();
+    /** @type {Map<string, string>} oldChromeTabId -> newChromeTabId (prerender/tabReplaced aliases) */
+    this.tabReplacementAliases = new Map();
+    this._tabReplacedUnsubscribers = new Map();
     this.nextTabSeq = 1;
     /** @type {Map<string, { port: number, httpEndpoint: string, wsUrl: string, proc: import("node:child_process").ChildProcess, visible: boolean }>} */
     this.managedBrowsers = new Map();
@@ -4400,10 +5355,94 @@ export class BrowserManager {
     return ctrl;
   }
 
+  _ensureTabReplacedListener(rec) {
+    const emitter = typeof rec?.cdpConn?.on === "function" ? rec.cdpConn : rec?.client;
+    if (!emitter || this._tabReplacedUnsubscribers.has(emitter)) return;
+    const onReplaced = (ev) => this._handleTabReplaced(rec, ev);
+    emitter.on("tabReplaced", onReplaced);
+    this._tabReplacedUnsubscribers.set(emitter, () => {
+      if (typeof emitter.off === "function") {
+        emitter.off("tabReplaced", onReplaced);
+      }
+    });
+  }
+
+  _handleTabReplaced(rec, ev) {
+    const oldId = Number(ev?.oldTabId ?? ev?.removedTabId);
+    const newId = Number(ev?.newTabId ?? ev?.addedTabId);
+    if (!Number.isInteger(oldId) || !Number.isInteger(newId) || oldId === newId) return;
+    // Clear any stale alias keyed on recycled newId so newId never chains to an old dead tab
+    this.tabReplacementAliases.delete(String(newId));
+    if (this.tabReplacementAliases.get(String(oldId)) === String(newId)) return;
+    this.tabReplacementAliases.set(String(oldId), String(newId));
+    while (this.tabReplacementAliases.size > 200) {
+      const oldest = this.tabReplacementAliases.keys().next().value;
+      if (oldest === undefined) break;
+      this.tabReplacementAliases.delete(oldest);
+    }
+
+    const oldTargetId = `${rec.browserId}:ext-tab-${oldId}`;
+    const newTargetId = `${rec.browserId}:ext-tab-${newId}`;
+    const existingTabId =
+      this.targetToTabId.get(oldTargetId) || this.targetToTabId.get(`ext-tab-${oldId}`) || null;
+    const ctrl = existingTabId ? this.tabs.get(existingTabId) : null;
+    if (ctrl && ctrl.browserId === rec.browserId) {
+      ctrl.chromeTabId = newId;
+      ctrl.targetId = newTargetId;
+      // Never fabricate an unattached debugger session for newId; drop stale session/frame state
+      // so the next ctrl.send() cleanly attaches chrome.debugger to newId.
+      ctrl.conn?.targetSessions?.delete(oldTargetId);
+      ctrl.conn?.targetSessions?.delete(`ext-tab-${oldId}`);
+      ctrl._activeIndicatorInjected = false;
+      ctrl.stopCompositorAwake?.({ sendStop: false });
+      ctrl.screencastActive = false;
+      ctrl.childFrames.clear();
+      ctrl.oopifRegistry.clear();
+      ctrl._sessionIdToFrameKey.clear();
+      ctrl._inflightNetworkIds.clear();
+      this.targetToTabId.set(newTargetId, ctrl.id);
+      this.targetToTabId.set(`ext-tab-${newId}`, ctrl.id);
+      this.targetToTabId.set(oldTargetId, ctrl.id);
+      this.targetToTabId.set(`ext-tab-${oldId}`, ctrl.id);
+    }
+  }
+
+  resolveReplacedChromeTabId(numericId) {
+    let cur = String(numericId ?? "").trim();
+    if (!/^\d+$/.test(cur)) return cur;
+    const seen = new Set();
+    for (let hop = 0; hop < 10 && !seen.has(cur); hop++) {
+      seen.add(cur);
+      let next = this.tabReplacementAliases.get(cur) || null;
+      if (!next) {
+        for (const rec of this.extensionBridge.getConnectedBrowsers()) {
+          const resolved = rec.cdpConn?.resolveTabId?.(Number(cur));
+          if (resolved != null && String(resolved) !== cur) {
+            next = String(resolved);
+            break;
+          }
+        }
+      }
+      if (!next || next === cur) break;
+      cur = next;
+    }
+    return cur;
+  }
+
+  formatTabRefForDisplay(t) {
+    if (!t) return "unknown";
+    if (t.chromeTabId != null) {
+      const aliasPart = t.id && t.id !== `ext-tab-${t.chromeTabId}` ? `${t.id}, ` : "";
+      return `ext-tab-${t.chromeTabId} (${aliasPart}win:${t.windowId ?? "?"}, active:${Boolean(t.active)}, ${t.url || "about:blank"})`;
+    }
+    return `${t.id} (${t.url || "about:blank"})`;
+  }
+
   async discoverExtensionBrowsers() {
     const bridges = await this.extensionBridge.refresh();
     const out = [];
     for (const rec of bridges) {
+      this._ensureTabReplacedListener(rec);
       try {
         const res = await rec.client.request("listAllTabs", {}, 2500);
         const rawTabs = Array.isArray(res?.tabs) ? res.tabs : [];
@@ -4414,6 +5453,7 @@ export class BrowserManager {
           liveTargetIds.add(ctrl.targetId);
           return {
             id: ctrl.id,
+            canonicalId: ctrl.canonicalId,
             providerTabId: ctrl.targetId,
             chromeTabId: t.tabId,
             windowId: t.windowId,
@@ -4994,7 +6034,13 @@ export class BrowserManager {
     const browserFilter = options.browser ? String(options.browser).toLowerCase() : null;
     const forceRefresh = Boolean(options.forceRefresh);
     const sessionId = options.sessionId || "default";
-    const extRef = isStringRef ? this.parseExtensionTabRef(reference) : null;
+    const parsedExtRef = isStringRef ? this.parseExtensionTabRef(reference) : null;
+    const extRef = parsedExtRef
+      ? {
+          ...parsedExtRef,
+          numericTabId: this.resolveReplacedChromeTabId(parsedExtRef.numericTabId),
+        }
+      : null;
     const effectiveFilter = browserFilter || extRef?.browserHint || null;
 
     // 1. O(1) in-memory fast path for known tabId or CDP targetId (0ms, zero HTTP/JXA)
@@ -5035,11 +6081,13 @@ export class BrowserManager {
         const candidateCdp = cdpBrowsers
           .filter((b) => this.matchesBrowserFilter(b, effectiveFilter))
           .flatMap((b) => b.tabs);
+        const resolvedNumeric = extRef ? this.resolveReplacedChromeTabId(extRef.numericTabId) : null;
         const foundCdp = candidateCdp.find(
           (t) =>
             t.id === ref ||
+            t.canonicalId === ref ||
             t.providerTabId === ref ||
-            (extRef && t.chromeTabId != null && String(t.chromeTabId) === extRef.numericTabId),
+            (resolvedNumeric && t.chromeTabId != null && String(t.chromeTabId) === resolvedNumeric),
         );
         if (foundCdp) {
           const resolved = this.resolveControllerById(foundCdp.id);
@@ -5060,7 +6108,7 @@ export class BrowserManager {
         const matches = exact.length > 0 ? exact : fastCdpTabs.filter((t) => t.url.includes(needle));
         if (matches.length > 1 && exact.length !== 1) {
           throw new Error(
-            `Ambiguous URL lookup "${needle}" matched ${matches.length} tabs (${matches.map((m) => m.id).join(", ")}). Pass an explicit tab ID.`,
+            `Ambiguous URL lookup "${needle}" matched ${matches.length} tabs (${matches.map((m) => this.formatTabRefForDisplay(m)).join(", ")}). Pass an explicit tab ID.`,
           );
         }
         if (matches.length >= 1) {
@@ -5071,7 +6119,7 @@ export class BrowserManager {
         const m = reference.mention;
         for (const ctrl of [...this.tabs.values(), ...this.fallbackTabs.values()]) {
           if (!this.controllerMatchesBrowserFilter(ctrl, browserFilter)) continue;
-          if ((ctrl.targetId && m.includes(ctrl.targetId)) || m.includes(ctrl.id)) {
+          if ((ctrl.targetId && m.includes(ctrl.targetId)) || m.includes(ctrl.id) || m.includes(ctrl.canonicalId)) {
             return await this._autoClaimIfUserExtensionTab(ctrl, sessionId);
           }
         }
@@ -5079,7 +6127,12 @@ export class BrowserManager {
         const fastCdpTabs = cdpBrowsers
           .filter((b) => this.matchesBrowserFilter(b, browserFilter))
           .flatMap((b) => b.tabs);
-        const found = fastCdpTabs.find((t) => (t.providerTabId && m.includes(t.providerTabId)) || m.includes(t.id));
+        const found = fastCdpTabs.find(
+          (t) =>
+            (t.providerTabId && m.includes(t.providerTabId)) ||
+            (t.canonicalId && m.includes(t.canonicalId)) ||
+            m.includes(t.id),
+        );
         if (found) {
           const resolved = this.resolveControllerById(found.id);
           if (resolved) return await this._autoClaimIfUserExtensionTab(resolved, sessionId);
@@ -5104,18 +6157,20 @@ export class BrowserManager {
       if (direct && this.controllerMatchesBrowserFilter(direct, effectiveFilter)) {
         return await this._autoClaimIfUserExtensionTab(direct, sessionId);
       }
+      const resolvedNumeric = extRef ? this.resolveReplacedChromeTabId(extRef.numericTabId) : null;
       const byProvider = allTabs.find(
         (t) =>
           t.providerTabId === ref ||
+          t.canonicalId === ref ||
           t.id === ref ||
-          (extRef && t.chromeTabId != null && String(t.chromeTabId) === extRef.numericTabId),
+          (resolvedNumeric && t.chromeTabId != null && String(t.chromeTabId) === resolvedNumeric),
       );
       if (byProvider) {
         const resolved = this.resolveControllerById(byProvider.id);
         if (resolved) return await this._autoClaimIfUserExtensionTab(resolved, sessionId);
       }
       throw new Error(
-        `Controllable tab "${ref}" not found. Available tabs: ${allTabs.map((t) => `${t.id} (${t.url})`).join(", ") || "none"}`,
+        `Controllable tab "${ref}" not found. Available tabs: ${allTabs.map((t) => this.formatTabRefForDisplay(t)).join(", ") || "none"}`,
       );
     }
 
@@ -5130,7 +6185,7 @@ export class BrowserManager {
       }
       if (matches.length > 1 && exact.length !== 1) {
         throw new Error(
-          `Ambiguous URL lookup "${needle}" matched ${matches.length} tabs (${matches.map((m) => m.id).join(", ")}). Pass an explicit tab ID.`,
+          `Ambiguous URL lookup "${needle}" matched ${matches.length} tabs (${matches.map((m) => this.formatTabRefForDisplay(m)).join(", ")}). Pass an explicit tab ID.`,
         );
       }
       const resolved = this.resolveControllerById((exact[0] ?? matches[0]).id);
@@ -5138,7 +6193,12 @@ export class BrowserManager {
     }
 
     const m = reference.mention;
-    const found = allTabs.find((t) => (t.providerTabId && m.includes(t.providerTabId)) || m.includes(t.id));
+    const found = allTabs.find(
+      (t) =>
+        (t.providerTabId && m.includes(t.providerTabId)) ||
+        (t.canonicalId && m.includes(t.canonicalId)) ||
+        m.includes(t.id),
+    );
     if (found) {
       const resolved = this.resolveControllerById(found.id);
       return await this._autoClaimIfUserExtensionTab(resolved, sessionId);
@@ -5154,23 +6214,23 @@ export class BrowserManager {
     const list = Array.isArray(rawIds) ? rawIds : [rawIds];
     for (const item of list) {
       if (typeof item === "number" && Number.isInteger(item)) {
-        numericIds.push(item);
+        numericIds.push(Number(this.resolveReplacedChromeTabId(item)));
         continue;
       }
       const str = String(item ?? "").trim();
       if (!str) continue;
       if (/^\d+$/.test(str)) {
-        numericIds.push(Number(str));
+        numericIds.push(Number(this.resolveReplacedChromeTabId(str)));
         continue;
       }
       const parsedExt = ExtensionCDPConnection.parseChromeTabId(str);
       if (parsedExt != null) {
-        numericIds.push(parsedExt);
+        numericIds.push(Number(this.resolveReplacedChromeTabId(parsedExt)));
         continue;
       }
       const ctrl = this.resolveControllerById(str);
       if (ctrl && ctrl.chromeTabId != null) {
-        numericIds.push(ctrl.chromeTabId);
+        numericIds.push(Number(this.resolveReplacedChromeTabId(ctrl.chromeTabId)));
         if (!bridge) bridge = this.extensionBridge.getBridge(ctrl.browserId);
         continue;
       }
@@ -5326,10 +6386,16 @@ export class BrowserManager {
         const { bridge, numericIds } = await this._resolveNumericChromeTabIds([rawId], browserQuery);
         const b = requireBridge(bridge);
         if (numericIds.length === 0) throw new TypeError("claim_tab requires tab_id");
-        return await b.client.request("claimTab", {
+        const res = await b.client.request("claimTab", {
           sessionId: params.sessionId ?? params.session_id ?? "default",
           tabId: numericIds[0],
         });
+        for (const ctrl of this.tabs.values()) {
+          if (ctrl.chromeTabId === numericIds[0] && ctrl.browserId === b.browserId) {
+            ctrl.resumeAfterTakeover?.();
+          }
+        }
+        return res;
       }
       case "mark_tab": {
         const rawId = params.tabId ?? params.tab_id;
@@ -5337,6 +6403,7 @@ export class BrowserManager {
         const strRef = String(rawId ?? "").trim();
         const directCtrl = this.resolveControllerById(strRef);
         if (directCtrl && typeof directCtrl.markTab === "function") {
+          if (status !== "handoff") directCtrl.resumeAfterTakeover?.();
           return await directCtrl.markTab(status, {
             sessionId: params.sessionId ?? params.session_id ?? "default",
             activate: params.activate,
@@ -5345,6 +6412,13 @@ export class BrowserManager {
         const { bridge, numericIds } = await this._resolveNumericChromeTabIds([rawId], browserQuery);
         const b = requireBridge(bridge);
         if (numericIds.length === 0) throw new TypeError("mark_tab requires tab_id");
+        if (status !== "handoff") {
+          for (const ctrl of this.tabs.values()) {
+            if (ctrl.chromeTabId === numericIds[0] && ctrl.browserId === b.browserId) {
+              ctrl.resumeAfterTakeover?.();
+            }
+          }
+        }
         return await b.client.request("markTab", {
           sessionId: params.sessionId ?? params.session_id ?? "default",
           tabId: numericIds[0],
@@ -5453,6 +6527,11 @@ export class BrowserManager {
     }
     this.tabs.clear();
     this.targetToTabId.clear();
+    this.tabReplacementAliases.clear();
+    for (const unsub of this._tabReplacedUnsubscribers.values()) {
+      try { unsub(); } catch {}
+    }
+    this._tabReplacedUnsubscribers.clear();
     this.extensionBridge.closeAll();
     for (const c of this.connections.values()) {
       c.close();

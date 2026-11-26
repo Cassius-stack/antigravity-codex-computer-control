@@ -1450,9 +1450,35 @@ html[data-theme="dark"] .primary-pill-btn {
   min-height: 52px;
 }
 
-#settings-instructions-input {
+#settings-instructions-input,
+#settings-session-brief {
   min-height: 52px;
   padding: 9px 12px;
+}
+
+.settings-note-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.settings-note-meta {
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.settings-note-meta:empty {
+  display: none;
+}
+
+.settings-note-clear-btn {
+  padding: 1px 6px;
+  font-size: 11px;
 }
 
 .settings-input:focus,
@@ -2610,6 +2636,34 @@ html[data-theme="dark"] .md-body tbody tr:nth-child(odd) td {
   border: none;
   color: var(--danger);
   font-size: 13px;
+}
+
+.error-bubble-actionable {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.error-bubble-msg {
+  line-height: 1.48;
+  word-break: break-word;
+}
+
+.error-bubble-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.error-bubble-actions .tonal-btn {
+  color: var(--text-primary);
+}
+
+.error-bubble-actions .error-retry-btn {
+  color: var(--accent-warm-strong);
+  font-weight: 500;
 }
 
 /* Quiet Hover-Revealed Assistant Turn Footer */

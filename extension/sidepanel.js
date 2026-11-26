@@ -94,6 +94,7 @@ function syncTabPanelState(patch = {}, immediate = false) {
 const state = {
   currentSessionId: null,
   sessionTitle: "New thread",
+  sessionBrief: "",
   interactionMode: "agent", // Always Task mode
   permissionMode: "auto", // "auto" | "ask" | "full"
   modelId: "gemini-4-carbon-medium",
@@ -253,6 +254,10 @@ const settingsApprovalHintEl = document.getElementById("settings-approval-hint")
 const settingsInlinePopupToggle = document.getElementById("settings-inline-popup-toggle");
 const settingsCwdInput = document.getElementById("settings-cwd-input");
 const settingsInstructionsInput = document.getElementById("settings-instructions-input");
+const settingsSessionBriefInput = document.getElementById("settings-session-brief");
+const settingsSessionBriefMetaEl = document.getElementById("settings-session-brief-meta");
+const settingsSessionBriefHintEl = document.getElementById("settings-session-brief-hint");
+const settingsSessionBriefClearBtn = document.getElementById("settings-session-brief-clear");
 const themeSegmentedEl = document.getElementById("theme-segmented");
 const settingsBridgeStateEl = document.getElementById("settings-bridge-state");
 const settingsReconnectBtn = document.getElementById("settings-reconnect-btn");
@@ -1282,15 +1287,23 @@ function renderMarkdownIntoElement(targetEl, rawMarkdown, refs = null) {
     } else if (seg.type === "liquid-complete") {
       const cacheKey = `${seg.index}:${seg.rawJson}`;
       let mountEl = liquidCache.get(cacheKey);
-      if (!mountEl && typeof liquidUI.renderWidget === "function") {
+      const shouldRetryRepair =
+        Boolean(mountEl) &&
+        !isStreaming &&
+        mountEl.dataset?.luiFallback === "1" &&
+        mountEl.dataset?.luiRepairedCheck !== "1";
+      if ((!mountEl || shouldRetryRepair) && typeof liquidUI.renderWidget === "function") {
         const widgetEl = liquidUI.renderWidget(seg.rawJson, {
           onFollowUp: handleLiquidUiFollowUp,
           onCopy,
+          allowRepair: !isStreaming,
         });
         if (widgetEl) {
           mountEl = document.createElement("div");
           mountEl.className = "liquid-ui-mount";
           mountEl.dataset.liquidIdx = String(seg.index);
+          mountEl.dataset.luiFallback = widgetEl.dataset?.luiType === "fallback" ? "1" : "0";
+          mountEl.dataset.luiRepairedCheck = !isStreaming ? "1" : "0";
           mountEl.appendChild(widgetEl);
           liquidCache.set(cacheKey, mountEl);
         }
@@ -1300,15 +1313,23 @@ function renderMarkdownIntoElement(targetEl, rawMarkdown, refs = null) {
       }
     } else if (seg.type === "liquid-streaming") {
       if (!isStreaming && typeof liquidUI.renderWidget === "function") {
-        const widgetEl = liquidUI.renderWidget(seg.rawPartial || "", {
-          onFollowUp: handleLiquidUiFollowUp,
-          onCopy,
-        });
-        if (widgetEl) {
-          const mountEl = document.createElement("div");
-          mountEl.className = "liquid-ui-mount";
-          mountEl.dataset.liquidIdx = String(seg.index);
-          mountEl.appendChild(widgetEl);
+        const partialKey = `partial:${seg.index}:${seg.rawPartial || ""}`;
+        let mountEl = liquidCache.get(partialKey);
+        if (!mountEl) {
+          const widgetEl = liquidUI.renderWidget(seg.rawPartial || "", {
+            onFollowUp: handleLiquidUiFollowUp,
+            onCopy,
+            allowRepair: true,
+          });
+          if (widgetEl) {
+            mountEl = document.createElement("div");
+            mountEl.className = "liquid-ui-mount";
+            mountEl.dataset.liquidIdx = String(seg.index);
+            mountEl.appendChild(widgetEl);
+            liquidCache.set(partialKey, mountEl);
+          }
+        }
+        if (mountEl) {
           nextNodes.push(mountEl);
         }
       } else if (typeof liquidUI.createStreamingPlaceholder === "function") {
@@ -1847,6 +1868,32 @@ function renderModelMenu() {
   }
 }
 
+function syncSessionBriefUI(forceValue = false) {
+  if (typeof settingsSessionBriefInput === "undefined" || !settingsSessionBriefInput) return;
+  const brief = typeof state.sessionBrief === "string" ? state.sessionBrief : "";
+  const isFocused = typeof document !== "undefined" && document.activeElement === settingsSessionBriefInput;
+  if (forceValue || !isFocused) {
+    settingsSessionBriefInput.value = brief;
+  }
+  const hasThread = Boolean(state.currentSessionId);
+  settingsSessionBriefInput.placeholder = hasThread
+    ? "Goals, pacing, or facts pinned for this thread…"
+    : "Optional goal or note pinned when this thread starts…";
+  const currentLen = (settingsSessionBriefInput.value || "").length;
+  if (typeof settingsSessionBriefMetaEl !== "undefined" && settingsSessionBriefMetaEl) {
+    settingsSessionBriefMetaEl.textContent =
+      currentLen > 0 ? `${currentLen}/1000` : hasThread ? "" : "New thread";
+  }
+  if (typeof settingsSessionBriefClearBtn !== "undefined" && settingsSessionBriefClearBtn) {
+    settingsSessionBriefClearBtn.classList.toggle("hidden", currentLen === 0);
+  }
+  if (typeof settingsSessionBriefHintEl !== "undefined" && settingsSessionBriefHintEl) {
+    settingsSessionBriefHintEl.textContent = hasThread
+      ? "Pinned at the top of every turn in this thread so context survives long chats."
+      : "Pre-draft a note here — it attaches automatically on your first message in this thread.";
+  }
+}
+
 function renderSettingsPopover() {
   const host = parseHost(state.activeTab?.url || "");
   settingsCurrentHostEl.textContent = host || "All sites";
@@ -1888,6 +1935,7 @@ function renderSettingsPopover() {
 
   settingsCwdInput.value = state.settings.cwd || "";
   settingsInstructionsInput.value = state.settings.customInstructions || "";
+  syncSessionBriefUI(true);
   if (settingsInlinePopupToggle) {
     const enabled = state.settings.inlineSelectionPopup !== false;
     settingsInlinePopupToggle.checked = enabled;
@@ -2961,6 +3009,9 @@ function handleIncomingAgentEvent(payload = {}) {
       if (typeof notifyPortBoundSession === "function") {
         notifyPortBoundSession(sessionId);
       }
+      if (typeof syncSessionBriefUI === "function") {
+        syncSessionBriefUI();
+      }
     }
     return;
   }
@@ -3074,6 +3125,9 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
     retryContext?.includeSelection ??
     Boolean(state.liveSelection && state.liveSelection !== state.dismissedSelectionText);
   const selectionOverride = retryContext?.selectionOverride ?? (includeSelection ? state.liveSelection : null);
+  const consumedSelection = includeSelection && selectionOverride ? String(selectionOverride) : null;
+  const sessionBriefPayload =
+    typeof state.sessionBrief === "string" ? state.sessionBrief.trim().slice(0, 1000) : "";
   const screenshotSnapshot = retryContext ? retryContext.screenshotSnapshot || null : state.screenshot;
   const screenshotBase64 = retryContext ? retryContext.screenshotBase64 : state.screenshot?.base64 || null;
   const filesPayload = retryContext ? retryContext.filesPayload : state.attachedFiles.slice();
@@ -3119,6 +3173,12 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
     state.screenshot = null;
     state.attachedFiles = [];
     state.pickedElements = [];
+    if (consumedSelection) {
+      state.dismissedSelectionText = consumedSelection;
+      state.liveSelection = "";
+      hasLiveContentSelection = false;
+      syncSelectionChipUI();
+    }
     renderAttachmentChips();
     syncSendButtonState();
 
@@ -3171,6 +3231,7 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
         attachedFiles: filesPayload,
         cwd: state.settings.cwd || null,
         customInstructions: state.settings.customInstructions || null,
+        sessionBrief: sessionBriefPayload || null,
         siteAccessConfirmedHosts: Array.from(state.confirmedHostsForSession),
       },
     });
@@ -3200,6 +3261,11 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
         if (screenshotSnapshot && !state.screenshot) state.screenshot = screenshotSnapshot;
         if (filesPayload.length > 0 && state.attachedFiles.length === 0) state.attachedFiles = filesPayload;
         if (pickedPayload.length > 0 && state.pickedElements.length === 0) state.pickedElements = pickedPayload;
+        if (consumedSelection && !state.liveSelection) {
+          state.dismissedSelectionText = "";
+          state.liveSelection = consumedSelection;
+          syncSelectionChipUI();
+        }
         renderAttachmentChips();
         syncSendButtonState();
         optimisticUserNode?.remove?.();
@@ -3225,6 +3291,18 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
       }
     } else {
       state.currentSessionId = res.sessionId || state.currentSessionId;
+      if (consumedSelection && (!state.liveSelection || state.liveSelection === consumedSelection)) {
+        state.dismissedSelectionText = consumedSelection;
+        state.liveSelection = "";
+        hasLiveContentSelection = false;
+        syncSelectionChipUI();
+      }
+      if (typeof res.sessionBrief === "string") {
+        state.sessionBrief = res.sessionBrief;
+      }
+      if (typeof syncSessionBriefUI === "function") {
+        syncSessionBriefUI();
+      }
       syncTabPanelState({ sessionId: state.currentSessionId, draftText: "" }, true);
       if (typeof notifyPortBoundSession === "function") {
         notifyPortBoundSession(state.currentSessionId);
@@ -3279,6 +3357,10 @@ function startNewChat() {
   loadSessionSeq += 1;
   state.currentSessionId = null;
   state.sessionTitle = "New thread";
+  state.sessionBrief = "";
+  if (typeof syncSessionBriefUI === "function") {
+    syncSessionBriefUI(true);
+  }
   setInteractionMode("agent");
   if (headerTitleEl) headerTitleEl.textContent = "New thread";
   messagesListEl.innerHTML = "";
@@ -3299,6 +3381,10 @@ function renderSessionRecordIntoView(sess) {
   if (!sess) return;
   if (typeof loadSessionSeq === "number") loadSessionSeq += 1;
   state.currentSessionId = sess.sessionId;
+  state.sessionBrief = typeof sess.sessionBrief === "string" ? sess.sessionBrief : "";
+  if (typeof syncSessionBriefUI === "function") {
+    syncSessionBriefUI(true);
+  }
   if (typeof notifyPortBoundSession === "function") {
     notifyPortBoundSession(state.currentSessionId);
   }
@@ -3335,6 +3421,52 @@ function renderSessionRecordIntoView(sess) {
   scrollToBottom(true);
 }
 
+function renderLoadSessionErrorCard(sessionId, res = {}) {
+  if (!messagesListEl) return;
+  messagesListEl.innerHTML = "";
+
+  const errWrap = document.createElement("div");
+  errWrap.className = "error-bubble error-bubble-actionable";
+  errWrap.setAttribute("role", "alert");
+
+  const msgEl = document.createElement("div");
+  msgEl.className = "error-bubble-msg";
+  msgEl.textContent = String(res?.error || "Unable to load thread.");
+  errWrap.appendChild(msgEl);
+
+  const actionsEl = document.createElement("div");
+  actionsEl.className = "error-bubble-actions";
+
+  const canRetry = Boolean(sessionId) && res?.code !== -32010 && res?.retryable !== false;
+  if (canRetry) {
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "tonal-btn compact error-retry-btn";
+    retryBtn.dataset.action = "retry-load-session";
+    retryBtn.textContent = "Retry";
+    retryBtn.addEventListener("click", () => {
+      retryBtn.disabled = true;
+      retryBtn.textContent = "Retrying…";
+      loadChromeSessionIntoView(sessionId).catch(() => {});
+    });
+    actionsEl.appendChild(retryBtn);
+  }
+
+  const newThreadBtn = document.createElement("button");
+  newThreadBtn.type = "button";
+  newThreadBtn.className = "tonal-btn compact";
+  newThreadBtn.dataset.action = "new-thread";
+  newThreadBtn.textContent = "New thread";
+  newThreadBtn.addEventListener("click", () => {
+    startNewChat();
+  });
+  actionsEl.appendChild(newThreadBtn);
+
+  errWrap.appendChild(actionsEl);
+  messagesListEl.appendChild(errWrap);
+  updateEmptyState();
+}
+
 async function loadChromeSessionIntoView(sessionId, { silent = false } = {}) {
   if (!state.managedRequestId && typeof detachPassiveStreamIfNeeded === "function") {
     detachPassiveStreamIfNeeded();
@@ -3346,18 +3478,24 @@ async function loadChromeSessionIntoView(sessionId, { silent = false } = {}) {
     closeAllPopovers();
   }
 
-  const res = await sendRuntimeMessage({
-    type: "sidepanel:loadSession",
-    sessionId,
-    tabId: BOUND_TAB_ID || null,
-  });
+  let res;
+  try {
+    res = await sendRuntimeMessage({
+      type: "sidepanel:loadSession",
+      sessionId,
+      tabId: BOUND_TAB_ID || null,
+    });
+  } catch (err) {
+    res = {
+      ok: false,
+      retryable: true,
+      error: err?.message || "Timed out while loading thread.",
+    };
+  }
   if (typeof loadSessionSeq === "number" && seq !== loadSessionSeq) return;
   if (!res?.ok || !res.session) {
     if (!silent) {
-      messagesListEl.innerHTML = `<div class="error-bubble">${escapeHtml(
-        res?.error || "Unable to load thread.",
-      )}</div>`;
-      updateEmptyState();
+      renderLoadSessionErrorCard(sessionId, res);
     }
     return;
   }
@@ -3807,7 +3945,37 @@ function flashSettingsSaved(label = "Saved") {
   }, 1500);
 }
 
+async function saveSessionBriefIfChanged() {
+  if (!settingsSessionBriefInput) return;
+  const nextBrief = settingsSessionBriefInput.value.trim().slice(0, 1000);
+  const prevBrief = (state.sessionBrief || "").trim();
+  if (nextBrief === prevBrief) return;
+  state.sessionBrief = nextBrief;
+  if (!state.currentSessionId) {
+    syncSessionBriefUI(true);
+    flashSettingsSaved(nextBrief ? "Ready for thread" : "Cleared");
+    return;
+  }
+  const res = await sendRuntimeMessage({
+    type: "sidepanel:setSessionBrief",
+    sessionId: state.currentSessionId,
+    brief: nextBrief,
+  }).catch(() => null);
+  if (res?.ok) {
+    const confirmed =
+      typeof res.sessionBrief === "string"
+        ? res.sessionBrief
+        : typeof res.brief === "string"
+          ? res.brief
+          : nextBrief;
+    state.sessionBrief = confirmed;
+    syncSessionBriefUI(true);
+    flashSettingsSaved();
+  }
+}
+
 async function autoSaveTextSettings() {
+  await saveSessionBriefIfChanged();
   const cwd = settingsCwdInput ? settingsCwdInput.value.trim() : state.settings.cwd || "";
   const customInstructions = settingsInstructionsInput
     ? settingsInstructionsInput.value
@@ -3957,6 +4125,26 @@ settingsCwdInput?.addEventListener("keydown", (e) => {
 });
 settingsInstructionsInput?.addEventListener("blur", () => {
   autoSaveTextSettings().catch(() => {});
+});
+settingsSessionBriefInput?.addEventListener("input", () => {
+  const val = settingsSessionBriefInput.value || "";
+  if (!state.currentSessionId) {
+    state.sessionBrief = val.trim().slice(0, 1000);
+  }
+  if (settingsSessionBriefMetaEl) {
+    settingsSessionBriefMetaEl.textContent =
+      val.length > 0 ? `${val.length}/1000` : state.currentSessionId ? "" : "New thread";
+  }
+  if (settingsSessionBriefClearBtn) {
+    settingsSessionBriefClearBtn.classList.toggle("hidden", val.length === 0);
+  }
+});
+settingsSessionBriefInput?.addEventListener("blur", () => {
+  saveSessionBriefIfChanged().catch(() => {});
+});
+settingsSessionBriefClearBtn?.addEventListener("click", () => {
+  if (settingsSessionBriefInput) settingsSessionBriefInput.value = "";
+  saveSessionBriefIfChanged().catch(() => {});
 });
 
 saveSettingsBtn?.addEventListener("click", async () => {
@@ -4610,6 +4798,14 @@ function syncFromInitSnapshot(init) {
         const priorMsgs = hasTrailingAssistant ? backendMsgs.slice(0, -1) : backendMsgs;
         renderSessionRecordIntoView({ ...init.boundSession, messages: priorMsgs });
       }
+    } else if (
+      state.currentSessionId === init.boundSession.sessionId &&
+      typeof init.boundSession.sessionBrief === "string"
+    ) {
+      state.sessionBrief = init.boundSession.sessionBrief;
+      if (typeof syncSessionBriefUI === "function") {
+        syncSessionBriefUI();
+      }
     }
   }
 
@@ -4700,6 +4896,20 @@ function handleLivePortMessage(msg) {
   } else if (msg.type === "sidepanel:sessionsUpdated") {
     state.sessions = msg.sessions || [];
     if (!historyDrawer.classList.contains("hidden")) renderHistoryDrawer();
+  } else if (msg.type === "sidepanel:sessionBriefUpdated") {
+    const targetSid = msg.sessionId ? String(msg.sessionId) : null;
+    const nextBrief =
+      typeof msg.brief === "string"
+        ? msg.brief
+        : typeof msg.sessionBrief === "string"
+          ? msg.sessionBrief
+          : "";
+    if (targetSid && state.currentSessionId && targetSid === state.currentSessionId) {
+      state.sessionBrief = nextBrief;
+      if (typeof syncSessionBriefUI === "function") {
+        syncSessionBriefUI();
+      }
+    }
   } else if (msg.type === "sidepanel:sitePermissionsUpdated") {
     state.sitePermissions = msg.permissions || {};
     syncSharedPageChipUI();
@@ -4738,12 +4948,12 @@ function handleLivePortMessage(msg) {
       syncSelectionChipUI();
       return;
     }
-    if (msg.clearedByInline) {
+    if (msg.clearedByInline || typeof msg.text !== "string" || !msg.text.trim()) {
       state.liveSelection = "";
       state.dismissedSelectionText = "";
       hasLiveContentSelection = false;
       syncSelectionChipUI();
-    } else if (typeof msg.text === "string" && msg.text.trim()) {
+    } else {
       state.dismissedSelectionText = "";
       state.liveSelection = msg.text.trim();
       hasLiveContentSelection = true;

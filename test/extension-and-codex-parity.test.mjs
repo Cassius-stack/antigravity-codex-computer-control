@@ -273,6 +273,10 @@ function launchNativeHostWithRealExtension({
           return out;
         },
         set: async (obj) => Object.assign(localStorageMap, obj),
+        remove: async (keys) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          for (const k of list) delete localStorageMap[k];
+        },
       },
     },
     scripting: {
@@ -7348,7 +7352,7 @@ test("Side Panel Iconography, Dynamic Popover Anchoring, Thin Scrollbars, Wide S
   const settingsStart = spHtml.indexOf('id="settings-popover"');
   const settingsEnd = spHtml.indexOf('id="page-preview-popover"', settingsStart);
   const settingsSlice = spHtml.slice(settingsStart, settingsEnd);
-  assert.equal((settingsSlice.match(/class="settings-row-icon"/g) || []).length, 7, "All 7 Settings rows must have a .settings-row-icon SVG");
+  assert.equal((settingsSlice.match(/class="settings-row-icon"/g) || []).length, 8, "All 8 Settings rows must have a .settings-row-icon SVG");
 
   const previewStart = spHtml.indexOf('id="page-preview-popover"');
   const previewEnd = spHtml.indexOf('id="stage-body"', previewStart);
@@ -8931,6 +8935,846 @@ test("Live Multi-Tab Shared Thread Sync (sidepanel.js): DOM Mirroring, Liquid UI
   nextTurnResolve({ ok: true, sessionId: "S1", title: "Zombie S1", stopReason: "end_turn" });
   await tabADeletedSend;
   assert.equal(tabA.api.getState().currentSessionId, null, "Resolving sendPrompt after sessionDeleted must NOT resurrect deleted S1");
+});
+
+test("v7 Native Host & Extension Runtime Parity: perSessionConfig Multi-Tab Isolation, Orphan Session Pruning, Sharded Storage Migration, Selection Clear, Context Hash Dedup, Pinned Session Brief, Inline Continuity, allFrames+PDF.js Extraction, onReplaced & captureVisibleTab", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-v7-ext-"));
+  const fakeHome = path.join(tmpDir, "home");
+  const agyDataDir = path.join(fakeHome, ".gemini", "antigravity");
+  const convDir = path.join(agyDataDir, "conversations");
+  fs.mkdirSync(convDir, { recursive: true });
+  // Seed one live conversation DB and one orphan session ID in chrome-sidepanel-sessions.json
+  fs.writeFileSync(path.join(convDir, "sess-live-disk.db"), "sqlite-stub", "utf8");
+  const registryPath = path.join(agyDataDir, "chrome-sidepanel-sessions.json");
+  fs.writeFileSync(
+    registryPath,
+    JSON.stringify({ version: 1, sessionIds: ["sess-live-disk", "sess-orphan-gone"] }, null, 2),
+    "utf8",
+  );
+
+  const sockDir = path.join(tmpDir, "socks");
+  const mockAgyPath = path.join(tmpDir, "mock-agy-v7");
+  const acpLogPath = path.join(tmpDir, "acp-v7-log.json");
+
+  const mockAgyScript = `#!/usr/bin/env node
+const fs = require("fs");
+const readline = require("readline");
+if (process.argv[2] === "models") {
+  process.stdout.write("model-alpha\\tModel Alpha\\nmodel-beta\\tModel Beta\\n");
+  process.exit(0);
+}
+const logPath = ${JSON.stringify(acpLogPath)};
+const log = { setMode: [], setModel: [], setConfig: [], loadCalls: [], newCalls: [], prompts: [] };
+const flush = () => fs.writeFileSync(logPath, JSON.stringify(log, null, 2));
+flush();
+
+let seq = 1;
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  const { id, method, params } = msg;
+  if (method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, promptCapabilities: { image: true, embeddedContext: true } },
+        agentInfo: { name: "Mock v7 ACP", version: "1.0" },
+      },
+    });
+    return;
+  }
+  if (method === "session/new") {
+    const sid = "sess-v7-" + (seq++);
+    log.newCalls.push({ sid, systemPrompt: params?._meta?.antigravity?.systemPrompt?.append || "" });
+    flush();
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        sessionId: sid,
+        modes: { currentModeId: "agent" },
+        models: { currentModelId: "model-alpha" },
+        configOptions: [{ id: "thought_level", currentValue: "medium" }],
+      },
+    });
+    return;
+  }
+  if (method === "session/load") {
+    log.loadCalls.push({ sid: params.sessionId, hasLiquidPrompt: String(params?._meta?.antigravity?.systemPrompt?.append || "").includes("liquid-ui") });
+    flush();
+    send({ jsonrpc: "2.0", id, result: { sessionId: params.sessionId } });
+    return;
+  }
+  if (method === "session/set_mode") {
+    log.setMode.push(params);
+    flush();
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+  if (method === "session/set_model") {
+    log.setModel.push(params);
+    flush();
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+  if (method === "session/set_config_option") {
+    log.setConfig.push(params);
+    flush();
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+  if (method === "session/delete" || method === "session/close" || method === "session/resume") {
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+  if (method === "session/prompt") {
+    const text = (params.prompt || []).find((p) => p.type === "text")?.text || "";
+    log.prompts.push({ sessionId: params.sessionId, text });
+    flush();
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Ack: " + params.sessionId } },
+      },
+    });
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  send({ jsonrpc: "2.0", id, result: {} });
+});
+`;
+  fs.writeFileSync(mockAgyPath, mockAgyScript, { mode: 0o755 });
+
+  // 1. Verify manifest.json grants unlimitedStorage
+  const manifest = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "extension", "manifest.json"), "utf8"));
+  assert.ok(manifest.permissions.includes("unlimitedStorage"), "manifest.json must include unlimitedStorage permission");
+
+  const env = launchNativeHostWithRealExtension({
+    sockDir,
+    brand: "chrome",
+    initialTabs: [
+      { id: 101, windowId: 1, active: true, title: "Docs Page", url: "https://docs.example.test/guide", bodyText: "Detailed guide content for context hashing and multi-turn verification." },
+      { id: 102, windowId: 1, active: false, title: "Blocked Bank", url: "https://bank.example.test/vault", bodyText: "Secret vault" },
+    ],
+    initialLocalStorage: {
+      agSitePermissions: { "bank.example.test": "block" },
+      // Legacy unsharded agChromeSessions payload to verify seamless migration to sharded storage!
+      agChromeSessions: [
+        {
+          sessionId: "sess-legacy-1",
+          title: "Legacy Migrated Thread",
+          updatedAt: Date.now() - 5000,
+          interactionMode: "agent",
+          messages: [{ role: "user", text: "Old message" }],
+        },
+      ],
+    },
+    extraHostEnv: {
+      HOME: fakeHome,
+      AGY_BIN: mockAgyPath,
+    },
+  });
+  t.after(async () => {
+    await env.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const sockPath = await env.waitForSocket();
+  const extClient = new ExtensionSocketClient(sockPath);
+  await extClient.connect();
+  t.after(() => extClient.close());
+
+  // 2. Verify sharded storage migration from legacy agChromeSessions -> agChromeSessionIndex + agChromeSession:<id>
+  const initTab101 = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 101 });
+  assert.equal(initTab101.ok, true);
+  assert.ok(initTab101.sessions.some((s) => s.sessionId === "sess-legacy-1"), "Legacy session must hydrate after sharded migration");
+  const lsAfterMigrate = env.getLocalStorage();
+  assert.equal(lsAfterMigrate.agChromeSessions, undefined, "Legacy monolithic agChromeSessions key must be removed post-migration");
+  assert.ok(Array.isArray(lsAfterMigrate.agChromeSessionIndex), "Sharded agChromeSessionIndex must exist");
+  assert.ok(lsAfterMigrate["agChromeSession:sess-legacy-1"], "Sharded per-session key agChromeSession:<id> must exist");
+
+  // Verify orphan chrome-sidepanel-sessions.json pruning ran cleanly on native host startup/load
+  const diskRegistry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
+  assert.ok(diskRegistry.sessionIds.includes("sess-live-disk"), "Live session DB must remain in registry");
+  assert.equal(diskRegistry.sessionIds.includes("sess-orphan-gone"), false, "Orphan session without DB/brain must be pruned");
+
+  // 3. Selection empty-clear broadcast: selection:changed({ text: "" }) MUST broadcast clearedByInline: true
+  const spPort101 = env.connectSidePanelPort(101);
+  const spPort101Events = [];
+  spPort101.onMessage((m) => spPort101Events.push(m));
+  await env.sendRuntimeMessage({ type: "selection:changed", text: "Selected paragraph text" }, { tab: { id: 101 } });
+  await env.sendRuntimeMessage({ type: "selection:changed", text: "" }, { tab: { id: 101 } });
+  const clearEv = spPort101Events.find((m) => m.type === "sidepanel:selectionChanged" && m.text === "");
+  assert.ok(clearEv, "Empty deselection MUST broadcast sidepanel:selectionChanged");
+  assert.equal(clearEv.clearedByInline, true);
+
+  // 4. Context hash deduplication + Pinned <session_brief> (pre-drafted on Turn 1 + updated & synced across tabs!)
+  const send1 = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      tabId: 101,
+      userText: "First question about this page",
+      includeActiveTab: true,
+      modelId: "model-alpha",
+      thoughtLevel: "high",
+      sessionBrief: "Always answer in 2 concise bullet points.",
+    },
+  });
+  assert.equal(send1.ok, true, `send1 failed: ${JSON.stringify(send1)}`);
+  const sidA = send1.sessionId;
+  spPort101.postMessage({ type: "sidepanel:bindSession", sessionId: sidA });
+
+  // Attach second synced tab watching sidA and verify sidepanel:setSessionBrief syncs ONLY to sidA watchers
+  const spPortSync = env.connectSidePanelPort(102);
+  const spPortSyncEvents = [];
+  spPortSync.onMessage((m) => spPortSyncEvents.push(m));
+  spPortSync.postMessage({ type: "sidepanel:bindSession", sessionId: sidA });
+
+  const setBriefRes = await env.sendRuntimeMessage({
+    type: "sidepanel:setSessionBrief",
+    sessionId: sidA,
+    brief: "Focus on performance tradeoffs & keep examples short.",
+  });
+  assert.equal(setBriefRes.ok, true);
+  assert.equal(setBriefRes.sessionBrief, "Focus on performance tradeoffs & keep examples short.");
+  assert.ok(
+    spPortSyncEvents.some((m) => m.type === "sidepanel:sessionBriefUpdated" && m.sessionId === sidA && m.sessionBrief.includes("performance tradeoffs")),
+    "sidepanel:setSessionBrief must broadcast sidepanel:sessionBriefUpdated to synced tabs",
+  );
+
+  // Turn 2 on SAME session sidA with unchanged active tab & SAME model/thoughtLevel ->
+  // (a) Context hash dedup emits [Unchanged Active Tab: ...] while STILL pinning <session_brief> at top!
+  // (b) perSessionConfig skips redundant session/set_model & session/set_config_option RPCs!
+  const send2 = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      tabId: 101,
+      sessionId: sidA,
+      userText: "Follow-up without changing tab",
+      includeActiveTab: true,
+      modelId: "model-alpha",
+      thoughtLevel: "high",
+    },
+  });
+  assert.equal(send2.ok, true);
+
+  // Turn 1 on DIFFERENT session sidB with model-beta & low -> isolated in perSessionConfig without clobbering sidA!
+  const sendB = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      tabId: 101,
+      userText: "Separate thread on Beta",
+      includeActiveTab: false,
+      modelId: "model-beta",
+      thoughtLevel: "low",
+    },
+  });
+  assert.equal(sendB.ok, true);
+  const sidB = sendB.sessionId;
+  assert.notEqual(sidA, sidB);
+
+  // Turn 3 back on sidA with model-alpha & high -> STILL zero redundant set_model/set_config_option!
+  const send3 = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      tabId: 101,
+      sessionId: sidA,
+      userText: "Third turn on Alpha",
+      includeActiveTab: false,
+      modelId: "model-alpha",
+      thoughtLevel: "high",
+    },
+  });
+  assert.equal(send3.ok, true);
+
+  const acpLog = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
+  const prompt1Text = acpLog.prompts.find((p) => p.sessionId === sidA && p.text.includes("First question"))?.text || "";
+  const prompt2Text = acpLog.prompts.find((p) => p.sessionId === sidA && p.text.includes("Follow-up without"))?.text || "";
+  assert.match(prompt1Text, /<session_brief>[\s\S]*Always answer in 2 concise bullet points\.[\s\S]*<\/session_brief>/);
+  assert.match(prompt1Text, /\[Liquid UI:[\s\S]*guided_steps[\s\S]*diagram/);
+  assert.match(prompt1Text, /Visible page text for Docs Page at https:\/\/docs\.example\.test\/guide/);
+  assert.match(prompt2Text, /<session_brief>[\s\S]*Focus on performance tradeoffs & keep examples short\.[\s\S]*<\/session_brief>/);
+  assert.match(prompt2Text, /\[Unchanged Active Tab: Docs Page \(https:\/\/docs\.example\.test\/guide\), ext-tab-101\]/);
+  assert.doesNotMatch(prompt2Text, /Visible page text for Docs Page at https:\/\/docs\.example\.test\/guide/, "Unchanged active tab must NOT resend full body");
+
+  // Multi-tab perSessionConfig isolation check: sidA only set thought_level=high ONCE across 3 turns, and never re-sent model-alpha (already seeded from session/new)!
+  const sidAModelCalls = acpLog.setModel.filter((c) => c.sessionId === sidA);
+  const sidAConfigCalls = acpLog.setConfig.filter((c) => c.sessionId === sidA);
+  const sidBModelCalls = acpLog.setModel.filter((c) => c.sessionId === sidB);
+  const sidBConfigCalls = acpLog.setConfig.filter((c) => c.sessionId === sidB);
+  assert.equal(sidAModelCalls.length, 0, "sidA already started on model-alpha and must not rebroadcast set_model");
+  assert.equal(sidAConfigCalls.length, 1, "sidA must only send thought_level=high ONCE across 3 turns even after sidB ran");
+  assert.equal(sidBModelCalls.length, 1, "sidB must switch cleanly to model-beta");
+  assert.equal(sidBModelCalls[0].modelId, "model-beta");
+  assert.equal(sidBConfigCalls.length, 1);
+  assert.equal(sidBConfigCalls[0].value, "low");
+
+  // 5. Per-tab inlineThreadSessionId continuity + isInlineOnly filtering + selection:openInSidebar promotion
+  const runInlineAsk = (port, payload) =>
+    new Promise((resolve) => {
+      const handler = (m) => {
+        if (m.type === "done" || m.type === "error") resolve(m);
+      };
+      port.onMessage(handler);
+      port.postMessage({ type: "ask", ...payload });
+    });
+
+  const inlinePort1 = env.connectInlineAskPort(101);
+  const inl1 = await runInlineAsk(inlinePort1, {
+    requestId: "inl-1",
+    selectionText: "Quote 1",
+    question: "Explain quote 1",
+    pageUrl: "https://docs.example.test/guide",
+    pageTitle: "Docs Page",
+  });
+  assert.equal(inl1.type, "done", JSON.stringify(inl1));
+  assert.ok(inl1.inlineThreadSessionId && inl1.sessionId === inl1.inlineThreadSessionId);
+
+  const inlinePort2 = env.connectInlineAskPort(101);
+  const inl2 = await runInlineAsk(inlinePort2, {
+    requestId: "inl-2",
+    selectionText: "Quote 2",
+    question: "Follow-up on quote 2",
+    pageUrl: "https://docs.example.test/guide",
+    pageTitle: "Docs Page",
+  });
+  assert.equal(inl2.type, "done", JSON.stringify(inl2));
+  assert.equal(inl2.sessionId, inl1.sessionId, "Consecutive highlights on same tab/origin must reuse ONE inlineThreadSessionId");
+
+  // Inline-only session MUST be hidden from Threads drawer (isInlineOnly: true)
+  const initBeforePromote = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 101 });
+  assert.equal(
+    initBeforePromote.sessions.some((s) => s.sessionId === inl1.sessionId),
+    false,
+    "isInlineOnly sessions must NOT spam the Side Panel Threads drawer before promotion",
+  );
+
+  // Promoting via selection:openInSidebar flips isInlineOnly=false, makes visible, and queues Liquid UI prompt reload on next Side Panel turn (race-free #7!)
+  const promoteRes = await env.sendRuntimeMessage({ type: "selection:openInSidebar", sessionId: inl1.sessionId }, { tab: { id: 101 } });
+  assert.equal(promoteRes.ok, true);
+  const initAfterPromote = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 101 });
+  assert.equal(
+    initAfterPromote.sessions.some((s) => s.sessionId === inl1.sessionId),
+    true,
+    "Promoted inline session must appear in Side Panel Threads drawer",
+  );
+  const sendPromoted = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      tabId: 101,
+      sessionId: inl1.sessionId,
+      userText: "Now continue in sidebar with interactive view",
+      includeActiveTab: false,
+    },
+  });
+  assert.equal(sendPromoted.ok, true);
+  const acpLogPostPromote = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
+  assert.ok(
+    acpLogPostPromote.loadCalls.some((c) => c.sid === inl1.sessionId && c.hasLiquidPrompt === true),
+    "Promoted session's next Side Panel turn must reload session with Side Panel Liquid UI system prompt attached",
+  );
+
+  // Force new inline thread starts a fresh session
+  const inlinePort3 = env.connectInlineAskPort(101);
+  const inl3 = await runInlineAsk(inlinePort3, {
+    requestId: "inl-3",
+    selectionText: "Fresh quote",
+    question: "Start fresh",
+    pageUrl: "https://docs.example.test/guide",
+    pageTitle: "Docs Page",
+    forceNewInlineThread: true,
+  });
+  assert.equal(inl3.type, "done", JSON.stringify(inl3));
+  assert.notEqual(inl3.sessionId, inl1.sessionId, "forceNewInlineThread must start a fresh inline thread");
+
+  // 6. allFrames: true + Open Shadow DOM + PDF.js + ARIA-noise exclusion inside REAL extractReadableTabContext func
+  const prevExecutedLen = env.executedScripts.length;
+  await env.sendRuntimeMessage({ type: "sidepanel:previewPageContext", tabId: 101 });
+  const previewExec = env.executedScripts.slice(prevExecutedLen).find((e) => typeof e.func === "function");
+  assert.ok(previewExec, "previewPageContext must run scripting.executeScript");
+
+  // Execute the REAL injected frame-extractor function in a VM containing Shadow DOM, [aria-live] noise, AND PDFViewerApplication!
+  const makeExtractNode = ({ tag = "DIV", text = "", attrs = {}, children = [], shadowChildren = null } = {}) => {
+    const attrMap = new Map(Object.entries(attrs));
+    const n = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      children: [],
+      childNodes: [],
+      shadowRoot: null,
+      getAttribute: (k) => (attrMap.has(k) ? attrMap.get(k) : null),
+      hasAttribute: (k) => attrMap.has(k),
+      matches: (sel) => {
+        if (sel.includes("[aria-live]") && attrMap.has("aria-live")) return true;
+        if (sel.includes('role="status"') && attrMap.get("role") === "status") return true;
+        return false;
+      },
+      querySelectorAll: () => [],
+    };
+    if (text) n.childNodes.push({ nodeType: 3, nodeValue: text, textContent: text });
+    for (const c of children) {
+      n.children.push(c);
+      n.childNodes.push(c);
+    }
+    if (shadowChildren) {
+      n.shadowRoot = {
+        nodeType: 11,
+        children: shadowChildren,
+        childNodes: shadowChildren,
+      };
+    }
+    return n;
+  };
+  const liveNoise = makeExtractNode({ tag: "DIV", attrs: { "aria-live": "polite" }, text: "Collaborator Bob is typing..." });
+  const shadowHost = makeExtractNode({
+    tag: "CUSTOM-ARTICLE",
+    children: [makeExtractNode({ tag: "SPAN", text: "UNSLOTTED_HIDDEN_LIGHT_DOM_TEXT" })],
+    shadowChildren: [makeExtractNode({ tag: "P", text: "Visible open Shadow DOM paragraph content." })],
+  });
+  const docBody = makeExtractNode({ tag: "BODY", children: [liveNoise, shadowHost] });
+  const makeExtractorVm = (extraGlobals = {}) => {
+    const ctx = vm.createContext({
+      Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+      window: null,
+      location: { href: "https://docs.example.test/page" },
+      document: {
+        title: "Shadow & PDF Doc",
+        body: docBody,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      },
+      getComputedStyle: () => ({ display: "block", visibility: "visible" }),
+      getSelection: () => ({ toString: () => "" }),
+      ...extraGlobals,
+    });
+    ctx.window = ctx;
+    return ctx;
+  };
+  // Case A: Standard Web Component page with open Shadow DOM + unslotted light DOM + [aria-live] noise
+  const extractedShadow = await vm.runInContext(`(${previewExec.func.toString()})(8000)`, makeExtractorVm());
+  assert.match(extractedShadow.text, /Visible open Shadow DOM paragraph content\./, "Extractor must walk open shadowRoot");
+  assert.doesNotMatch(extractedShadow.text, /UNSLOTTED_HIDDEN_LIGHT_DOM_TEXT/, "Unslotted light DOM under shadowHost must NOT leak (#10)");
+  assert.doesNotMatch(extractedShadow.text, /Collaborator Bob is typing/, "Extractor must exclude [aria-live] transient noise");
+
+  // Case B: Open-source PDF.js viewer page (extracts current page ±1 cleanly)
+  const extractedPdf = await vm.runInContext(
+    `(${previewExec.func.toString()})(8000)`,
+    makeExtractorVm({
+      location: { href: "https://docs.example.test/paper.pdf" },
+      PDFViewerApplication: {
+        page: 2,
+        pdfDocument: {
+          numPages: 3,
+          async getPage(num) {
+            return {
+              async getTextContent() {
+                return { items: [{ str: `PDF page ${num} theorem statement.` }] };
+              },
+            };
+          },
+        },
+      },
+    }),
+  );
+  assert.match(extractedPdf.text, /PDF page 1 theorem statement\./);
+  assert.match(extractedPdf.text, /PDF page 2 theorem statement\./, "Extractor must read open-source PDF.js current page");
+  assert.match(extractedPdf.text, /PDF page 3 theorem statement\./);
+
+  // 7. Bridge RPC captureVisibleTab policy enforcement & tabs.onReplaced forwarding over Unix socket
+  const capOk = await extClient.captureVisibleTab(101, { format: "jpeg", quality: 75 });
+  assert.equal(capOk.ok, true);
+  assert.ok(capOk.base64 && capOk.dataUrl);
+
+  // Blocked host must be rejected with -32021
+  env.tabs.get(102).active = true;
+  env.tabs.get(101).active = false;
+  await assert.rejects(() => extClient.captureVisibleTab(102, { format: "jpeg" }), /blocked|Site Access/i);
+
+  // tabs.onReplaced emits tabReplaced notification to ExtensionSocketClient & updates resolveTabId
+  const replacedEvents = [];
+  extClient.on("tabReplaced", (ev) => replacedEvents.push(ev));
+  env.tabs.set(205, { id: 205, windowId: 1, index: 0, active: true, groupId: -1, title: "Prerendered", url: "https://docs.example.test/next", status: "complete" });
+  env.tabsOnReplaced.emit(205, 101);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(replacedEvents.some((e) => e.oldTabId === 101 && e.newTabId === 205), "tabs.onReplaced must emit tabReplaced over bridge socket");
+  assert.equal(extClient.resolveTabId(101), 205);
+
+  // 8. deleteSession cleans up sharded agChromeSession:<id> key
+  const delRes = await env.sendRuntimeMessage({ type: "sidepanel:deleteSession", sessionId: "sess-legacy-1" });
+  assert.equal(delRes.ok, true);
+  const lsAfterDel = env.getLocalStorage();
+  assert.equal(lsAfterDel["agChromeSession:sess-legacy-1"], undefined, "deleteSession must remove sharded per-session key");
+});
+
+test("v7 Liquid UI 2.0 & Side Panel Lifecycle: !isStreaming-Only JSON Repair, guided_steps, Synesthetic Simulator, Interactive Diagram, Selection Consume-on-Send, Session Brief Sync & loadSession Retry", async () => {
+  const luiJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.js"), "utf8");
+  const luiCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.css"), "utf8");
+  const spJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.js"), "utf8");
+  const spCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.css"), "utf8");
+  const selPopupJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "selection-popup.js"), "utf8");
+
+  // 1. Strict MV3 CSP & Borderless Minimalism static checks (strip comments before scanning code)
+  const stripJsComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/[^\n]*/g, "$1");
+  for (const [name, src] of [
+    ["liquid-ui.js", luiJs],
+    ["selection-popup.js", selPopupJs],
+  ]) {
+    const codeOnly = stripJsComments(src);
+    assert.equal(/\beval\s*\(/.test(codeOnly), false, `${name} must contain ZERO eval()`);
+    assert.equal(/\bnew\s+Function\b/.test(codeOnly), false, `${name} must contain ZERO new Function`);
+    assert.equal(/\.(?:innerHTML|outerHTML)\s*=|insertAdjacentHTML\s*\(/.test(codeOnly), false, `${name} must contain ZERO .innerHTML/.outerHTML/insertAdjacentHTML`);
+  }
+  for (const [name, css] of [
+    ["liquid-ui.css", luiCss],
+    ["sidepanel.css", spCss],
+  ]) {
+    assert.equal(/\bborder:\s*[1-9]\d*(?:\.\d+)?px\s+solid/i.test(css), false, `${name} must retain ZERO 1px solid box borders`);
+    assert.equal(/0\s+0\s+0\s+(?:0?\.\d+|[1-9](?:\.\d+)?)px/.test(css), false, `${name} must retain ZERO 0 0 0 Npx outline rings`);
+  }
+
+  // Minimal DOM VM harness for Liquid UI 2.0 interactive tests
+  class MockText {
+    constructor(v) {
+      this.nodeType = 3;
+      this.nodeValue = String(v ?? "");
+      this.parentNode = null;
+    }
+    get textContent() {
+      return this.nodeValue;
+    }
+  }
+  class MockNode {
+    constructor(tag) {
+      this.nodeType = 1;
+      this.tagName = String(tag || "DIV").toUpperCase();
+      this.children = [];
+      this.childNodes = [];
+      this.parentNode = null;
+      this.style = { setProperty: (k, v) => { this[k] = v; } };
+      this.dataset = {};
+      this.attributes = {};
+      this.listeners = new Map();
+      this.disabled = false;
+      this.value = "";
+      this.tabIndex = -1;
+      const cls = new Set();
+      this._cls = cls;
+      this.classList = {
+        add: (...xs) => xs.forEach((x) => cls.add(x)),
+        remove: (...xs) => xs.forEach((x) => cls.delete(x)),
+        toggle: (x, f) => {
+          const on = f === undefined ? !cls.has(x) : Boolean(f);
+          if (on) cls.add(x);
+          else cls.delete(x);
+          return on;
+        },
+        contains: (x) => cls.has(x),
+      };
+    }
+    get className() {
+      return [...this._cls].join(" ");
+    }
+    set className(v) {
+      this._cls.clear();
+      String(v || "").split(/\s+/).filter(Boolean).forEach((x) => this._cls.add(x));
+    }
+    get firstChild() {
+      return this.childNodes[0] || null;
+    }
+    get textContent() {
+      return this.childNodes.map((c) => c.textContent || "").join("");
+    }
+    set textContent(v) {
+      this.children = [];
+      this.childNodes = v === "" || v == null ? [] : [new MockText(v)];
+    }
+    set innerHTML(_v) {
+      throw new TypeError("innerHTML forbidden under MV3 CSP");
+    }
+    appendChild(c) {
+      if (!c) return c;
+      c.parentNode = this;
+      this.childNodes.push(c);
+      if (c.nodeType === 1) this.children.push(c);
+      return c;
+    }
+    removeChild(c) {
+      this.childNodes = this.childNodes.filter((x) => x !== c);
+      this.children = this.children.filter((x) => x !== c);
+      c.parentNode = null;
+      return c;
+    }
+    setAttribute(k, v) {
+      this.attributes[k] = String(v);
+      if (k === "class") this.className = String(v);
+      if (k === "tabindex") this.tabIndex = Number(v);
+    }
+    getAttribute(k) {
+      if (k === "class") return this.className;
+      return this.attributes[k] ?? null;
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    dispatchEvent(evOrType) {
+      const ev = typeof evOrType === "string" ? { type: evOrType } : { ...evOrType };
+      ev.target = ev.target || this;
+      ev.preventDefault = ev.preventDefault || (() => {});
+      ev.stopPropagation = ev.stopPropagation || (() => {});
+      for (const fn of [...(this.listeners.get(ev.type) || [])]) fn(ev);
+      return true;
+    }
+    click() {
+      if (this.disabled) return;
+      this.dispatchEvent("click");
+    }
+    focus() {}
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    }
+    querySelectorAll(sel) {
+      const parts = sel.split(",").map((s) => s.trim());
+      const matchSingle = (node, p) => {
+        if (p.includes(" ")) {
+          const chain = p.split(/\s+/);
+          if (!matchSingle(node, chain[chain.length - 1])) return false;
+          let cur = node.parentNode;
+          for (let i = chain.length - 2; i >= 0; i--) {
+            while (cur && !matchSingle(cur, chain[i])) cur = cur.parentNode;
+            if (!cur) return false;
+            cur = cur.parentNode;
+          }
+          return true;
+        }
+        const tagMatch = /^[a-z0-9-]+/i.exec(p);
+        if (tagMatch && node.tagName !== tagMatch[0].toUpperCase()) return false;
+        const classes = [...p.matchAll(/\.([a-zA-Z0-9_-]+)/g)].map((m) => m[1]);
+        if (classes.some((c) => !node.classList.contains(c))) return false;
+        const attrs = [...p.matchAll(/\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]/g)];
+        for (const [, k, v] of attrs) {
+          const actual = node.getAttribute(k);
+          if (v === undefined ? actual == null : actual !== v) return false;
+        }
+        return true;
+      };
+      const out = [];
+      const walk = (n) => {
+        for (const ch of n.children || []) {
+          if (parts.some((p) => matchSingle(ch, p))) out.push(ch);
+          walk(ch);
+        }
+      };
+      walk(this);
+      return out;
+    }
+  }
+
+  const luiCtx = vm.createContext({
+    document: {
+      createElement: (tag) => new MockNode(tag),
+      createElementNS: (_ns, tag) => new MockNode(tag),
+      createTextNode: (t) => new MockText(t),
+    },
+    setTimeout: (fn, ms) => {
+      const t = setTimeout(fn, ms);
+      t.unref?.();
+      return t;
+    },
+    clearTimeout,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    JSON,
+    Map,
+    Set,
+    Promise,
+    Error,
+    RegExp,
+  });
+  luiCtx.window = luiCtx;
+  vm.runInContext(luiJs, luiCtx, { filename: "extension/liquid-ui.js" });
+  const api = luiCtx.AntigravityLiquidUI;
+
+  // 2. !isStreaming-only JSON repair (`parseLiquidUiSpec`)
+  const messyJson = `Here is the spec:\n{\n  // trailing comment\n  "type": "metrics",\n  "title": "Docs https://example.test/api",\n  /* block comment */\n  "items": [{"label": "Speed", "value": "12ms",},]\n`; // missing closing `}`!
+  const streamingParse = api.parseLiquidUiSpec(messyJson, { allowRepair: false });
+  assert.equal(streamingParse.ok, false, "While streaming (allowRepair: false), malformed JSON must NOT be repaired");
+
+  const finalParse = api.parseLiquidUiSpec(messyJson, { allowRepair: true });
+  assert.equal(finalParse.ok, true, "After turn ends (allowRepair: true), bounded repair must recover comments, trailing commas, and 1 missing closer");
+  assert.equal(finalParse.repaired, true);
+  assert.equal(finalParse.spec.title, "Docs https://example.test/api", "Repair must preserve // inside quoted URLs");
+
+  // Too many missing closers (>2) or unterminated string must stay rejected safely
+  assert.equal(api.parseLiquidUiSpec('{"a":{"b":{"c":1', { allowRepair: true }).ok, false);
+  assert.equal(api.parseLiquidUiSpec('{"a":"unterminated', { allowRepair: true }).ok, false);
+
+  // Confirm sidepanel.js passes `{ allowRepair: !isStreaming }` to Liquid UI
+  assert.match(spJs, /allowRepair:\s*!isStreaming/, "sidepanel.js must gate JSON repair strictly on !isStreaming");
+
+  // 3. guided_steps interactive widget (progression, stepper pills, hint toggle, code copy, verify follow-up, keyboard nav, done + restart, nested widget)
+  const followUps = [];
+  const copied = [];
+  const guidedCard = api.renderWidget(
+    {
+      type: "guided_steps",
+      title: "Deploy Service Checklist",
+      subtitle: "Follow one focused step at a time",
+      steps: [
+        {
+          title: "Verify build artifacts",
+          body: "Confirm all bundles exist before publishing.",
+          code: "npm run build",
+          codeLang: "bash",
+          hint: "Check dist/ manifest hashes.",
+          verifyPrompt: "Check my build output on step 1",
+        },
+        {
+          title: "Inspect canary KPI",
+          body: "Review latency before full rollout.",
+          widget: { type: "metrics", items: [{ label: "p95", value: "18 ms" }] },
+        },
+        {
+          title: "Promote release",
+          body: "Shift 100% traffic to the new revision.",
+        },
+      ],
+    },
+    {
+      onFollowUp: (p) => followUps.push(p),
+      onCopy: (txt) => copied.push(txt),
+    },
+  );
+  assert.match(guidedCard.querySelector(".lui-title").textContent, /Deploy Service Checklist/);
+  assert.match(guidedCard.querySelector(".lui-progress-meta").textContent, /Step 1 of 3/);
+  assert.equal(guidedCard.querySelectorAll(".lui-step-pill").length, 3);
+
+  // Copy code button
+  guidedCard.querySelector(".lui-guided-copy-btn").click();
+  assert.deepEqual(copied, ["npm run build"]);
+
+  // Toggle hint open & closed
+  assert.equal(guidedCard.querySelector(".lui-guided-hint-box"), null);
+  guidedCard.querySelector(".lui-guided-hint-btn").click();
+  assert.equal(guidedCard.querySelector(".lui-guided-hint-box").textContent, "Check dist/ manifest hashes.");
+
+  // Check my progress button triggers onFollowUp with step.verifyPrompt
+  guidedCard.querySelector(".lui-guided-verify-btn").click();
+  assert.deepEqual(followUps, ["Check my build output on step 1"]);
+
+  // Next step advances to step 2 & renders nested metrics widget
+  guidedCard.querySelector(".lui-guided-next-btn").click();
+  assert.match(guidedCard.querySelector(".lui-progress-meta").textContent, /Step 2 of 3/);
+  assert.ok(guidedCard.querySelector(".lui-guided-nested .lui-metric-cell"), "guided_steps must render nested step.widget");
+
+  // Keyboard navigation ArrowRight -> Step 3, ArrowLeft -> Step 2, ignoring INPUT targets
+  guidedCard.dispatchEvent({ type: "keydown", key: "ArrowRight", target: guidedCard });
+  assert.match(guidedCard.querySelector(".lui-progress-meta").textContent, /Step 3 of 3/);
+  guidedCard.dispatchEvent({ type: "keydown", key: "ArrowLeft", target: { tagName: "INPUT" } });
+  assert.match(guidedCard.querySelector(".lui-progress-meta").textContent, /Step 3 of 3/, "Keydown inside INPUT must not hijack typing");
+
+  // Mark done -> Completed + banner + Restart
+  const doneBtn = guidedCard.querySelector(".lui-guided-next-btn");
+  assert.match(doneBtn.textContent, /Mark done/);
+  doneBtn.click();
+  assert.match(guidedCard.querySelector(".lui-guided-next-btn").textContent, /Completed/);
+  assert.ok(guidedCard.querySelector(".lui-guided-done-banner"));
+  guidedCard.querySelector(".lui-guided-done-banner button").click();
+  assert.match(guidedCard.querySelector(".lui-progress-meta").textContent, /Step 1 of 3/);
+
+  // 4. Synesthetic simulator (#205): linked formula chips, live substituted values, presets, baseline ghost curve & multi-curve plot
+  const synSim = api.renderWidget({
+    type: "simulator",
+    title: "Linear Cost Model",
+    formulaDisplay: "y = m * x + b",
+    inputs: [
+      { id: "m", label: "Rate", description: "Cost per unit", min: 1, max: 10, step: 1, value: 2, unit: "$" },
+      { id: "b", label: "Fixed", description: "Base fee", min: 0, max: 50, step: 5, value: 10, unit: "$" },
+    ],
+    outputs: [{ id: "at10", label: "At 10 units", formula: "m * 10 + b", decimals: 0 }],
+    presets: [
+      { label: "Baseline", values: { m: 2, b: 10 } },
+      { label: "Enterprise", values: { m: 6, b: 30 } },
+    ],
+    plot: {
+      kind: "line",
+      xVar: "x",
+      xMin: 0,
+      xMax: 10,
+      steps: 10,
+      series: [
+        { name: "Total", formula: "m * x + b" },
+        { name: "Fixed", formula: "b" },
+      ],
+    },
+  });
+  const varChips = synSim.querySelectorAll(".lui-var-chip");
+  assert.ok(varChips.length >= 2, "Synesthetic simulator must render interactive linked formula chips");
+  assert.ok(synSim.querySelector(".lui-formula-live"), "Synesthetic simulator must render live substituted equation line");
+  const presetBtns = synSim.querySelectorAll(".lui-preset-btn");
+  assert.equal(presetBtns.length, 2);
+  // Click Enterprise preset -> updates output & renders baseline dashed ghost curve!
+  presetBtns[1].click();
+  assert.equal(synSim.querySelector(".lui-sim-output-value").textContent, "90");
+  const svgPaths = synSim.querySelectorAll("path");
+  assert.ok(
+    svgPaths.some((p) => p.getAttribute("stroke-dasharray") === "4 3"),
+    "Modified simulator must draw subtle dashed baseline ghost curve",
+  );
+
+  // 5. Interactive concept/process diagram (#205): DAG layout, cycle safety, causal trace & inspector follow-up
+  const diagFollowUps = [];
+  const diagCard = api.renderWidget(
+    {
+      type: "diagram",
+      title: "Request Lifecycle",
+      direction: "lr",
+      nodes: [
+        { id: "client", label: "Client", sublabel: "Browser", detail: "Initiates HTTPS request", group: 0 },
+        { id: "edge", label: "Edge Proxy", detail: "Terminates TLS & checks cache", group: 1 },
+        { id: "origin", label: "Origin API", detail: "Executes query", group: 2 },
+        { id: "isolated", label: "Cron Worker", detail: "Background job", group: 3 },
+      ],
+      edges: [
+        { from: "client", to: "edge", label: "HTTPS" },
+        { from: "edge", to: "origin", label: "miss" },
+        { from: "origin", to: "edge", label: "revalidate" }, // cycle safety check!
+      ],
+    },
+    { onFollowUp: (p) => diagFollowUps.push(p) },
+  );
+  const diagNodes = diagCard.querySelectorAll(".lui-diagram-node");
+  assert.equal(diagNodes.length, 4);
+  const edgeNodeBefore = diagNodes.find((n) => n.getAttribute("data-node-id") === "edge");
+  // Click "edge" node -> illuminates connected path (client, edge, origin), dims unrelated "isolated" node, populates inspector, AND preserves SVG DOM identity (#11)!
+  edgeNodeBefore.dispatchEvent("click");
+  const edgeNodeAfter = diagCard.querySelectorAll(".lui-diagram-node").find((n) => n.getAttribute("data-node-id") === "edge");
+  assert.equal(edgeNodeAfter, edgeNodeBefore, "renderDiagram must mutate attributes in place without destroying SVG nodes on click (#11)");
+  const isolatedAfter = diagCard.querySelectorAll(".lui-diagram-node").find((n) => n.getAttribute("data-node-id") === "isolated");
+  assert.ok(isolatedAfter.classList.contains("is-dimmed"), "Disconnected diagram node must dim on causal trace");
+  assert.match(diagCard.querySelector(".lui-diagram-inspector").textContent, /Terminates TLS/);
+  diagCard.querySelector(".lui-diagram-ask-btn").click();
+  assert.equal(diagFollowUps.length, 1);
+  assert.match(diagFollowUps[0], /Edge Proxy/);
+  assert.equal(guidedCard.querySelector(".lui-guided-stepper")?.getAttribute("role"), "group", "guided_steps stepper must use role='group' (#11)");
+
+  // 6. Side Panel source-level contract checks for selection consume-on-send, sessionBrief sync, and loadSession retry
+  assert.match(spJs, /sidepanel:selectionChanged[\s\S]*?clearedByInline[\s\S]*?state\.liveSelection\s*=\s*""/, "sidepanel.js must clear state.liveSelection on empty/clearedByInline selectionChanged");
+  assert.match(spJs, /sidepanel:sessionBriefUpdated/, "sidepanel.js must listen for sidepanel:sessionBriefUpdated");
+  assert.match(spJs, /sidepanel:setSessionBrief/, "sidepanel.js must persist Pinned thread note via sidepanel:setSessionBrief");
+  assert.match(spJs, /error-bubble-actionable[\s\S]*?error-retry-btn/, "loadChromeSessionIntoView must render actionable Retry recovery UI");
+  assert.match(selPopupJs, /inlineThreadSessionId/, "selection-popup.js must track per-tab inlineThreadSessionId");
+  assert.match(selPopupJs, /Run in Side Panel/, "selection-popup.js must expose Run in Side Panel escalation");
 });
 
 

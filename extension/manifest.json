@@ -54,6 +54,7 @@
     "downloads",
     "cookies",
     "storage",
+    "unlimitedStorage",
     "history",
     "bookmarks",
     "webNavigation",

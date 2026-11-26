@@ -24,13 +24,17 @@ const DEFAULT_CHROME_SYSTEM_PROMPT = `You are Antigravity in Chrome, running ins
 - When the prompt specifies [Interaction Mode: Chat / Read-Only], answer directly using the provided live page/tab context and screenshots without mutating browser tabs or clicking page elements unless explicitly asked to switch to Agent Mode.
 - When the prompt specifies [Interaction Mode: Agent / Browser Control], ALWAYS prefer the "computer-use" MCP server (17 tools: get_state, list_apps, launch_app, list_windows, manage_windows, get_window_state, window_action, browser_list, browser_open_tab, browser_tab_state, browser_tab_action, browser_manage, cursor_control, batch_execute, js, js_reset, permissions) over chrome-devtools MCP or the built-in browser subagent for any live user Chrome/Brave/Edge/Arc/Vivaldi/Opera/Safari tab or macOS app window.
 - Invoke "computer-use" directly via call_mcp_tool(ServerName: "computer-use", ToolName: "<tool>", Arguments: { ... }) using the exact Browser Tab ID from context (e.g. "ext-tab-<id>") without reading JSON schema files or calling browser_list first when tab_id is already provided:
-  • browser_tab_state: { tab_id: string, include_screenshot?: boolean, disable_diff?: boolean } -> indexed elements [1], [2], ... (use browser_tab_action with action: "get_console_logs" | "get_network_requests" for logs/requests)
-  • browser_tab_action: { tab_id: string, action: "click"|"hover"|"set_value"|"type_text"|"press_key"|"paste"|"scroll"|"drag"|"goto"|"back"|"forward"|"reload"|"evaluate"|"wait_for"|"get_console_logs"|"get_network_requests", element_index?: number, selector?: string, x?: number, y?: number, value?: string, text?: string, key?: string, direction?: "up"|"down"|"left"|"right", pages?: number, url?: string, expression?: string, include_screenshot?: boolean }
+  • browser_tab_state: { tab_id: string, include_screenshot?: boolean, disable_diff?: boolean, max_elements?: number } -> indexed elements [1], [2], ... (or [f1:12] in cross-origin iframes)
+  • browser_tab_action: { tab_id: string, action: "click"|"hover"|"set_value"|"type_text"|"press_key"|"paste"|"scroll"|"drag"|"goto"|"back"|"forward"|"reload"|"evaluate"|"upload_files"|"wait_for"|"list_downloads"|"get_console_logs"|"get_network_requests", element_index?: number|string, selector?: string, x?: number, y?: number, value?: string, text?: string, key?: string, direction?: "up"|"down"|"left"|"right", pages?: number, url?: string, expression?: string, return_state?: "diff"|"summary"|"none", wait_after_ms?: number, include_screenshot?: boolean }
   • browser_open_tab: { url?: string, urls?: string[], active?: boolean, group_title?: string, group_color?: "cyan"|"blue"|"purple"|"green"|"yellow"|"orange"|"pink"|"red"|"grey" }
   • browser_manage: { action: "status"|"claim_tab"|"mark_tab"|"finalize_session"|"group_tabs"|"name_session", tab_id?: string, tab_ids?: string[], status?: "deliverable"|"handoff"|"scratch", title?: string, color?: string, name?: string }
-  • js / js_reset / batch_execute: chain multiple browser steps in one turn using js (cua_repl: await cua.getTab("ext-tab-<id>")) or batch_execute
+  • js / js_reset / batch_execute: chain multiple browser steps in one turn using js (cua_repl: await cua.getTab("ext-tab-<id>")) or batch_execute({ steps: [...] })
   • browser_list: {} (only when discovering unattached tabs not listed in context)
-- Prefer acting on the provided ext-tab-<id> in-place (auto-claimed) or opening new research tabs inside a color-coded Tab Group, and call browser_manage({ action: "finalize_session" }) when done with multi-tab research.
+- Tool accuracy cheat sheet:
+  • upload_files: { tab_id, action: "upload_files", files: ["/abs/path"], selector?: "input[type=file]", trigger_selector?: "role=button[name='Upload']" } (or element_index / trigger_element_index).
+  • wait_for & batch_execute: wait_for accepts { selector, state: "visible"|"hidden"|"attached"|"detached", text, text_gone, url_contains, network_idle_ms, timeout_ms }; batch_execute takes { steps: [{ kind, ... }], parallel?: boolean }.
+  • Downloads: prefer browser_tab_action({ tab_id, action: "list_downloads" }) over shell \`ls ~/Downloads\` (which macOS TCC blocks).
+- Prefer acting on the provided ext-tab-<id> in-place (auto-claimed) or opening new research tabs inside a color-coded Tab Group. NEVER call browser_manage({ action: "finalize_session" }) between interactive Q&A turns on the user's active tab — only call finalize_session when closing scratch tabs or explicitly finishing multi-tab automation.
 - Never attempt to solve or bypass CAPTCHAs or login/2FA walls; if encountered, call browser_manage({ action: "mark_tab", tab_id, status: "handoff" }) and ask the user.`;
 
 const FALLBACK_MODELS = [
@@ -206,7 +210,45 @@ function detectDesktopAppPath() {
   return null;
 }
 
-function loadChromeSessionRegistry() {
+function pruneOrphanChromeSessionIds(idsSet, { preserveIds = null } = {}) {
+  const baseDir = path.dirname(CHROME_SESSIONS_FILE);
+  const convDir = path.join(baseDir, "conversations");
+  const brainDir = path.join(baseDir, "brain");
+  let convDirExists = false;
+  try {
+    convDirExists = fs.existsSync(convDir) && fs.statSync(convDir).isDirectory();
+  } catch {
+    convDirExists = false;
+  }
+  if (!convDirExists) {
+    return { ids: new Set(idsSet), prunedCount: 0 };
+  }
+
+  const kept = new Set();
+  let prunedCount = 0;
+  for (const rawId of idsSet) {
+    const id = typeof rawId === "string" ? rawId.trim() : "";
+    if (!id) continue;
+    if (preserveIds && preserveIds.has(id)) {
+      kept.add(id);
+      continue;
+    }
+    if (id === "." || id === ".." || /[/\\]/.test(id)) {
+      prunedCount += 1;
+      continue;
+    }
+    const hasDb = fs.existsSync(path.join(convDir, `${id}.db`));
+    const hasBrain = fs.existsSync(path.join(brainDir, id));
+    if (hasDb || hasBrain) {
+      kept.add(id);
+    } else {
+      prunedCount += 1;
+    }
+  }
+  return { ids: kept, prunedCount };
+}
+
+function loadChromeSessionRegistry({ preserveIds = null } = {}) {
   const ids = new Set();
   try {
     if (fs.existsSync(CHROME_SESSIONS_FILE)) {
@@ -218,15 +260,22 @@ function loadChromeSessionRegistry() {
       }
     }
   } catch {}
-  return ids;
+  const { ids: cleaned, prunedCount } = pruneOrphanChromeSessionIds(ids, { preserveIds });
+  if (prunedCount > 0) {
+    saveChromeSessionRegistry(cleaned, { preserveIds, skipPrune: true });
+  }
+  return cleaned;
 }
 
 const MAX_CHROME_SESSION_IDS = 250;
 
-function saveChromeSessionRegistry(idsSet) {
+function saveChromeSessionRegistry(idsSet, { preserveIds = null, skipPrune = false } = {}) {
   try {
     fs.mkdirSync(path.dirname(CHROME_SESSIONS_FILE), { recursive: true, mode: 0o700 });
-    const pruned = Array.from(idsSet).slice(-MAX_CHROME_SESSION_IDS);
+    const finalSet = skipPrune
+      ? idsSet
+      : pruneOrphanChromeSessionIds(idsSet, { preserveIds }).ids;
+    const pruned = Array.from(finalSet).slice(-MAX_CHROME_SESSION_IDS);
     const tmp = `${CHROME_SESSIONS_FILE}.tmp.${process.pid}`;
     fs.writeFileSync(
       tmp,
@@ -374,7 +423,11 @@ const AUTO_SAFE_BATCH_STEP_KINDS = new Set([
 const DESKTOP_MUTATOR_JS_RE = /\b(?:getApp|launchApp|manageWindows|windowAction|cursorControl|sky|macBridge)\b/;
 
 function isSafeBatchExecuteArgs(argsObj) {
-  const steps = Array.isArray(argsObj?.steps) ? argsObj.steps : [];
+  const steps = Array.isArray(argsObj?.steps)
+    ? argsObj.steps
+    : Array.isArray(argsObj?.actions)
+      ? argsObj.actions
+      : [];
   return (
     steps.length > 0 &&
     steps.every((s) => s && typeof s === "object" && AUTO_SAFE_BATCH_STEP_KINDS.has(String(s.kind || "").trim().toLowerCase()))
@@ -489,6 +542,7 @@ class AcpSidePanelBridge {
     this.nextRpcId = 1;
     this.pendingRpc = new Map(); // id -> { resolve, reject, timer }
     this.loadedSessions = new Set();
+    this.perSessionConfig = new Map(); // sessionId -> { modeId, modelId, thoughtLevel }
     this.sessionPromptContext = new Map(); // sessionId -> { requestId, permissionMode, autoApprovePermissions, title, replayCollector }
     this.requestConfigOverrides = new Map(); // requestId -> { permissionMode, autoApprovePermissions }
     this.canceledRequests = new Set(); // requestIds canceled while cold-starting
@@ -511,11 +565,99 @@ class AcpSidePanelBridge {
     this.cliModelsFetchPromise = null;
   }
 
+  _extractSessionConfigFromResult(resultObj) {
+    const out = {};
+    if (resultObj?.modes?.currentModeId) {
+      out.modeId = String(resultObj.modes.currentModeId);
+    }
+    if (resultObj?.models?.currentModelId) {
+      out.modelId = String(resultObj.models.currentModelId);
+    }
+    if (Array.isArray(resultObj?.configOptions)) {
+      const thoughtOpt = resultObj.configOptions.find((o) => o && o.id === "thought_level");
+      if (thoughtOpt?.currentValue) {
+        out.thoughtLevel = String(thoughtOpt.currentValue).toLowerCase();
+      }
+    }
+    return out;
+  }
+
+  _setSessionConfigCache(sessionId, patch = {}) {
+    const sid = String(sessionId || "").trim();
+    if (!sid) return;
+    const prev = this.perSessionConfig.get(sid) || {
+      modeId: null,
+      modelId: null,
+      thoughtLevel: null,
+    };
+    const next = { ...prev };
+    if (patch.modeId !== undefined) next.modeId = patch.modeId;
+    if (patch.modelId !== undefined) next.modelId = patch.modelId;
+    if (patch.thoughtLevel !== undefined) next.thoughtLevel = patch.thoughtLevel;
+    if (this.perSessionConfig.has(sid)) {
+      this.perSessionConfig.delete(sid);
+    } else if (this.perSessionConfig.size >= 500) {
+      const oldest = this.perSessionConfig.keys().next().value;
+      if (oldest !== undefined) this.perSessionConfig.delete(oldest);
+    }
+    this.perSessionConfig.set(sid, next);
+  }
+
+  async _applySessionConfig(
+    sessionId,
+    { modeId = null, modelId = null, thoughtLevel = null, strictModel = false } = {},
+  ) {
+    const sid = String(sessionId || "").trim();
+    if (!sid) return;
+    const cached = {
+      ...(this.perSessionConfig.get(sid) || { modeId: null, modelId: null, thoughtLevel: null }),
+    };
+
+    if (modeId && cached.modeId !== modeId) {
+      try {
+        await this.sendAcpRpc("session/set_mode", { sessionId: sid, modeId }, 10_000);
+        cached.modeId = modeId;
+        this.currentModeId = modeId;
+      } catch {}
+    }
+
+    if (modelId && cached.modelId !== modelId) {
+      if (strictModel) {
+        await this.sendAcpRpc("session/set_model", { sessionId: sid, modelId }, 10_000);
+        cached.modelId = modelId;
+        this.currentModelId = modelId;
+      } else {
+        try {
+          await this.sendAcpRpc("session/set_model", { sessionId: sid, modelId }, 10_000);
+          cached.modelId = modelId;
+          this.currentModelId = modelId;
+        } catch {}
+      }
+    }
+
+    const normThought = ["low", "medium", "high", "xhigh"].includes(String(thoughtLevel || "").toLowerCase())
+      ? String(thoughtLevel).toLowerCase()
+      : null;
+    if (normThought && cached.thoughtLevel !== normThought) {
+      try {
+        await this.sendAcpRpc(
+          "session/set_config_option",
+          { sessionId: sid, configId: "thought_level", value: normThought },
+          10_000,
+        );
+        cached.thoughtLevel = normThought;
+        this.currentThoughtLevel = normThought;
+      } catch {}
+    }
+
+    this._setSessionConfigCache(sid, cached);
+  }
+
   assertChromeSessionAllowed(sessionId) {
     const sid = String(sessionId || "").trim();
     if (sid && !this.chromeSessionIds.has(sid)) {
       // Re-read registry in case another browser instance (e.g. Chrome alongside Brave) created it.
-      for (const diskId of loadChromeSessionRegistry()) {
+      for (const diskId of loadChromeSessionRegistry({ preserveIds: this.loadedSessions })) {
         this.chromeSessionIds.add(diskId);
       }
     }
@@ -532,8 +674,10 @@ class AcpSidePanelBridge {
   registerChromeSession(sessionId) {
     const sid = String(sessionId || "").trim();
     if (!sid) return;
+    const preserveIds = new Set(this.loadedSessions);
+    preserveIds.add(sid);
     // Merge from disk before writing so concurrent Chrome/Brave hosts do not clobber each other.
-    const merged = loadChromeSessionRegistry();
+    const merged = loadChromeSessionRegistry({ preserveIds });
     for (const knownId of this.chromeSessionIds) {
       merged.add(knownId);
     }
@@ -541,17 +685,20 @@ class AcpSidePanelBridge {
     merged.add(sid);
     this.chromeSessionIds.add(sid);
     if (!hadOnDisk) {
-      saveChromeSessionRegistry(merged);
+      saveChromeSessionRegistry(merged, { preserveIds });
     }
   }
 
   async deleteSession({ sessionId } = {}) {
     const sid = String(sessionId || "").trim();
     if (!sid) return { ok: true, removed: false };
-    const merged = loadChromeSessionRegistry();
+    this.perSessionConfig.delete(sid);
+    const preserveIds = new Set(this.loadedSessions);
+    preserveIds.delete(sid);
+    const merged = loadChromeSessionRegistry({ preserveIds });
     merged.delete(sid);
     this.chromeSessionIds.delete(sid);
-    saveChromeSessionRegistry(merged);
+    saveChromeSessionRegistry(merged, { preserveIds, skipPrune: true });
     if (this.loadedSessions.has(sid)) {
       await this.sendAcpRpc("session/close", { sessionId: sid }, 5_000).catch(() => {});
       this.loadedSessions.delete(sid);
@@ -642,6 +789,7 @@ class AcpSidePanelBridge {
 
       this.proc = child;
       this.loadedSessions.clear();
+      this.perSessionConfig.clear();
       this.rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
 
       this.rl.on("line", (line) => {
@@ -666,6 +814,7 @@ class AcpSidePanelBridge {
           this.proc = null;
           this.initPromise = null;
           this.loadedSessions.clear();
+          this.perSessionConfig.clear();
           const errMsg = `Antigravity ACP server exited (${signal || code || 0})${stderrTail ? `: ${stderrTail.trim()}` : ""}`;
           for (const [, pending] of this.pendingRpc.entries()) {
             clearTimeout(pending.timer);
@@ -820,9 +969,16 @@ class AcpSidePanelBridge {
       }
       if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
         this.cachedConfigOptions = update.configOptions;
+        const thoughtOpt = update.configOptions.find((o) => o && o.id === "thought_level");
+        if (thoughtOpt?.currentValue) {
+          const norm = String(thoughtOpt.currentValue).toLowerCase();
+          this.currentThoughtLevel = norm;
+          if (sessionId) this._setSessionConfigCache(sessionId, { thoughtLevel: norm });
+        }
       }
       if (update.sessionUpdate === "current_mode_update" && update.currentModeId) {
         this.currentModeId = update.currentModeId;
+        if (sessionId) this._setSessionConfigCache(sessionId, { modeId: String(update.currentModeId) });
       }
       if (update.sessionUpdate === "session_info_update" && update.title && ctx) {
         ctx.title = update.title;
@@ -923,35 +1079,19 @@ class AcpSidePanelBridge {
     this.registerChromeSession(sessionId);
     this.loadedSessions.add(sessionId);
     this.updateSessionCatalog(res);
+    this._setSessionConfigCache(sessionId, this._extractSessionConfigFromResult(res));
 
-    if (modeId) {
-      await this.sendAcpRpc("session/set_mode", { sessionId, modeId }, 10_000).catch(() => {});
-      this.currentModeId = modeId;
-    }
-    if (modelId) {
-      await this.sendAcpRpc("session/set_model", { sessionId, modelId }, 10_000).catch(() => {});
-      this.currentModelId = modelId;
-    }
-    const normThought = ["low", "medium", "high", "xhigh"].includes(String(thoughtLevel || "").toLowerCase())
-      ? String(thoughtLevel).toLowerCase()
-      : null;
-    if (normThought) {
-      await this.sendAcpRpc(
-        "session/set_config_option",
-        { sessionId, configId: "thought_level", value: normThought },
-        10_000,
-      ).catch(() => {});
-      this.currentThoughtLevel = normThought;
-    }
+    await this._applySessionConfig(sessionId, { modeId, modelId, thoughtLevel });
+    const appliedCfg = this.perSessionConfig.get(sessionId) || {};
 
     return {
       ok: true,
       sessionId,
       models: this.cachedModels,
-      currentModelId: modelId || res?.models?.currentModelId || this.currentModelId,
-      currentThoughtLevel: this.currentThoughtLevel,
+      currentModelId: appliedCfg.modelId || modelId || res?.models?.currentModelId || this.currentModelId,
+      currentThoughtLevel: appliedCfg.thoughtLevel || this.currentThoughtLevel,
       modes: this.cachedModes,
-      currentModeId: modeId || res?.modes?.currentModeId || this.currentModeId,
+      currentModeId: appliedCfg.modeId || modeId || res?.modes?.currentModeId || this.currentModeId,
       configOptions: this.cachedConfigOptions,
       tier: this.cachedTier,
     };
@@ -966,6 +1106,7 @@ class AcpSidePanelBridge {
     if (this.loadedSessions.has(sid)) {
       await this.sendAcpRpc("session/close", { sessionId: sid }, 5_000).catch(() => {});
       this.loadedSessions.delete(sid);
+      this.perSessionConfig.delete(sid);
     }
 
     const replayCollector = [];
@@ -990,6 +1131,7 @@ class AcpSidePanelBridge {
       );
       this.loadedSessions.add(sid);
       this.updateSessionCatalog(loadRes);
+      this._setSessionConfigCache(sid, this._extractSessionConfigFromResult(loadRes));
     } finally {
       this.sessionPromptContext.delete(sid);
     }
@@ -1077,6 +1219,7 @@ class AcpSidePanelBridge {
     );
     this.loadedSessions.add(sid);
     this.updateSessionCatalog(res);
+    this._setSessionConfigCache(sid, this._extractSessionConfigFromResult(res));
     return sid;
   }
 
@@ -1160,25 +1303,7 @@ class AcpSidePanelBridge {
       });
     } else {
       await this.ensureSessionResumed(sid, cwd, systemPromptAppend);
-      if (modeId) {
-        await this.sendAcpRpc("session/set_mode", { sessionId: sid, modeId }, 10_000).catch(() => {});
-        this.currentModeId = modeId;
-      }
-      if (modelId) {
-        await this.sendAcpRpc("session/set_model", { sessionId: sid, modelId }, 10_000).catch(() => {});
-        this.currentModelId = modelId;
-      }
-      const normThought = ["low", "medium", "high", "xhigh"].includes(String(thoughtLevel || "").toLowerCase())
-        ? String(thoughtLevel).toLowerCase()
-        : null;
-      if (normThought) {
-        await this.sendAcpRpc(
-          "session/set_config_option",
-          { sessionId: sid, configId: "thought_level", value: normThought },
-          10_000,
-        ).catch(() => {});
-        this.currentThoughtLevel = normThought;
-      }
+      await this._applySessionConfig(sid, { modeId, modelId, thoughtLevel });
     }
 
     if (reqKey && this.canceledRequests.has(reqKey)) {
@@ -1380,31 +1505,31 @@ class AcpSidePanelBridge {
     // do not block on ensureSessionResumed / session/set_mode while session/prompt is in flight.
     if (this.sessionPromptContext.has(rawSid) && hasPermUpdate && !modeId && !modelId && !normThought && !configId) {
       if (derivedModeId) {
-        this.currentModeId = derivedModeId;
-        this.sendAcpRpc("session/set_mode", { sessionId: rawSid, modeId: derivedModeId }, 5_000).catch(() => {});
+        const cached = this.perSessionConfig.get(rawSid);
+        if (cached?.modeId !== derivedModeId) {
+          this.currentModeId = derivedModeId;
+          this.sendAcpRpc("session/set_mode", { sessionId: rawSid, modeId: derivedModeId }, 5_000)
+            .then(() => this._setSessionConfigCache(rawSid, { modeId: derivedModeId }))
+            .catch(() => {});
+        }
       }
       return { ok: true, sessionId: rawSid, permissionMode: this.currentPermissionMode, resolvedPermissions };
     }
 
     const sid = await this.ensureSessionResumed(rawSid);
-    if (derivedModeId) {
-      await this.sendAcpRpc("session/set_mode", { sessionId: sid, modeId: derivedModeId }, 10_000).catch(() => {});
-      this.currentModeId = derivedModeId;
-    }
-    if (modelId) {
-      await this.sendAcpRpc("session/set_model", { sessionId: sid, modelId }, 10_000);
-      this.currentModelId = modelId;
-    }
-    if (normThought) {
-      await this.sendAcpRpc(
-        "session/set_config_option",
-        { sessionId: sid, configId: "thought_level", value: normThought },
-        10_000,
-      ).catch(() => {});
-      this.currentThoughtLevel = normThought;
-    }
+    await this._applySessionConfig(sid, {
+      modeId: derivedModeId,
+      modelId,
+      thoughtLevel: normThought,
+      strictModel: true,
+    });
     if (configId && value !== undefined) {
       await this.sendAcpRpc("session/set_config_option", { sessionId: sid, configId, value }, 10_000);
+      if (configId === "thought_level") {
+        const normVal = String(value).toLowerCase();
+        this.currentThoughtLevel = normVal;
+        this._setSessionConfigCache(sid, { thoughtLevel: normVal });
+      }
     }
     return { ok: true, sessionId: sid, resolvedPermissions };
   }
@@ -1504,6 +1629,8 @@ class AcpSidePanelBridge {
     } catch {}
     this.proc = null;
     this.initPromise = null;
+    this.loadedSessions.clear();
+    this.perSessionConfig.clear();
     this.canceledRequests.clear();
   }
 }

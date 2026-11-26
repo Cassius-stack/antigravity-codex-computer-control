@@ -5,17 +5,26 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { PassThrough } from "node:stream";
-import { AXDiffTracker } from "../src/diff.mjs";
+import { AXDiffTracker, normalizeAXLine } from "../src/diff.mjs";
 import { parseCDPKeyChord, CDP_MODIFIER_BITS, hasCDPModifier } from "../src/keys.mjs";
 import { extractTopLevelBindings, CUAReplRuntime } from "../src/cua-repl.mjs";
 import { createFrameParser, MCPStdioServer, JSONRPC_ERRORS } from "../src/protocol.mjs";
 import {
+  BUILD_AX_SNAPSHOT_EXPR,
   planCodexCursorMotion,
   simulateCodexSpring,
   buildPasteExpr,
   buildLocatorPipelineExpr,
   buildDomSnapshotExpr,
+  parseLocatorTargetToSteps,
+  buildPrepareElementExpr,
+  buildResolveElementRefExpr,
+  buildInitUploadStagingExpr,
+  buildAppendUploadChunkExpr,
+  buildCommitDataTransferUploadExpr,
 } from "../src/browser-ax.mjs";
+import { formatCdpExceptionDetails, parseFrameTargetRef } from "../src/cdp-client.mjs";
+import { registerProcessErrorHandlers } from "../src/server.mjs";
 import {
   checkBrowserUrlSafety,
   checkUploadPathSafety,
@@ -883,4 +892,593 @@ test("CUAReplRuntime: emits [cua_repl API quickstart] once on first surface call
   // 4. Subsequent execution recovers cleanly
   const afterRecovery = await repl.execute('return "recovered";');
   assert.equal(afterRecovery[0].text, "recovered");
+});
+
+test("v7 Engine Helpers: formatCdpExceptionDetails, parseFrameTargetRef, parseLocatorTargetToSteps & registerProcessErrorHandlers", () => {
+  // 1. Unmasked CDP exception formatting: never short-circuits on CDP literal "Uncaught"
+  assert.equal(
+    formatCdpExceptionDetails({
+      text: "Uncaught",
+      exception: { description: "TypeError: Cannot read properties of null (reading 'click')" },
+    }),
+    "TypeError: Cannot read properties of null (reading 'click')",
+  );
+  assert.equal(
+    formatCdpExceptionDetails({ text: "Uncaught", exception: { value: "Custom thrown string" } }),
+    "Custom thrown string",
+  );
+  assert.equal(formatCdpExceptionDetails({ text: "SyntaxError: Unexpected token" }), "SyntaxError: Unexpected token");
+  assert.equal(formatCdpExceptionDetails(null, "Fallback error"), "Fallback error");
+
+  // 2. OOPIF [fN:M] target reference parser
+  assert.deepEqual(parseFrameTargetRef("[f1:12]"), { frameKey: "f1", elementIndex: 12 });
+  assert.deepEqual(parseFrameTargetRef("f2:7"), { frameKey: "f2", elementIndex: 7 });
+  assert.equal(parseFrameTargetRef("42"), null);
+  assert.equal(parseFrameTargetRef(12), null);
+  assert.equal(parseFrameTargetRef("role=button[name='Save']"), null);
+
+  // 3. Single-source locator target parser
+  assert.deepEqual(parseLocatorTargetToSteps('role=button[name="Save Draft"][exact=true]'), [
+    { kind: "role", role: "button", name: "Save Draft", exact: true },
+  ]);
+  assert.deepEqual(parseLocatorTargetToSteps('css=#panel >> role=link[name="Details"]'), [
+    { kind: "css", selector: "#panel" },
+    { kind: "role", role: "link", name: "Details", exact: false },
+  ]);
+  assert.deepEqual(parseLocatorTargetToSteps('label="Email Address"'), [
+    { kind: "label", text: "Email Address", exact: false },
+  ]);
+
+  // 4. Process error boundary writes structured JSON diagnostics to stderr & unregisters cleanly
+  const errLines = [];
+  const fakeStderr = { write: (s) => errLines.push(String(s)) };
+  const unregister = registerProcessErrorHandlers(fakeStderr);
+  try {
+    const rejListeners = process.listeners("unhandledRejection");
+    const uncListeners = process.listeners("uncaughtException");
+    assert.ok(rejListeners.length >= 1 && uncListeners.length >= 1);
+    rejListeners[rejListeners.length - 1](new Error("isolated async race"));
+    assert.equal(errLines.length, 1);
+    assert.match(errLines[0], /^\[computer-use-mcp\] \{/);
+    const parsed = JSON.parse(errLines[0].replace(/^\[computer-use-mcp\] /, ""));
+    assert.equal(parsed.kind, "unhandledRejection");
+    assert.equal(parsed.message, "isolated async race");
+  } finally {
+    unregister();
+  }
+});
+
+test("v7 Browser AX & Unified Resolver: defensive walk(), display:contents/zero-rect modals, interactive heading/textbox descendants, priority budget (dialog-first + offscreen chrome collapse), and safe 1-shot semantic rebind", () => {
+  const makeEl = ({
+    tag = "DIV",
+    id = "",
+    attrs = {},
+    text = "",
+    rect = { left: 20, top: 40, width: 120, height: 32 },
+    style = { display: "block", visibility: "visible", opacity: "1", cursor: "default" },
+    ownerDocument = null,
+    isContentEditable = false,
+    throwOnRect = false,
+    throwOnAttr = false,
+  } = {}) => {
+    const attrMap = new Map(Object.entries(attrs));
+    if (id) attrMap.set("id", id);
+    const el = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      id,
+      isConnected: true,
+      isContentEditable,
+      style,
+      shadowRoot: null,
+      contentDocument: null,
+      parentElement: null,
+      ownerDocument,
+      children: [],
+      childNodes: text ? [{ nodeType: 3, textContent: text }] : [],
+      get textContent() {
+        return this.childNodes.map((c) => c.textContent || "").join("");
+      },
+      get innerText() {
+        return this.textContent;
+      },
+      getAttribute(k) {
+        if (throwOnAttr) throw new Error("Exotic node getAttribute failed");
+        return attrMap.has(k) ? attrMap.get(k) : null;
+      },
+      hasAttribute(k) {
+        if (throwOnAttr) throw new Error("Exotic node hasAttribute failed");
+        return attrMap.has(k);
+      },
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (sel === "[data-ag-cua-ignore]" && cur.hasAttribute?.("data-ag-cua-ignore")) return cur;
+          if (sel === "label" && cur.tagName === "LABEL") return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      matches(sel) {
+        if (sel.startsWith("#")) return this.id === sel.slice(1);
+        if (sel === "[data-testid]") return this.hasAttribute("data-testid");
+        if (sel === "[role]") return this.hasAttribute("role");
+        return this.tagName === sel.toUpperCase();
+      },
+      appendChild(ch) {
+        ch.parentElement = this;
+        if (!ch.ownerDocument && this.ownerDocument) ch.ownerDocument = this.ownerDocument;
+        this.childNodes.push(ch);
+        if (ch.nodeType === 1) this.children.push(ch);
+        return ch;
+      },
+      removeChild(ch) {
+        this.children = this.children.filter((x) => x !== ch);
+        this.childNodes = this.childNodes.filter((x) => x !== ch);
+        ch.parentElement = null;
+        ch.isConnected = false;
+      },
+      attachShadow() {
+        const sr = {
+          nodeType: 11,
+          children: [],
+          childNodes: [],
+          ownerDocument: this.ownerDocument,
+          appendChild(ch) {
+            ch.parentElement = null;
+            this.childNodes.push(ch);
+            if (ch.nodeType === 1) this.children.push(ch);
+            return ch;
+          },
+          querySelectorAll: (s) => queryTree(sr, s),
+          querySelector: (s) => queryTree(sr, s)[0] || null,
+        };
+        this.shadowRoot = sr;
+        return sr;
+      },
+      scrollIntoView() {},
+      focus() {},
+      getBoundingClientRect() {
+        if (throwOnRect) throw new Error("Hostile node getBoundingClientRect threw");
+        return {
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+          right: rect.left + rect.width,
+          bottom: rect.top + rect.height,
+        };
+      },
+      querySelectorAll(s) {
+        return queryTree(this, s);
+      },
+      querySelector(s) {
+        return queryTree(this, s)[0] || null;
+      },
+    };
+    return el;
+  };
+
+  function matchSimple(el, sel) {
+    return String(sel)
+      .split(",")
+      .map((s) => s.trim())
+      .some((p) => {
+        if (p === "*") return true;
+        if (p === "[data-testid]") return el.hasAttribute("data-testid");
+        if (p === "[role]") return el.hasAttribute("role");
+        if (p === '[role="button"]') return el.getAttribute("role") === "button";
+        if (p === "[contenteditable]") return Boolean(el.isContentEditable);
+        if (p.startsWith("#")) return el.id === p.slice(1);
+        return el.tagName === p.toUpperCase();
+      });
+  }
+
+  function queryTree(root, sel) {
+    const out = [];
+    const walk = (node) => {
+      for (const ch of node.children || []) {
+        try {
+          if (matchSimple(ch, sel)) out.push(ch);
+        } catch {}
+        walk(ch);
+      }
+    };
+    walk(root);
+    return out;
+  }
+
+  const doc = {
+    nodeType: 9,
+    title: "Portal & Budget Test",
+    body: null,
+    documentElement: null,
+    activeElement: null,
+    defaultView: null,
+    getElementById: () => null,
+    querySelectorAll: (s) => queryTree(doc.body, s),
+    querySelector: (s) => queryTree(doc.body, s)[0] || null,
+  };
+  const win = {
+    document: doc,
+    location: { href: "https://app.example.test/workspace" },
+    innerWidth: 1280,
+    innerHeight: 800,
+    scrollX: 0,
+    scrollY: 0,
+    frameElement: null,
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 },
+    CSS: { escape: (s) => String(s) },
+    getComputedStyle: (el) => el.style || { display: "block", visibility: "visible", opacity: "1" },
+  };
+  doc.defaultView = win;
+  doc.body = makeEl({ tag: "BODY", rect: { left: 0, top: 0, width: 1280, height: 2400 }, ownerDocument: doc });
+  doc.documentElement = doc.body;
+
+  // 1. Hostile node throwing inside walk() must NOT abort snapshot
+  doc.body.appendChild(makeEl({ tag: "DIV", throwOnRect: true, ownerDocument: doc }));
+  doc.body.appendChild(makeEl({ tag: "DIV", throwOnAttr: true, ownerDocument: doc }));
+
+  // 2. display:contents wrapper & zero-rect portal wrapper must expose children; display:none must prune
+  const contentsWrapper = makeEl({
+    tag: "DIV",
+    rect: { left: 0, top: 0, width: 0, height: 0 },
+    style: { display: "contents", visibility: "visible", opacity: "1" },
+    ownerDocument: doc,
+  });
+  const portalWrapper = makeEl({
+    tag: "DIV",
+    rect: { left: 0, top: 0, width: 0, height: 0 },
+    style: { display: "block", visibility: "visible", opacity: "1" },
+    ownerDocument: doc,
+  });
+  const modalDialog = makeEl({
+    tag: "DIV",
+    attrs: { role: "dialog", "aria-modal": "true", "aria-label": "Confirm Action" },
+    rect: { left: 400, top: 200, width: 420, height: 260 },
+    ownerDocument: doc,
+  });
+  const modalConfirmBtn = makeEl({
+    tag: "BUTTON",
+    attrs: { "data-testid": "modal-confirm" },
+    text: "Confirm Deploy",
+    rect: { left: 520, top: 380, width: 140, height: 36 },
+    ownerDocument: doc,
+  });
+  modalDialog.appendChild(modalConfirmBtn);
+  portalWrapper.appendChild(modalDialog);
+  contentsWrapper.appendChild(portalWrapper);
+  doc.body.appendChild(contentsWrapper);
+
+  const hiddenWrap = makeEl({
+    tag: "DIV",
+    style: { display: "none", visibility: "visible", opacity: "1" },
+    ownerDocument: doc,
+  });
+  hiddenWrap.appendChild(makeEl({ tag: "BUTTON", text: "Ghost Hidden Button", ownerDocument: doc }));
+  doc.body.appendChild(hiddenWrap);
+
+  // 3. Interactive descendants inside heading & contenteditable textbox must NOT be pruned
+  const headingEl = makeEl({ tag: "H1", rect: { left: 40, top: 40, width: 400, height: 36 }, ownerDocument: doc });
+  headingEl.appendChild(
+    makeEl({ tag: "A", attrs: { href: "/docs" }, text: "Section Permalink", rect: { left: 40, top: 44, width: 140, height: 24 }, ownerDocument: doc }),
+  );
+  doc.body.appendChild(headingEl);
+
+  const richBox = makeEl({
+    tag: "DIV",
+    isContentEditable: true,
+    rect: { left: 40, top: 100, width: 400, height: 80 },
+    ownerDocument: doc,
+  });
+  richBox.appendChild(
+    makeEl({ tag: "BUTTON", text: "Insert Mention", rect: { left: 50, top: 110, width: 110, height: 28 }, ownerDocument: doc }),
+  );
+  doc.body.appendChild(richBox);
+
+  // 4. Open Shadow DOM button (tested with unified role= resolver)
+  const shadowHost = makeEl({ tag: "DIV", rect: { left: 40, top: 220, width: 200, height: 50 }, ownerDocument: doc });
+  const sr = shadowHost.attachShadow();
+  const shadowSaveBtn = makeEl({
+    tag: "BUTTON",
+    text: "Publish Changes",
+    rect: { left: 50, top: 230, width: 140, height: 32 },
+    ownerDocument: doc,
+  });
+  sr.appendChild(shadowSaveBtn);
+  doc.body.appendChild(shadowHost);
+
+  // 5. Offscreen <nav> cluster with 10 offscreen links (should collapse into [+N offscreen nav/footer links])
+  const nav = makeEl({ tag: "NAV", rect: { left: 0, top: 1500, width: 1200, height: 200 }, ownerDocument: doc });
+  for (let i = 1; i <= 10; i++) {
+    nav.appendChild(
+      makeEl({
+        tag: "A",
+        attrs: { href: `/nav-${i}` },
+        text: `Footer Link ${i}`,
+        rect: { left: 20, top: 1510 + i * 24, width: 120, height: 20 },
+        ownerDocument: doc,
+      }),
+    );
+  }
+  doc.body.appendChild(nav);
+
+  const ctx = vm.createContext({ ...win, window: win });
+  // Tight budget maxElements=10: Tier 1 dialog + in-viewport controls guaranteed, offscreen nav collapsed!
+  const snap = vm.runInContext(BUILD_AX_SNAPSHOT_EXPR(10), ctx);
+  const text = snap.lines.join("\n");
+
+  assert.match(text, /Confirm Deploy/, "Zero-rect / display:contents portal modal button MUST be exposed (Tier 1)");
+  assert.doesNotMatch(text, /Ghost Hidden Button/, "display:none subtree MUST stay pruned");
+  assert.match(text, /Section Permalink/, "Interactive link inside heading MUST NOT be pruned");
+  assert.match(text, /Insert Mention/, "Interactive button inside textbox MUST NOT be pruned");
+  assert.match(text, /\[\+10 offscreen nav\/footer links\]/, "Offscreen nav cluster must collapse cleanly");
+
+  // 6. Unified resolveTargetElement with role=button[name="..."] piercing open Shadow DOM
+  const roleRes = vm.runInContext(buildPrepareElementExpr('role=button[name="Publish Changes"]'), ctx);
+  assert.equal(roleRes.ok, true);
+  assert.equal(roleRes.tag, "BUTTON");
+
+  // 7. Safe 1-shot semantic rebind on detached [N] ONLY when unique visible match === 1
+  const confirmLine = snap.lines.find((l) => l.includes("Confirm Deploy"));
+  const confirmIdx = Number(/\[(\d+)\]/.exec(confirmLine)[1]);
+  assert.ok(ctx.window.__agCuaMeta.has(confirmIdx), "__agCuaMeta must store semantic metadata per [N]");
+
+  // Detach original confirm button and mount ONE replacement with matching role/name/testid
+  modalDialog.removeChild(modalConfirmBtn);
+  const replacementConfirm = makeEl({
+    tag: "BUTTON",
+    attrs: { "data-testid": "modal-confirm" },
+    text: "Confirm Deploy",
+    rect: { left: 525, top: 385, width: 140, height: 36 },
+    ownerDocument: doc,
+  });
+  modalDialog.appendChild(replacementConfirm);
+  const reboundRes = vm.runInContext(buildPrepareElementExpr(confirmIdx), ctx);
+  assert.equal(reboundRes.ok, true, "Detached [N] must rebind when exactly 1 visible semantic match exists");
+  assert.equal(reboundRes.rebound, true);
+  assert.equal(reboundRes.rect.x, 525);
+
+  // Now detach again and insert TWO identical visible buttons -> ambiguous -> MUST NOT rebind!
+  modalDialog.removeChild(replacementConfirm);
+  modalDialog.appendChild(
+    makeEl({
+      tag: "BUTTON",
+      attrs: { "data-testid": "modal-confirm" },
+      text: "Confirm Deploy",
+      rect: { left: 500, top: 380, width: 120, height: 32 },
+      ownerDocument: doc,
+    }),
+  );
+  modalDialog.appendChild(
+    makeEl({
+      tag: "BUTTON",
+      attrs: { "data-testid": "modal-confirm" },
+      text: "Confirm Deploy",
+      rect: { left: 640, top: 380, width: 120, height: 32 },
+      ownerDocument: doc,
+    }),
+  );
+  const ambiguousRes = vm.runInContext(buildPrepareElementExpr(confirmIdx), ctx);
+  assert.equal(ambiguousRes.ok, false, "Ambiguous (2 visible matches) detached [N] MUST refuse to guess-rebind");
+  assert.match(ambiguousRes.error, /missing or detached/i);
+
+  // Verify buildResolveElementRefExpr returns live DOM element inside Shadow DOM
+  const resolvedRef = vm.runInContext(buildResolveElementRefExpr('role=button[name="Publish Changes"]'), ctx);
+  assert.equal(resolvedRef, shadowSaveBtn);
+});
+
+test("v7 AXDiffTracker: static chrome landmark suppression & non-destructive summary mode", () => {
+  const tracker = new AXDiffTracker();
+  const baseLines = [
+    'Tab "Workspace" url="https://app.example.test/w" scroll=(0,0)',
+    '  navigation "Top Nav" @(0,0 1280x60)',
+    '    [1] link "Home" @(10,10 60x20)',
+    '    [2] link "Docs" @(80,10 60x20)',
+    '    [+12 offscreen nav/footer links]',
+    '  main @(0,60 1280x700)',
+    '    [3] textbox "Notes" value="draft" focused @(40,100 300x40)',
+    '    [4] button "Save" @(40,160 80x32)',
+    '    [5] text "Item A" @(40,210 120x20)',
+    '    [6] text "Item B" @(40,240 120x20)',
+    '    [7] text "Item C" @(40,270 120x20)',
+    '    [8] text "Item D" @(40,300 120x20)',
+    '  contentinfo @(0,900 1280x80)',
+    '    [9] link "Privacy" offscreen @(20,920 80x20)',
+  ];
+  const baseTree = baseLines.join("\n");
+  assert.equal(normalizeAXLine('    [9] link "Privacy" offscreen @(20,920 80x20)', true), '    [] link "Privacy" @()');
+
+  const initRes = tracker.format("tab:1", baseTree);
+  assert.equal(initRes.isDiff, false);
+
+  // Pure static chrome jitter (cluster count + offscreen toggle + geometry shift) + 1 real change -> compact diff!
+  const updatedTree = [
+    'Tab "Workspace" url="https://app.example.test/w" scroll=(0,120)',
+    '  navigation "Top Nav" @(0,-120 1280x60)',
+    '    [1] link "Home" offscreen @(10,-110 60x20)',
+    '    [2] link "Docs" offscreen @(80,-110 60x20)',
+    '    [+14 offscreen nav/footer links]',
+    '  main @(0,-60 1280x700)',
+    '    [3] textbox "Notes" value="final" focused @(40,-20 300x40)',
+    '    [4] button "Save" @(40,40 80x32)',
+    '    [5] text "Item A" @(40,90 120x20)',
+    '    [6] text "Item B" @(40,120 120x20)',
+    '    [7] text "Item C" @(40,150 120x20)',
+    '    [8] text "Item D" @(40,180 120x20)',
+    '    [9] alert "Saved successfully" @(900,20 200x40)',
+    '  contentinfo @(0,780 1280x80)',
+    '    [10] link "Privacy" @(20,800 80x20)',
+  ].join("\n");
+
+  // Summary mode must emit compact [Summary] with focused, delta, and alert notice WITHOUT overwriting baseline!
+  const sumRes = tracker.format("tab:1", updatedTree, {
+    mode: "summary",
+    summaryMeta: { title: "Workspace", url: "https://app.example.test/w", scroll: { x: 0, y: 120 } },
+  });
+  assert.equal(sumRes.isSummary, true);
+  assert.match(sumRes.text, /^\[Summary\]/);
+  assert.match(sumRes.text, /Focused: \[3\] textbox "Notes" value="final" focused/);
+  assert.match(sumRes.text, /Notices: \[9\] alert "Saved successfully"/);
+  assert.match(sumRes.text, /\+2\/-1 changed/);
+
+  // Following diff still sees the diff from the original baseline (summary did not clobber baseline)
+  const diffRes = tracker.format("tab:1", updatedTree);
+  assert.equal(diffRes.isDiff, true);
+  assert.match(diffRes.text, /\+\s+\[9\] alert "Saved successfully"/);
+  assert.doesNotMatch(diffRes.text, /Privacy/, "Static contentinfo offscreen toggle must not churn diff");
+});
+
+test("v7 DataTransfer Upload in Open Shadow DOM & CUAReplRuntime tab.evaluate(fn, arg) + tab.action()", async () => {
+  // 1. Open Shadow DOM recursive file-input resolution + { bubbles: true, composed: true } events
+  const dispatched = [];
+  const fileInput = {
+    nodeType: 1,
+    tagName: "INPUT",
+    type: "file",
+    isConnected: true,
+    files: [],
+    shadowRoot: null,
+    children: [],
+    getAttribute: (k) => (k === "type" ? "file" : null),
+    hasAttribute: () => false,
+    matches: (s) => s === 'input[type="file"]' || s === "input",
+    dispatchEvent(ev) {
+      dispatched.push({ type: ev.type, bubbles: ev.bubbles, composed: ev.composed });
+      return true;
+    },
+    querySelectorAll: () => [],
+    querySelector: () => null,
+  };
+  const shadowHost = {
+    nodeType: 1,
+    tagName: "UPLOAD-WIDGET",
+    id: "uploader",
+    isConnected: true,
+    children: [],
+    shadowRoot: {
+      nodeType: 11,
+      children: [fileInput],
+      querySelector: (s) => (s.includes("file") ? fileInput : null),
+      querySelectorAll: () => [fileInput],
+    },
+    getAttribute: (k) => (k === "id" ? "uploader" : null),
+    hasAttribute: (k) => k === "id",
+    matches: (s) => s === "#uploader",
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  const doc = {
+    nodeType: 9,
+    body: {
+      nodeType: 1,
+      tagName: "BODY",
+      children: [shadowHost],
+      querySelector: (s) => (s === "#uploader" ? shadowHost : null),
+      querySelectorAll: (s) => (s === "#uploader" ? [shadowHost] : [shadowHost]),
+    },
+    defaultView: { frameElement: null, getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }) },
+    getElementById: (id) => (id === "uploader" ? shadowHost : null),
+    querySelector: (s) => (s === "#uploader" ? shadowHost : null),
+    querySelectorAll: (s) => (s === "#uploader" ? [shadowHost] : [shadowHost]),
+  };
+  shadowHost.ownerDocument = doc;
+  fileInput.ownerDocument = doc;
+  const uploadCtx = vm.createContext({
+    window: null,
+    document: doc,
+    atob: (b64) => Buffer.from(b64, "base64").toString("binary"),
+    Uint8Array,
+    File: class FakeFile {
+      constructor(parts, name, opts) {
+        this.parts = parts;
+        this.name = name;
+        this.type = opts?.type || "";
+      }
+    },
+    DataTransfer: class FakeDataTransfer {
+      constructor() {
+        const list = [];
+        this.files = list;
+        this.items = { add: (f) => list.push(f) };
+      }
+    },
+    Event: class FakeEvent {
+      constructor(type, opts = {}) {
+        this.type = type;
+        this.bubbles = Boolean(opts.bubbles);
+        this.composed = Boolean(opts.composed);
+      }
+    },
+    CSS: { escape: (s) => s },
+  });
+  uploadCtx.window = uploadCtx;
+
+  vm.runInContext(buildInitUploadStagingExpr("up-1"), uploadCtx);
+  vm.runInContext(buildAppendUploadChunkExpr("up-1", 0, Buffer.from("hello").toString("base64")), uploadCtx);
+  const commitRes = vm.runInContext(
+    buildCommitDataTransferUploadExpr({
+      uploadId: "up-1",
+      targetSpec: "#uploader",
+      fileMetas: [{ name: "notes.txt", mimeType: "text/plain" }],
+    }),
+    uploadCtx,
+  );
+  assert.equal(commitRes.ok, true);
+  assert.equal(commitRes.mechanism, "datatransfer_input");
+  assert.equal(commitRes.fileCount, 1);
+  assert.equal(fileInput.files.length, 1);
+  assert.equal(fileInput.files[0].name, "notes.txt");
+  assert.deepEqual(dispatched, [
+    { type: "input", bubbles: true, composed: true },
+    { type: "change", bubbles: true, composed: true },
+  ]);
+
+  // 2. CUAReplRuntime tab.evaluate(fn, arg, opts) & tab.action(name, params)
+  const calls = [];
+  const mockTab = {
+    id: "ext-tab-42",
+    browserId: "chrome-ext",
+    async evaluate(expr, opts) {
+      calls.push({ kind: "evaluate", expr, opts });
+      return vm.runInNewContext(expr);
+    },
+    async click(target, opts) {
+      calls.push({ kind: "click", target, opts });
+      return { ok: true };
+    },
+    async scroll(target, dir, pages, opts) {
+      calls.push({ kind: "scroll", target, dir, pages, opts });
+      return { ok: true };
+    },
+    async getAXState(opts) {
+      calls.push({ kind: "getAXState", opts });
+      return { stateText: "[Summary] ok" };
+    },
+  };
+  const repl = new CUAReplRuntime({
+    macBridge: {},
+    browserManager: { async getTab() { return mockTab; } },
+    diffTracker: new AXDiffTracker(),
+  });
+  const res = await repl.execute(`
+    const tab = await cua.getTab("ext-tab-42", { emit: false });
+    const doubled = await tab.evaluate((payload) => payload.n * 2, { n: 21 });
+    const framed = await tab.evaluate(() => 7 + 5, { frame: "f1" });
+    const rawStr = await tab.evaluate("3 * 4", { timeoutMs: 2000 });
+    await tab.action("click", { element_index: "f1:9", badge: "Click frame" });
+    await tab.action({ action: "scroll", direction: "down", pages: 2 });
+    return { doubled, framed, rawStr };
+  `);
+  const parsed = JSON.parse(res.find((c) => c.type === "text" && c.text.includes('"doubled"')).text);
+  assert.deepEqual(parsed, { doubled: 42, framed: 12, rawStr: 12 });
+  const evalCalls = calls.filter((c) => c.kind === "evaluate");
+  const actionCalls = calls.filter((c) => c.kind === "click" || c.kind === "scroll");
+  assert.deepEqual({ ...evalCalls[1].opts }, { frame: "f1" });
+  assert.deepEqual({ ...evalCalls[2].opts }, { timeoutMs: 2000 });
+  assert.equal(actionCalls[0].kind, "click");
+  assert.equal(actionCalls[0].target, "f1:9");
+  assert.equal(actionCalls[1].kind, "scroll");
+  assert.equal(actionCalls[1].dir, "down");
+  assert.equal(actionCalls[1].pages, 2);
 });

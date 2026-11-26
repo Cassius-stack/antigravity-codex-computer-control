@@ -29,8 +29,75 @@ const SERVER_INSTRUCTIONS = `Unified Computer Use MCP Server (17 tools: macOS De
 
 4. Tab Ownership, Cleanup & Safety:
    - Agent-created tabs open in a color-coded Tab Group (default "Antigravity"/cyan); user tabs are claimed in-place (never regrouped or auto-closed).
-   - Call browser_manage action="finalize_session" when done to close unmarked scratch tabs and detach debuggers.
+   - Only call browser_manage action="finalize_session" at the end of a multi-tab automation workflow or when closing scratch tabs — NEVER between interactive Q&A turns on the user's active tab.
    - If [HANDOFF REQUIRED: ...] (CAPTCHA/anti-bot) appears, stop immediately, call browser_manage(action="mark_tab", status="handoff"), and ask the user. Respect user Take control (Side Panel / Popup; active-tab pill-free perimeter shimmer) or manual detaches.`;
+
+const MECHANICAL_BROWSER_ACTIONS = new Set(["scroll", "hover", "move", "wait_for", "press_key"]);
+
+function normalizeReturnStateMode(rawVal, defaultMode = "diff") {
+  if (rawVal === undefined || rawVal === null) return defaultMode;
+  if (rawVal === true) return "diff";
+  if (rawVal === false) return "none";
+  if (typeof rawVal === "string") {
+    const norm = rawVal.trim().toLowerCase();
+    if (norm === "none" || norm === "false" || norm === "off") return "none";
+    if (norm === "summary" || norm === "compact") return "summary";
+    if (norm === "full") return "full";
+    if (norm === "diff" || norm === "true") return "diff";
+  }
+  return defaultMode;
+}
+
+function normalizeElementTarget(raw) {
+  if (raw == null) return undefined;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
+  const s = String(raw).trim();
+  if (!s) return undefined;
+  if (/^\d+$/.test(s)) return Number(s);
+  // Preserve cross-origin OOPIF frame-scoped element addresses like "f1:12" or "[f1:12]"
+  return s;
+}
+
+function formatCanonicalTabId(ctrl) {
+  if (!ctrl) return "";
+  if (typeof ctrl.canonicalId === "string" && ctrl.canonicalId.trim()) {
+    return ctrl.canonicalId.trim();
+  }
+  if (ctrl.isExtensionTab && ctrl.chromeTabId != null) {
+    return `ext-tab-${ctrl.chromeTabId}`;
+  }
+  return ctrl.id;
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function registerProcessErrorHandlers(errStream = process.stderr) {
+  const writeDiagnostic = (kind, err) => {
+    try {
+      const message = err instanceof Error ? err.message : String(err);
+      const stack = err instanceof Error && err.stack ? err.stack : undefined;
+      const record = {
+        ts: new Date().toISOString(),
+        server: "computer-use",
+        kind,
+        message,
+        ...(err && typeof err === "object" && err.code != null ? { code: err.code } : {}),
+        ...(stack ? { stack } : {}),
+      };
+      errStream.write(`[computer-use-mcp] ${JSON.stringify(record)}\n`);
+    } catch {}
+  };
+  const onUnhandledRejection = (reason) => writeDiagnostic("unhandledRejection", reason);
+  const onUncaughtException = (err) => writeDiagnostic("uncaughtException", err);
+  process.on("unhandledRejection", onUnhandledRejection);
+  process.on("uncaughtException", onUncaughtException);
+  return () => {
+    process.off("unhandledRejection", onUnhandledRejection);
+    process.off("uncaughtException", onUncaughtException);
+  };
+}
 
 export function createComputerUseServer({
   input = process.stdin,
@@ -169,7 +236,15 @@ export function createComputerUseServer({
     };
 
     const actionRes = await macBridge.performAction(payload);
-    const returnState = args.return_state ?? args.returnState ?? true;
+    const waitAfterMs = Number(args.wait_after_ms ?? args.waitAfterMs ?? 0);
+    if (Number.isFinite(waitAfterMs) && waitAfterMs > 0) {
+      await sleepMs(Math.min(30000, waitAfterMs));
+    }
+    const defaultWindowReturnMode = MECHANICAL_BROWSER_ACTIONS.has(action) ? "summary" : "diff";
+    const returnStateMode = normalizeReturnStateMode(
+      args.return_state ?? args.returnState,
+      defaultWindowReturnMode,
+    );
     const includeScreenshot = Boolean(args.include_screenshot ?? args.includeScreenshot);
     const includeCursor = Boolean(args.include_cursor ?? args.includeCursor);
 
@@ -185,7 +260,7 @@ export function createComputerUseServer({
       },
     ];
 
-    if (returnState) {
+    if (returnStateMode !== "none") {
       const st = await macBridge.getWindowState({
         windowId: actionRes.windowId ?? windowId,
         app,
@@ -193,9 +268,16 @@ export function createComputerUseServer({
         autoLaunch: false,
         includeScreenshot,
         includeCursor,
-        disableDiff: false,
+        disableDiff: returnStateMode === "full",
       });
-      content.push({ type: "text", text: st.stateText });
+      const stateText =
+        returnStateMode === "summary"
+          ? String(st.stateText || "")
+              .split("\n")
+              .slice(0, 2)
+              .join("\n")
+          : st.stateText;
+      content.push({ type: "text", text: stateText });
       if (st.screenshot) {
         content.push({
           type: "image",
@@ -270,6 +352,33 @@ export function createComputerUseServer({
     return list.length === 1 ? launched[0] : { apps: launched };
   }
 
+  async function appendOptionalBrowserScreenshot(content, ctrl, { markOnly, includeCursor }) {
+    try {
+      const shot = await ctrl.getScreenshot({
+        markOnly,
+        includeCursor,
+        allowDegrade: true,
+      });
+      if (shot?.base64) {
+        content.push({
+          type: "image",
+          data: shot.base64,
+          mimeType: shot.mimeType || "image/jpeg",
+        });
+      } else {
+        content.push({
+          type: "text",
+          text: `[Screenshot unavailable: ${shot?.error || "capture failed"}]`,
+        });
+      }
+    } catch (err) {
+      content.push({
+        type: "text",
+        text: `[Screenshot unavailable: ${err?.message || String(err) || "capture failed"}]`,
+      });
+    }
+  }
+
   async function resolveTabFromArgs(args = {}) {
     const tabId = args.tab_id ?? args.tabId;
     const act = String(args.action ?? "").trim().toLowerCase();
@@ -303,7 +412,12 @@ export function createComputerUseServer({
 
     const browserId = args.browser_id ?? args.browserId ?? "default";
     const visible = args.visible;
-    const returnState = args.return_state ?? args.returnState ?? true;
+    const returnStateMode = normalizeReturnStateMode(args.return_state ?? args.returnState, "diff");
+    const maxElementsRaw = args.max_elements ?? args.maxElements;
+    const maxElements =
+      maxElementsRaw != null && Number.isFinite(Number(maxElementsRaw))
+        ? Math.max(1, Math.floor(Number(maxElementsRaw)))
+        : undefined;
     const includeScreenshot = Boolean(args.include_screenshot ?? args.includeScreenshot);
     const includeCursor = Boolean(args.include_cursor ?? args.includeCursor);
     const groupTitle = args.group_title ?? args.groupTitle;
@@ -328,25 +442,36 @@ export function createComputerUseServer({
 
     const content = [];
     for (const ctrl of tabs) {
-      if (returnState) {
-        const ax = await ctrl.getAXState({ disableDiffing: true });
+      const displayId = formatCanonicalTabId(ctrl);
+      if (returnStateMode !== "none") {
+        const ax = await ctrl.getAXState({
+          disableDiffing: returnStateMode !== "summary",
+          mode: returnStateMode === "summary" ? "summary" : "full",
+          ...(maxElements != null ? { maxElements } : {}),
+        });
         content.push({
           type: "text",
-          text: `Opened ${ctrl.id} in browser '${ctrl.browserId}':\n${ax.stateText}`,
+          text: `Opened ${displayId} in browser '${ctrl.browserId}':\n${ax.stateText}`,
         });
       } else {
         const meta = await ctrl.getMetadata();
         content.push({
           type: "text",
-          text: JSON.stringify(meta, null, 2),
+          text: JSON.stringify(
+            {
+              ...meta,
+              id: displayId,
+              ...(ctrl.id && ctrl.id !== displayId ? { internalId: ctrl.id } : {}),
+            },
+            null,
+            2,
+          ),
         });
       }
       if (includeScreenshot) {
-        const shot = await ctrl.getScreenshot({ markOnly: !returnState, includeCursor });
-        content.push({
-          type: "image",
-          data: shot.base64,
-          mimeType: shot.mimeType,
+        await appendOptionalBrowserScreenshot(content, ctrl, {
+          markOnly: returnStateMode === "none",
+          includeCursor,
         });
       }
     }
@@ -355,43 +480,48 @@ export function createComputerUseServer({
 
   async function runBrowserTabState(args = {}) {
     const ctrl = await resolveTabFromArgs(args);
+    const displayId = formatCanonicalTabId(ctrl);
     const includeCursor = Boolean(args.include_cursor ?? args.includeCursor);
     if (args.screenshot_only ?? args.screenshotOnly) {
       const shot = await ctrl.getScreenshot({ markOnly: true, includeCursor });
       return {
         content: [
-          { type: "text", text: `Captured screenshot for ${ctrl.id}` },
+          { type: "text", text: `Captured screenshot for ${displayId}` },
           { type: "image", data: shot.base64, mimeType: shot.mimeType },
         ],
       };
     }
 
+    const disableDiff = Boolean(args.disable_diff ?? args.disableDiff);
+    const explicitMode = args.mode ?? args.return_state ?? args.returnState;
+    const stateMode = explicitMode != null ? normalizeReturnStateMode(explicitMode, "diff") : disableDiff ? "full" : "diff";
+    const maxElementsRaw = args.max_elements ?? args.maxElements;
+    const maxElements =
+      maxElementsRaw != null && Number.isFinite(Number(maxElementsRaw))
+        ? Math.max(1, Math.floor(Number(maxElementsRaw)))
+        : undefined;
+
     const ax = await ctrl.getAXState({
-      disableDiffing: Boolean(args.disable_diff ?? args.disableDiff),
+      disableDiffing: disableDiff || stateMode === "full",
+      mode: stateMode === "none" ? "summary" : stateMode,
+      ...(maxElements != null ? { maxElements } : {}),
     });
     const content = [{ type: "text", text: ax.stateText }];
     if (args.include_screenshot ?? args.includeScreenshot) {
-      const shot = await ctrl.getScreenshot({ markOnly: false, includeCursor });
-      content.push({
-        type: "image",
-        data: shot.base64,
-        mimeType: shot.mimeType,
-      });
+      await appendOptionalBrowserScreenshot(content, ctrl, { markOnly: false, includeCursor });
     }
     return { content };
   }
 
   async function runBrowserTabAction(args = {}) {
     const ctrl = await resolveTabFromArgs(args);
+    const displayId = formatCanonicalTabId(ctrl);
     const action = String(args.action ?? "").trim().toLowerCase();
     if (!action) {
       throw new TypeError("browser_tab_action requires 'action'");
     }
 
-    const elIdx =
-      args.element_index != null || args.elementIndex != null
-        ? Number(args.element_index ?? args.elementIndex)
-        : undefined;
+    const elIdx = normalizeElementTarget(args.element_index ?? args.elementIndex);
     const selector = args.selector != null ? String(args.selector) : undefined;
     const showCursor =
       args.show_cursor != null || args.showCursor != null
@@ -404,13 +534,13 @@ export function createComputerUseServer({
       ...(args.ripple != null ? { ripple: Boolean(args.ripple) } : {}),
     };
 
-    let actionSummary = `Executed '${action}' on ${ctrl.id}`;
-    let defaultReturnState = true;
+    let actionSummary = `Executed '${action}' on ${displayId}`;
+    let defaultReturnMode = MECHANICAL_BROWSER_ACTIONS.has(action) ? "summary" : "diff";
 
     switch (action) {
       case "click": {
         let target;
-        if (elIdx != null) target = elIdx;
+        if (elIdx !== undefined) target = elIdx;
         else if (selector) target = selector;
         else if (args.x != null && args.y != null) target = [Number(args.x), Number(args.y)];
         else throw new TypeError("browser click requires 'element_index', 'selector', or ('x' and 'y')");
@@ -428,7 +558,7 @@ export function createComputerUseServer({
       case "hover":
       case "move": {
         let target;
-        if (elIdx != null) target = elIdx;
+        if (elIdx !== undefined) target = elIdx;
         else if (selector) target = selector;
         else if (args.x != null && args.y != null) target = [Number(args.x), Number(args.y)];
         else throw new TypeError(`browser ${action} requires 'element_index', 'selector', or ('x' and 'y')`);
@@ -443,7 +573,7 @@ export function createComputerUseServer({
           ...(args.badge != null ? { badge: String(args.badge) } : {}),
           ripple: Boolean(args.ripple),
         });
-        actionSummary = `Executed '${action}' on ${ctrl.id} [cursor @(${res.x},${res.y})]`;
+        actionSummary = `Executed '${action}' on ${displayId} [cursor @(${res.x},${res.y})]`;
         break;
       }
 
@@ -503,7 +633,7 @@ export function createComputerUseServer({
 
       case "scroll": {
         let target = null;
-        if (elIdx != null) target = elIdx;
+        if (elIdx !== undefined) target = elIdx;
         else if (selector) target = selector;
         else if (args.x != null && args.y != null) target = [Number(args.x), Number(args.y)];
         await ctrl.scroll(target, args.direction ?? "down", args.pages ?? 1, cursorExtra);
@@ -511,8 +641,8 @@ export function createComputerUseServer({
       }
 
       case "drag": {
-        const fromEl = args.from_element_index ?? args.fromElementIndex;
-        const toEl = args.to_element_index ?? args.toElementIndex;
+        const fromEl = normalizeElementTarget(args.from_element_index ?? args.fromElementIndex);
+        const toEl = normalizeElementTarget(args.to_element_index ?? args.toElementIndex);
         const fromSel = args.from_selector ?? args.fromSelector;
         const toSel = args.to_selector ?? args.toSelector;
         const fx = args.from_x ?? args.fromX;
@@ -520,16 +650,16 @@ export function createComputerUseServer({
         const tx = args.to_x ?? args.toX;
         const ty = args.to_y ?? args.toY;
         const fromTarget =
-          fromEl != null
-            ? Number(fromEl)
+          fromEl !== undefined
+            ? fromEl
             : fromSel != null
               ? String(fromSel)
               : fx != null && fy != null
                 ? [Number(fx), Number(fy)]
                 : null;
         const toTarget =
-          toEl != null
-            ? Number(toEl)
+          toEl !== undefined
+            ? toEl
             : toSel != null
               ? String(toSel)
               : tx != null && ty != null
@@ -568,22 +698,31 @@ export function createComputerUseServer({
       case "close": {
         await ctrl.close();
         return {
-          content: [{ type: "text", text: `Closed ${ctrl.id}` }],
+          content: [{ type: "text", text: `Closed ${displayId}` }],
         };
       }
 
       case "evaluate": {
         if (!args.expression) throw new TypeError("evaluate requires 'expression'");
-        const val = await ctrl.evaluate(String(args.expression));
-        actionSummary = `Evaluated JS on ${ctrl.id}: ${val === undefined ? "undefined" : JSON.stringify(val)}`;
+        const evalOpts = {
+          ...(args.frame != null ? { frame: String(args.frame) } : {}),
+          ...(args.timeout_ms != null || args.timeoutMs != null
+            ? { timeoutMs: Number(args.timeout_ms ?? args.timeoutMs) }
+            : {}),
+        };
+        const val =
+          Object.keys(evalOpts).length > 0
+            ? await ctrl.evaluate(String(args.expression), evalOpts)
+            : await ctrl.evaluate(String(args.expression));
+        actionSummary = `Evaluated JS on ${displayId}: ${val === undefined ? "undefined" : JSON.stringify(val)}`;
         break;
       }
 
       case "upload_files": {
-        const trigEl = args.trigger_element_index ?? args.triggerElementIndex;
+        const trigEl = normalizeElementTarget(args.trigger_element_index ?? args.triggerElementIndex);
         const trigSel = args.trigger_selector ?? args.triggerSelector;
         const triggerTarget =
-          trigEl != null ? Number(trigEl) : trigSel != null ? String(trigSel) : null;
+          trigEl !== undefined ? trigEl : trigSel != null ? String(trigSel) : null;
         const target = elIdx ?? selector ?? null;
         if (target == null && triggerTarget == null) {
           throw new TypeError(
@@ -599,16 +738,16 @@ export function createComputerUseServer({
           preferDataTransfer: Boolean(args.prefer_data_transfer ?? args.preferDataTransfer),
           timeoutMs: args.timeout_ms ?? args.timeoutMs,
         });
-        actionSummary = `Uploaded ${upRes?.count ?? args.files.length} file(s) on ${ctrl.id}${upRes?.tier ? ` (${upRes.tier})` : ""}`;
+        actionSummary = `Uploaded ${upRes?.count ?? args.files.length} file(s) on ${displayId}${upRes?.tier ? ` (${upRes.tier})` : ""}`;
         break;
       }
 
       case "wait_for_download": {
-        const clickEl = args.click_element_index ?? args.clickElementIndex ?? elIdx;
+        const clickEl = normalizeElementTarget(args.click_element_index ?? args.clickElementIndex) ?? elIdx;
         const clickSel = args.click_selector ?? args.clickSelector ?? selector;
         const clickTarget =
-          clickEl != null
-            ? Number(clickEl)
+          clickEl !== undefined
+            ? clickEl
             : clickSel != null
               ? String(clickSel)
               : args.x != null && args.y != null
@@ -620,20 +759,20 @@ export function createComputerUseServer({
           timeoutMs: Number(args.timeout_ms ?? args.timeoutMs ?? 30000),
           showCursor,
         });
-        actionSummary = `Download complete on ${ctrl.id}: ${JSON.stringify(dlRes.download)}`;
+        actionSummary = `Download complete on ${displayId}: ${JSON.stringify(dlRes.download)}`;
         break;
       }
 
       case "list_downloads": {
         const downloads = await ctrl.listDownloads({ limit: args.limit ?? 30 });
-        defaultReturnState = false;
+        defaultReturnMode = "none";
         actionSummary = JSON.stringify({ downloads }, null, 2);
         break;
       }
 
       case "get_dialog": {
         const dlg = ctrl.getDialog();
-        defaultReturnState = false;
+        defaultReturnMode = "none";
         actionSummary = JSON.stringify(dlg, null, 2);
         break;
       }
@@ -643,7 +782,7 @@ export function createComputerUseServer({
           accept: args.accept ?? true,
           promptText: args.prompt_text ?? args.promptText,
         });
-        actionSummary = `Handled JS dialog on ${ctrl.id}: ${JSON.stringify(dlgRes)}`;
+        actionSummary = `Handled JS dialog on ${displayId}: ${JSON.stringify(dlgRes)}`;
         break;
       }
 
@@ -653,7 +792,7 @@ export function createComputerUseServer({
           clear: Boolean(args.clear),
           limit: args.limit ?? 200,
         });
-        defaultReturnState = false;
+        defaultReturnMode = "none";
         actionSummary = JSON.stringify(logs, null, 2);
         break;
       }
@@ -666,7 +805,7 @@ export function createComputerUseServer({
           clear: Boolean(args.clear),
           limit: args.limit ?? 200,
         });
-        defaultReturnState = false;
+        defaultReturnMode = "none";
         actionSummary = JSON.stringify(net, null, 2);
         break;
       }
@@ -675,7 +814,7 @@ export function createComputerUseServer({
         const reqId = args.request_id ?? args.requestId;
         if (!reqId) throw new TypeError("get_network_body requires 'request_id'");
         const bodyRes = await ctrl.getNetworkBody(String(reqId));
-        defaultReturnState = false;
+        defaultReturnMode = "none";
         actionSummary = JSON.stringify(bodyRes, null, 2);
         break;
       }
@@ -687,7 +826,7 @@ export function createComputerUseServer({
           domain: args.domain ?? null,
           name: args.name ?? null,
         });
-        defaultReturnState = false;
+        defaultReturnMode = "none";
         actionSummary = JSON.stringify(ck, null, 2);
         break;
       }
@@ -695,7 +834,7 @@ export function createComputerUseServer({
       case "set_cookies": {
         if (!args.cookies) throw new TypeError("set_cookies requires 'cookies'");
         const setRes = await ctrl.setCookies(args.cookies);
-        defaultReturnState = false;
+        defaultReturnMode = "none";
         actionSummary = JSON.stringify(setRes, null, 2);
         break;
       }
@@ -707,7 +846,7 @@ export function createComputerUseServer({
           name: args.name ?? null,
           allBrowser: Boolean(args.all_browser ?? args.allBrowser),
         });
-        defaultReturnState = false;
+        defaultReturnMode = "none";
         actionSummary = JSON.stringify(clrRes, null, 2);
         break;
       }
@@ -718,7 +857,7 @@ export function createComputerUseServer({
           type: stType,
           key: args.key ?? null,
         });
-        defaultReturnState = false;
+        defaultReturnMode = "none";
         actionSummary = JSON.stringify(stRes, null, 2);
         break;
       }
@@ -731,14 +870,61 @@ export function createComputerUseServer({
           clear: Boolean(args.clear),
           removeKeys: args.remove_keys ?? args.removeKeys ?? [],
         });
-        defaultReturnState = false;
+        defaultReturnMode = "none";
         actionSummary = JSON.stringify(stRes, null, 2);
         break;
       }
 
       case "wait_for": {
-        const cond = selector ?? (args.timeout_ms != null ? Number(args.timeout_ms) : 500);
-        await ctrl.waitFor(cond, Number(args.timeout_ms ?? 8000));
+        const timeoutMs = Number(args.timeout_ms ?? args.timeoutMs ?? 8000);
+        const textVal = args.text != null ? String(args.text) : undefined;
+        const textGoneVal =
+          args.text_gone != null || args.textGone != null
+            ? String(args.text_gone ?? args.textGone)
+            : undefined;
+        const urlContainsVal =
+          args.url_contains != null || args.urlContains != null
+            ? String(args.url_contains ?? args.urlContains)
+            : undefined;
+        const networkIdleVal =
+          args.network_idle_ms != null || args.networkIdleMs != null
+            ? Number(args.network_idle_ms ?? args.networkIdleMs)
+            : undefined;
+        const stateVal = args.state != null ? String(args.state) : undefined;
+        const hasRichPredicates =
+          textVal !== undefined ||
+          textGoneVal !== undefined ||
+          urlContainsVal !== undefined ||
+          networkIdleVal !== undefined;
+
+        if (hasRichPredicates) {
+          await ctrl.waitFor(
+            {
+              ...(selector != null ? { selector } : {}),
+              ...(stateVal !== undefined ? { state: stateVal } : {}),
+              ...(textVal !== undefined ? { text: textVal } : {}),
+              ...(textGoneVal !== undefined ? { textGone: textGoneVal, text_gone: textGoneVal } : {}),
+              ...(urlContainsVal !== undefined
+                ? { urlContains: urlContainsVal, url_contains: urlContainsVal }
+                : {}),
+              ...(networkIdleVal !== undefined
+                ? { networkIdleMs: networkIdleVal, network_idle_ms: networkIdleVal }
+                : {}),
+              timeout: timeoutMs,
+              timeoutMs,
+            },
+            timeoutMs,
+          );
+        } else if (selector != null) {
+          if (stateVal !== undefined) {
+            await ctrl.waitFor(selector, { state: stateVal, timeout: timeoutMs, timeoutMs });
+          } else {
+            await ctrl.waitFor(selector, timeoutMs);
+          }
+        } else {
+          const sleepDuration = args.timeout_ms != null || args.timeoutMs != null ? timeoutMs : 500;
+          await ctrl.waitFor(sleepDuration, timeoutMs);
+        }
         break;
       }
 
@@ -748,19 +934,34 @@ export function createComputerUseServer({
         );
     }
 
+    const waitAfterMs = Number(args.wait_after_ms ?? args.waitAfterMs ?? 0);
+    if (Number.isFinite(waitAfterMs) && waitAfterMs > 0) {
+      await sleepMs(Math.min(30000, waitAfterMs));
+    }
+
     const content = [{ type: "text", text: actionSummary }];
-    const returnState = args.return_state ?? args.returnState ?? defaultReturnState;
+    const returnStateMode = normalizeReturnStateMode(
+      args.return_state ?? args.returnState,
+      defaultReturnMode,
+    );
+    const maxElementsRaw = args.max_elements ?? args.maxElements;
+    const maxElements =
+      maxElementsRaw != null && Number.isFinite(Number(maxElementsRaw))
+        ? Math.max(1, Math.floor(Number(maxElementsRaw)))
+        : undefined;
     const includeScreenshot = Boolean(args.include_screenshot ?? args.includeScreenshot);
-    if (returnState) {
-      const ax = await ctrl.getAXState({ disableDiffing: false });
+    if (returnStateMode !== "none") {
+      const ax = await ctrl.getAXState({
+        disableDiffing: returnStateMode === "full" || Boolean(args.disable_diff ?? args.disableDiff),
+        mode: returnStateMode,
+        ...(maxElements != null ? { maxElements } : {}),
+      });
       content.push({ type: "text", text: ax.stateText });
     }
     if (includeScreenshot) {
-      const shot = await ctrl.getScreenshot({ markOnly: !returnState, includeCursor });
-      content.push({
-        type: "image",
-        data: shot.base64,
-        mimeType: shot.mimeType,
+      await appendOptionalBrowserScreenshot(content, ctrl, {
+        markOnly: returnStateMode === "none",
+        includeCursor,
       });
     }
 
@@ -840,13 +1041,10 @@ export function createComputerUseServer({
       if (action === "hide") {
         return ctrl.hideCursor();
       }
-      const elIdx =
-        args.element_index != null || args.elementIndex != null
-          ? Number(args.element_index ?? args.elementIndex)
-          : undefined;
+      const elIdx = normalizeElementTarget(args.element_index ?? args.elementIndex);
       const selector = args.selector != null ? String(args.selector) : undefined;
       let target;
-      if (elIdx != null) target = elIdx;
+      if (elIdx !== undefined) target = elIdx;
       else if (selector) target = selector;
       else if (args.x != null && args.y != null) {
         const bx = Number(args.x);
@@ -1244,7 +1442,14 @@ export function createComputerUseServer({
           suffix: { type: "string", description: "Disambiguating suffix for select_text." },
           selection_type: { type: "string", enum: ["text", "cursor_before", "cursor_after"] },
           secondary_action: { type: "string", description: "AX action name ('ShowMenu', 'Increment', 'Decrement', 'Expand', 'Collapse')." },
-          return_state: { type: "boolean", description: "Return updated AX state diff after action (default true)." },
+          wait_after_ms: { type: "number", description: "Optional settle delay in ms after executing the action (max 30000)." },
+          return_state: {
+            anyOf: [
+              { type: "string", enum: ["diff", "summary", "none", "full"] },
+              { type: "boolean" },
+            ],
+            description: "Post-action AX state mode: 'diff' | 'summary' | 'none' | 'full' (or boolean; defaults to 'summary' for mechanical actions, 'diff' for mutations).",
+          },
           include_screenshot: { type: "boolean", description: "Include updated window screenshot (default false)." },
           include_cursor: { type: "boolean", description: "Include virtual cursor overlay in screenshot (default false)." },
         },
@@ -1327,7 +1532,14 @@ export function createComputerUseServer({
             type: "boolean",
             description: "Do not place new extension tab into a Tab Group.",
           },
-          return_state: { type: "boolean", description: "Return initial indexed AX state for each opened tab (default true)." },
+          return_state: {
+            anyOf: [
+              { type: "string", enum: ["diff", "summary", "none", "full"] },
+              { type: "boolean" },
+            ],
+            description: "Initial indexed AX state mode for each opened tab ('diff' | 'summary' | 'none' | 'full' or boolean; default true).",
+          },
+          max_elements: { type: "number", description: "Optional max indexed AX elements per opened tab (default 300)." },
           include_screenshot: { type: "boolean", description: "Include initial live CDP JPEG screenshot(s) (default false)." },
           include_cursor: { type: "boolean", description: "Composite in-tab virtual cursor overlay in screenshot (default false)." },
         },
@@ -1350,6 +1562,14 @@ export function createComputerUseServer({
           include_cursor: { type: "boolean", description: "Include in-tab virtual cursor & highlight overlay in screenshot (default false)." },
           screenshot_only: { type: "boolean", description: "Return only screenshot (resets AX diff baseline)." },
           disable_diff: { type: "boolean", description: "Return full DOM/AX tree instead of diff." },
+          return_state: {
+            anyOf: [
+              { type: "string", enum: ["diff", "summary", "full"] },
+              { type: "boolean" },
+            ],
+            description: "State output mode: 'diff' (default), 'summary', or 'full'.",
+          },
+          max_elements: { type: "number", description: "Optional max indexed AX elements to emit (default 300)." },
         },
       },
       handler: runBrowserTabState,
@@ -1403,11 +1623,26 @@ export function createComputerUseServer({
               "wait_for",
             ],
           },
-          element_index: { type: "number", description: "Element index [N] from browser_tab_state." },
-          from_element_index: { type: "number", description: "Drag start element index [N]." },
-          to_element_index: { type: "number", description: "Drag end element index [N]." },
-          trigger_element_index: { type: "number", description: "For upload_files: file-chooser button element index [N]." },
-          click_element_index: { type: "number", description: "For wait_for_download: element index [N] to click." },
+          element_index: {
+            anyOf: [{ type: "number" }, { type: "string" }],
+            description: "Element index [N] or cross-origin OOPIF target 'f1:12' from browser_tab_state.",
+          },
+          from_element_index: {
+            anyOf: [{ type: "number" }, { type: "string" }],
+            description: "Drag start element index [N] or 'f1:12'.",
+          },
+          to_element_index: {
+            anyOf: [{ type: "number" }, { type: "string" }],
+            description: "Drag end element index [N] or 'f1:12'.",
+          },
+          trigger_element_index: {
+            anyOf: [{ type: "number" }, { type: "string" }],
+            description: "For upload_files: file-chooser button element index [N] or 'f1:12'.",
+          },
+          click_element_index: {
+            anyOf: [{ type: "number" }, { type: "string" }],
+            description: "For wait_for_download: element index [N] or 'f1:12' to click.",
+          },
           selector: { type: "string", description: "CSS selector, 'text=...', or 'role=...' target." },
           from_selector: { type: "string", description: "Drag start selector." },
           to_selector: { type: "string", description: "Drag end selector." },
@@ -1438,6 +1673,7 @@ export function createComputerUseServer({
           url: { type: "string", description: "URL for goto, wait_for_download, get_cookies, or clear_cookies." },
           urls: { type: "array", items: { type: "string" }, description: "URLs filter for get_cookies." },
           expression: { type: "string", description: "JS expression for action='evaluate'." },
+          frame: { type: "string", description: "Optional cross-origin OOPIF frame alias (e.g. 'f1') for action='evaluate'." },
           files: { type: "array", items: { type: "string" }, description: "Local file paths for upload_files." },
           prefer_data_transfer: { type: "boolean", description: "For upload_files: force in-page DataTransfer File fallback." },
           accept: { type: "boolean", description: "For handle_dialog: accept/OK (true) or dismiss (false), default true." },
@@ -1460,8 +1696,24 @@ export function createComputerUseServer({
           remove_keys: { type: "array", items: { type: "string" }, description: "Keys to remove for set_storage." },
           clear: { type: "boolean", description: "Clear buffer/storage for get_console_logs, get_network_requests, or set_storage." },
           limit: { type: "number", description: "Max entries for list_downloads, get_console_logs, or get_network_requests." },
+          state: {
+            type: "string",
+            enum: ["visible", "hidden", "attached", "detached"],
+            description: "For wait_for: target element state predicate.",
+          },
+          text_gone: { type: "string", description: "For wait_for: wait until substring disappears from page text." },
+          url_contains: { type: "string", description: "For wait_for: wait until location.href contains substring." },
+          network_idle_ms: { type: "number", description: "For wait_for: wait until no inflight network requests for N ms." },
           timeout_ms: { type: "number", description: "Timeout in ms for wait_for, upload_files, or wait_for_download." },
-          return_state: { type: "boolean", description: "Return updated AX state diff after action (default true for mutations, false for queries)." },
+          wait_after_ms: { type: "number", description: "Optional settle delay in ms after executing the action (max 30000)." },
+          max_elements: { type: "number", description: "Optional max indexed AX elements in post-action state (default 300)." },
+          return_state: {
+            anyOf: [
+              { type: "string", enum: ["diff", "summary", "none", "full"] },
+              { type: "boolean" },
+            ],
+            description: "Post-action AX state mode: 'diff' | 'summary' | 'none' | 'full' (or boolean; defaults to 'summary' for scroll/hover/wait_for/press_key, 'diff' for state mutations, 'none' for queries).",
+          },
           include_screenshot: { type: "boolean", description: "Include updated live screenshot (default false)." },
           include_cursor: { type: "boolean", description: "Include virtual cursor overlay in screenshot (default false)." },
         },
@@ -1574,7 +1826,6 @@ export function createComputerUseServer({
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
       inputSchema: {
         type: "object",
-        required: ["steps"],
         properties: {
           parallel: {
             type: "boolean",
@@ -1610,12 +1861,41 @@ export function createComputerUseServer({
               additionalProperties: true,
             },
           },
+          actions: {
+            type: "array",
+            description: "Fallback alias for 'steps' (same item shape).",
+            items: {
+              type: "object",
+              required: ["kind"],
+              properties: {
+                kind: {
+                  type: "string",
+                  enum: [
+                    "window_action",
+                    "get_window_state",
+                    "manage_windows",
+                    "launch_app",
+                    "browser_open_tab",
+                    "browser_tab_state",
+                    "browser_tab_action",
+                    "browser_manage",
+                    "cursor_control",
+                  ],
+                },
+              },
+              additionalProperties: true,
+            },
+          },
         },
       },
       handler: async (args) => {
-        const steps = args?.steps;
+        const steps = Array.isArray(args?.steps)
+          ? args.steps
+          : Array.isArray(args?.actions)
+            ? args.actions
+            : null;
         if (!Array.isArray(steps) || steps.length === 0) {
-          throw new TypeError("batch_execute requires a non-empty 'steps' array");
+          throw new TypeError("batch_execute requires a non-empty 'steps' (or 'actions') array");
         }
         const parallel = args?.parallel ?? true;
         const stopOnError = Boolean(args?.stop_on_error);
@@ -1765,6 +2045,7 @@ const isMain = (() => {
 })();
 
 if (isMain) {
+  registerProcessErrorHandlers(process.stderr);
   const { mcp } = createComputerUseServer();
   const cleanExit = () => {
     void mcp.shutdown().finally(() => process.exit(0));

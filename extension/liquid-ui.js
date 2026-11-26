@@ -470,6 +470,9 @@
       addPath("M12 11v5M12 8h.01");
     } else if (name === "sort") {
       addPath("M8 9l4-4 4 4M8 15l4 4 4-4");
+    } else if (name === "copy") {
+      svg.appendChild(svgEl("rect", { x: "9", y: "9", width: "11", height: "11", rx: "2" }));
+      addPath("M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1");
     }
 
     return svg;
@@ -632,6 +635,7 @@
   function renderSimulator(spec, opts) {
     const inputs = Array.isArray(spec.inputs) ? spec.inputs : [];
     const outputs = Array.isArray(spec.outputs) ? spec.outputs : [];
+    const rawPresets = Array.isArray(spec.presets) ? spec.presets : [];
     const plot = spec.plot && typeof spec.plot === "object" ? spec.plot : null;
 
     const { card, headerActions, bodyMount } = createCardShell(spec, {
@@ -641,6 +645,7 @@
 
     const initialValues = Object.create(null);
     const currentValues = Object.create(null);
+    const inputById = new Map();
     const normalizedInputs = inputs.map((inp, idx) => {
       const id = typeof inp?.id === "string" && inp.id.trim() ? inp.id.trim() : `v${idx}`;
       const min = Number.isFinite(Number(inp?.min)) ? Number(inp.min) : 0;
@@ -651,9 +656,11 @@
       const val = Math.min(safeMax, Math.max(min, rawVal));
       initialValues[id] = val;
       currentValues[id] = val;
-      return {
+      const normalized = {
         id,
         label: String(inp?.label || id),
+        description: typeof inp?.description === "string" ? inp.description.trim() : "",
+        accentColor: `var(--lui-series-${idx % 6})`,
         min,
         max: safeMax,
         step,
@@ -663,6 +670,8 @@
         format: inp?.format || "",
         decimals: typeof inp?.decimals === "number" ? inp.decimals : null,
       };
+      inputById.set(id, normalized);
+      return normalized;
     });
 
     const resetBtn = el(
@@ -681,8 +690,126 @@
       headerActions.appendChild(resetBtn);
     }
 
-    if (typeof spec.formulaDisplay === "string" && spec.formulaDisplay.trim()) {
-      bodyMount.appendChild(el("div", { className: "lui-formula-strip", text: spec.formulaDisplay.trim() }));
+    // Synesthetic cross-highlighting state between formula chips & slider rows
+    let highlightedVarId = null;
+    const formulaChipElsById = new Map();
+    const liveFormulaValElsById = new Map();
+    const sliderRowElsById = new Map();
+    const rangeInputById = new Map();
+    let formulaCaptionEl = null;
+
+    function setHighlightedVar(varId) {
+      const next = varId && inputById.has(varId) ? varId : null;
+      if (highlightedVarId === next) return;
+      highlightedVarId = next;
+      for (const [id, chips] of formulaChipElsById.entries()) {
+        for (const c of chips) c.classList.toggle("is-linked-active", id === highlightedVarId);
+      }
+      for (const [id, row] of sliderRowElsById.entries()) {
+        row.classList.toggle("is-linked-active", id === highlightedVarId);
+      }
+      if (formulaCaptionEl) {
+        const activeInp = highlightedVarId ? inputById.get(highlightedVarId) : null;
+        if (activeInp && activeInp.description) {
+          formulaCaptionEl.textContent = `${activeInp.label} — ${activeInp.description}`;
+          formulaCaptionEl.classList.remove("lui-hidden");
+        } else {
+          formulaCaptionEl.textContent = "";
+          formulaCaptionEl.classList.add("lui-hidden");
+        }
+      }
+    }
+
+    const formulaVarIds = new Set();
+    const rawFormulaDisplay = typeof spec.formulaDisplay === "string" ? spec.formulaDisplay.trim() : "";
+    if (rawFormulaDisplay) {
+      const symbolicRow = el("div", "lui-formula-symbolic");
+      const liveRow = el("div", "lui-formula-live");
+      const parts = rawFormulaDisplay.split(/([a-zA-Z_][a-zA-Z0-9_]*)/g);
+
+      for (const part of parts) {
+        if (!part) continue;
+        const matchedInp = inputById.get(part);
+        if (matchedInp) {
+          formulaVarIds.add(matchedInp.id);
+          const chipBtn = el("button", {
+            type: "button",
+            className: "lui-var-chip",
+            text: part,
+            title: matchedInp.description ? `${matchedInp.label}: ${matchedInp.description}` : matchedInp.label,
+            dataset: { varId: matchedInp.id },
+            style: { "--lui-var-accent": matchedInp.accentColor },
+            onMouseenter: () => setHighlightedVar(matchedInp.id),
+            onMouseleave: () => setHighlightedVar(null),
+            onFocus: () => setHighlightedVar(matchedInp.id),
+            onBlur: () => setHighlightedVar(null),
+            onClick: () => {
+              setHighlightedVar(matchedInp.id);
+              rangeInputById.get(matchedInp.id)?.focus?.();
+            },
+          });
+          if (!formulaChipElsById.has(matchedInp.id)) formulaChipElsById.set(matchedInp.id, []);
+          formulaChipElsById.get(matchedInp.id).push(chipBtn);
+          symbolicRow.appendChild(chipBtn);
+
+          const liveSpan = el("span", {
+            className: "lui-var-live-val",
+            text: formatValue(currentValues[matchedInp.id], matchedInp),
+            dataset: { varId: matchedInp.id },
+            style: { "--lui-var-accent": matchedInp.accentColor },
+          });
+          if (!liveFormulaValElsById.has(matchedInp.id)) liveFormulaValElsById.set(matchedInp.id, []);
+          liveFormulaValElsById.get(matchedInp.id).push(liveSpan);
+          liveRow.appendChild(liveSpan);
+        } else {
+          symbolicRow.appendChild(document.createTextNode(part));
+          liveRow.appendChild(document.createTextNode(part));
+        }
+      }
+
+      const formulaBox = el("div", "lui-formula-strip", symbolicRow);
+      if (formulaVarIds.size > 0) {
+        formulaBox.appendChild(liveRow);
+        formulaCaptionEl = el("div", "lui-formula-caption lui-hidden");
+        formulaBox.appendChild(formulaCaptionEl);
+      }
+      bodyMount.appendChild(formulaBox);
+    }
+
+    // Optional 1-click presets row
+    const normalizedPresets = rawPresets
+      .map((p) => {
+        if (!p || typeof p !== "object") return null;
+        const label = typeof p.label === "string" ? p.label.trim() : "";
+        const values = p.values && typeof p.values === "object" ? p.values : null;
+        if (!label || !values) return null;
+        return { label, values };
+      })
+      .filter(Boolean);
+
+    const presetBtnRefs = [];
+    if (normalizedPresets.length > 0 && normalizedInputs.length > 0) {
+      const presetRow = el("div", "lui-preset-row");
+      for (const preset of normalizedPresets) {
+        const pBtn = el("button", {
+          type: "button",
+          className: "lui-preset-btn",
+          text: preset.label,
+          onClick: () => {
+            for (const ref of sliderRefs) {
+              if (hasOwn(preset.values, ref.inp.id)) {
+                const v = Number(preset.values[ref.inp.id]);
+                if (Number.isFinite(v)) ref.syncControlUI(v);
+              }
+            }
+            if (plotRefs) plotRefs.hoverIdx = null;
+            recompute();
+          },
+        });
+        presetBtnRefs.push({ preset, btn: pBtn });
+        presetRow.appendChild(pBtn);
+      }
+      bodyMount.appendChild(presetRow);
     }
 
     // Output cards
@@ -703,9 +830,30 @@
       bodyMount.appendChild(outputsGrid);
     }
 
-    // Optional live plot container
+    // Optional live plot container (supports single plot.formula AND multi-curve plot.series)
+    const plotSeriesDefs = [];
+    if (plot) {
+      if (Array.isArray(plot.series) && plot.series.length > 0) {
+        plot.series.forEach((s, idx) => {
+          if (typeof s?.formula === "string" && s.formula.trim()) {
+            plotSeriesDefs.push({
+              name: String(s.name || `Curve ${idx + 1}`),
+              formula: s.formula.trim(),
+              color: sanitizeColor(s.color, idx),
+            });
+          }
+        });
+      } else if (typeof plot.formula === "string" && plot.formula.trim()) {
+        plotSeriesDefs.push({
+          name: String(plot.yLabel || "Current"),
+          formula: plot.formula.trim(),
+          color: "var(--lui-series-0)",
+        });
+      }
+    }
+
     let plotRefs = null;
-    if (plot && typeof plot.formula === "string" && plot.formula.trim()) {
+    if (plot && plotSeriesDefs.length > 0) {
       const readoutEl = el("div", { className: "lui-chart-readout" });
       const svg = svgEl("svg", {
         class: "lui-chart-svg",
@@ -714,13 +862,26 @@
         "aria-label": plot.yLabel || spec.title || "Simulation curve",
       });
       const captionText = [plot.yLabel, plot.xLabel].filter(Boolean).join(" vs ");
-      const wrap = el(
-        "div",
-        "lui-chart-wrap",
+      const wrapChildren = [
         el("div", "lui-chart-top", el("span", { className: "lui-chart-caption", text: captionText || "Live curve" }), readoutEl),
         svg,
-      );
-      bodyMount.appendChild(wrap);
+      ];
+      if (plotSeriesDefs.length > 1) {
+        const legend = el(
+          "div",
+          "lui-chart-legend",
+          plotSeriesDefs.map((s) =>
+            el(
+              "span",
+              "lui-legend-item",
+              el("span", { className: "lui-legend-swatch", style: { background: s.color } }),
+              s.name,
+            ),
+          ),
+        );
+        wrapChildren.push(legend);
+      }
+      bodyMount.appendChild(el("div", "lui-chart-wrap", wrapChildren));
       plotRefs = { svg, readoutEl, hoverIdx: null };
     }
 
@@ -748,6 +909,7 @@
         "aria-label": inp.label,
         style: { "--lui-pct": `${pct.toFixed(2)}%` },
       });
+      rangeInputById.set(inp.id, rangeInput);
 
       const numChildren = [];
       const unitPos =
@@ -760,13 +922,38 @@
         numChildren.push(el("span", { className: "lui-slider-unit", text: inp.unit }));
       }
 
+      const labelChildren = [];
+      if (formulaVarIds.has(inp.id)) {
+        labelChildren.push(
+          el("span", { className: "lui-var-dot", style: { background: inp.accentColor } }),
+        );
+      }
+      labelChildren.push(el("span", { className: "lui-slider-label-text", text: inp.label }));
+
       const row = el(
         "div",
-        "lui-slider-row",
-        el("div", "lui-slider-top", el("span", { className: "lui-slider-label", text: inp.label }), el("div", "lui-slider-num-wrap", numChildren)),
+        {
+          className: "lui-slider-row",
+          dataset: { varId: inp.id },
+          style: { "--lui-var-accent": inp.accentColor },
+          onMouseenter: () => setHighlightedVar(inp.id),
+          onMouseleave: () => setHighlightedVar(null),
+        },
+        el(
+          "div",
+          "lui-slider-top",
+          el("span", "lui-slider-label", labelChildren),
+          el("div", "lui-slider-num-wrap", numChildren),
+        ),
         rangeInput,
       );
+      sliderRowElsById.set(inp.id, row);
       controlsWrap.appendChild(row);
+
+      rangeInput.addEventListener("focus", () => setHighlightedVar(inp.id));
+      rangeInput.addEventListener("blur", () => setHighlightedVar(null));
+      numInput.addEventListener("focus", () => setHighlightedVar(inp.id));
+      numInput.addEventListener("blur", () => setHighlightedVar(null));
 
       const syncControlUI = (val) => {
         const clamped = Math.min(inp.max, Math.max(inp.min, val));
@@ -810,10 +997,40 @@
       bodyMount.appendChild(controlsWrap);
     }
 
+    function buildScopeFromValues(valuesObj) {
+      const scope = Object.create(null);
+      for (const inp of normalizedInputs) {
+        scope[inp.id] = valuesObj[inp.id];
+      }
+      for (const ref of outputRefs) {
+        const outSpec = ref.spec;
+        let val = NaN;
+        if (typeof outSpec?.formula === "string" && outSpec.formula.trim()) {
+          try {
+            val = safeEvaluateFormula(outSpec.formula, scope);
+          } catch {
+            val = NaN;
+          }
+        }
+        if (Number.isFinite(val)) {
+          val = normalizeZero(val);
+          if (typeof outSpec?.id === "string" && outSpec.id.trim()) {
+            scope[outSpec.id.trim()] = val;
+          }
+        }
+      }
+      return scope;
+    }
+
     function computeScope() {
       const scope = Object.create(null);
       for (const inp of normalizedInputs) {
         scope[inp.id] = currentValues[inp.id];
+        const liveEls = liveFormulaValElsById.get(inp.id);
+        if (liveEls) {
+          const formatted = formatValue(currentValues[inp.id], inp);
+          for (const node of liveEls) node.textContent = formatted;
+        }
       }
       for (const ref of outputRefs) {
         const outSpec = ref.spec;
@@ -833,11 +1050,20 @@
         }
         ref.valueEl.textContent = formatValue(val, outSpec);
       }
+      for (const pRef of presetBtnRefs) {
+        const keys = Object.keys(pRef.preset.values);
+        const matches =
+          keys.length > 0 &&
+          keys.every((k) => hasOwn(currentValues, k) && Math.abs(currentValues[k] - Number(pRef.preset.values[k])) < 1e-6);
+        pRef.btn.classList.toggle("is-active", matches);
+      }
       return scope;
     }
 
+    const initialScope = buildScopeFromValues(initialValues);
+
     function renderLivePlot(baseScope) {
-      if (!plotRefs) return;
+      if (!plotRefs || plotSeriesDefs.length === 0) return;
       const { svg, readoutEl } = plotRefs;
       clearNode(svg);
 
@@ -848,24 +1074,42 @@
       const xMin = Number.isFinite(rawMin) ? rawMin : matchingSlider ? matchingSlider.min : 0;
       const xMax = Number.isFinite(rawMax) && rawMax > xMin ? rawMax : matchingSlider ? matchingSlider.max : xMin + 10;
       const steps = Math.max(4, Math.min(64, Math.trunc(Number(plot.steps) || 24)));
-      const kind = plot.kind === "bar" ? "bar" : "line";
+      const kind = plot.kind === "bar" && plotSeriesDefs.length === 1 ? "bar" : "line";
 
-      const points = [];
-      for (let i = 0; i <= steps; i++) {
-        const xi = xMin + ((xMax - xMin) * i) / steps;
-        const ptScope = Object.assign(Object.create(null), baseScope);
-        ptScope.x = xi;
-        ptScope[xVar] = xi;
-        let yi = NaN;
-        try {
-          yi = safeEvaluateFormula(plot.formula, ptScope);
-        } catch {
-          yi = NaN;
+      const sampleCurve = (formulaStr, scopeObj) => {
+        const pts = [];
+        for (let i = 0; i <= steps; i++) {
+          const xi = xMin + ((xMax - xMin) * i) / steps;
+          const ptScope = Object.assign(Object.create(null), scopeObj);
+          ptScope.x = xi;
+          ptScope[xVar] = xi;
+          let yi = NaN;
+          try {
+            yi = safeEvaluateFormula(formulaStr, ptScope);
+          } catch {
+            yi = NaN;
+          }
+          pts.push({ x: normalizeZero(xi), y: Number.isFinite(yi) ? normalizeZero(yi) : NaN });
         }
-        points.push({ x: normalizeZero(xi), y: Number.isFinite(yi) ? normalizeZero(yi) : NaN });
-      }
+        return pts;
+      };
 
-      const validYs = points.map((p) => p.y).filter((y) => Number.isFinite(y));
+      const seriesPoints = plotSeriesDefs.map((sDef) => ({
+        ...sDef,
+        points: sampleCurve(sDef.formula, baseScope),
+      }));
+      const primarySeries = seriesPoints[0];
+      const points = primarySeries.points;
+      const showBaselineGhost = kind !== "bar" && isModified();
+      const baselinePoints = showBaselineGhost ? sampleCurve(primarySeries.formula, initialScope) : [];
+
+      const validYs = [];
+      for (const s of seriesPoints) {
+        for (const p of s.points) if (Number.isFinite(p.y)) validYs.push(p.y);
+      }
+      for (const p of baselinePoints) {
+        if (Number.isFinite(p.y)) validYs.push(p.y);
+      }
       if (validYs.length === 0) {
         readoutEl.textContent = "—";
         return;
@@ -944,7 +1188,7 @@
             width: barW.toFixed(1),
             height: height.toFixed(1),
             rx: Math.min(3, barW / 2).toFixed(1),
-            fill: "var(--lui-series-0)",
+            fill: primarySeries.color,
             opacity: plotRefs.hoverIdx === null || plotRefs.hoverIdx === idx ? "0.9" : "0.42",
             class: "lui-svg-bar",
           });
@@ -955,39 +1199,71 @@
           svg.appendChild(bar);
         });
       } else {
-        // Line with subtle area fill
-        const gradId = `lui-sim-grad-${Math.random().toString(36).slice(2, 8)}`;
-        const defs = svgEl(
-          "defs",
-          {},
-          svgEl(
-            "linearGradient",
-            { id: gradId, x1: "0", y1: "0", x2: "0", y2: "1" },
-            svgEl("stop", { offset: "0%", "stop-color": "var(--lui-series-0)", "stop-opacity": "0.24" }),
-            svgEl("stop", { offset: "100%", "stop-color": "var(--lui-series-0)", "stop-opacity": "0.0" }),
-          ),
-        );
-        svg.appendChild(defs);
+        // Dashed baseline ghost curve when parameters differ from initial values
+        if (showBaselineGhost) {
+          const validBase = baselinePoints.filter((p) => Number.isFinite(p.y));
+          if (validBase.length >= 2) {
+            const ghostCmds = validBase
+              .map((p, idx) => `${idx === 0 ? "M" : "L"}${xToPx(p.x).toFixed(1)},${yToPx(p.y).toFixed(1)}`)
+              .join(" ");
+            svg.appendChild(
+              svgEl("path", {
+                d: ghostCmds,
+                fill: "none",
+                stroke: "var(--text-muted)",
+                "stroke-width": "1.5",
+                "stroke-dasharray": "4 3",
+                opacity: "0.35",
+                class: "lui-baseline-ghost",
+              }),
+            );
+          }
+        }
 
-        const validPts = points.filter((p) => Number.isFinite(p.y));
-        if (validPts.length >= 2) {
+        // Single-curve area fill for primary curve when 1 series
+        if (seriesPoints.length === 1) {
+          const validPts = points.filter((p) => Number.isFinite(p.y));
+          if (validPts.length >= 2) {
+            const gradId = `lui-sim-grad-${Math.random().toString(36).slice(2, 8)}`;
+            svg.appendChild(
+              svgEl(
+                "defs",
+                {},
+                svgEl(
+                  "linearGradient",
+                  { id: gradId, x1: "0", y1: "0", x2: "0", y2: "1" },
+                  svgEl("stop", { offset: "0%", "stop-color": primarySeries.color, "stop-opacity": "0.24" }),
+                  svgEl("stop", { offset: "100%", "stop-color": primarySeries.color, "stop-opacity": "0.0" }),
+                ),
+              ),
+            );
+            const lineCmds = validPts
+              .map((p, idx) => `${idx === 0 ? "M" : "L"}${xToPx(p.x).toFixed(1)},${yToPx(p.y).toFixed(1)}`)
+              .join(" ");
+            const firstX = xToPx(validPts[0].x).toFixed(1);
+            const lastX = xToPx(validPts[validPts.length - 1].x).toFixed(1);
+            const baseBottom = (padT + plotH).toFixed(1);
+            svg.appendChild(
+              svgEl("path", {
+                d: `${lineCmds} L${lastX},${baseBottom} L${firstX},${baseBottom} Z`,
+                fill: `url(#${gradId})`,
+              }),
+            );
+          }
+        }
+
+        // Active curve paths (supports 1 or multi-curve series)
+        for (const s of seriesPoints) {
+          const validPts = s.points.filter((p) => Number.isFinite(p.y));
+          if (validPts.length < 2) continue;
           const lineCmds = validPts
             .map((p, idx) => `${idx === 0 ? "M" : "L"}${xToPx(p.x).toFixed(1)},${yToPx(p.y).toFixed(1)}`)
             .join(" ");
-          const firstX = xToPx(validPts[0].x).toFixed(1);
-          const lastX = xToPx(validPts[validPts.length - 1].x).toFixed(1);
-          const baseBottom = (padT + plotH).toFixed(1);
-          svg.appendChild(
-            svgEl("path", {
-              d: `${lineCmds} L${lastX},${baseBottom} L${firstX},${baseBottom} Z`,
-              fill: `url(#${gradId})`,
-            }),
-          );
           svg.appendChild(
             svgEl("path", {
               d: lineCmds,
               fill: "none",
-              stroke: "var(--lui-series-0)",
+              stroke: s.color,
               "stroke-width": "2.2",
               "stroke-linecap": "round",
               "stroke-linejoin": "round",
@@ -1006,7 +1282,7 @@
         ptScope.x = curX;
         ptScope[xVar] = curX;
         try {
-          const curY = safeEvaluateFormula(plot.formula, ptScope);
+          const curY = safeEvaluateFormula(primarySeries.formula, ptScope);
           if (Number.isFinite(curY)) {
             activePt = { x: normalizeZero(curX), y: normalizeZero(curY) };
           }
@@ -1025,7 +1301,7 @@
             x2: ax.toFixed(1),
             y1: padT,
             y2: padT + plotH,
-            stroke: "var(--lui-series-0)",
+            stroke: primarySeries.color,
             "stroke-width": "1",
             "stroke-dasharray": "2 2",
             opacity: "0.45",
@@ -1037,7 +1313,7 @@
             cy: ay.toFixed(1),
             r: "4",
             fill: "var(--surface-card)",
-            stroke: "var(--lui-series-0)",
+            stroke: primarySeries.color,
             "stroke-width": "2.2",
           }),
         );
@@ -2519,6 +2795,926 @@
   }
 
   // ==========================================================================
+  // 9. Guided Steps / Interactive Walkthrough Widget
+  // ==========================================================================
+
+  function normalizeGuidedSteps(spec) {
+    const rawSteps = Array.isArray(spec?.steps) ? spec.steps : [];
+    return rawSteps
+      .map((st, idx) => {
+        if (typeof st === "string") {
+          const text = st.trim();
+          return text
+            ? { title: `Step ${idx + 1}`, body: text, code: "", codeLang: "", hint: "", verifyPrompt: "" }
+            : null;
+        }
+        if (!st || typeof st !== "object") return null;
+        const title = String(st.title || st.label || `Step ${idx + 1}`).trim();
+        const body = String(st.body ?? st.description ?? st.content ?? st.detail ?? "").trim();
+        const code =
+          typeof st.code === "string"
+            ? st.code.replace(/\n$/, "")
+            : typeof st.command === "string"
+              ? st.command.replace(/\n$/, "")
+              : "";
+        const codeLang =
+          typeof st.codeLang === "string"
+            ? st.codeLang.trim()
+            : typeof st.language === "string"
+              ? st.language.trim()
+              : "";
+        const hint = typeof st.hint === "string" ? st.hint.trim() : "";
+        const verifyPrompt = typeof st.verifyPrompt === "string" ? st.verifyPrompt.trim() : "";
+        const widget = st.widget && typeof st.widget === "object" && !Array.isArray(st.widget) ? st.widget : null;
+        if (!title && !body && !code && !widget) return null;
+        return { title, body, code, codeLang, hint, verifyPrompt, widget };
+      })
+      .filter(Boolean);
+  }
+
+  function renderGuidedSteps(spec, opts = {}) {
+    const steps = normalizeGuidedSteps(spec);
+    const { card, bodyMount } = createCardShell(spec, opts);
+
+    if (steps.length === 0) {
+      bodyMount.appendChild(el("div", { className: "lui-empty-note", text: "No walkthrough steps provided." }));
+      return card;
+    }
+
+    const depth = Number(opts._depth || 0);
+    let idx = 0;
+    let completed = false;
+    const visited = new Set([0]);
+    const hintsOpen = new Set();
+    let copyResetTimer = null;
+
+    card.setAttribute("tabindex", "0");
+    card.setAttribute(
+      "aria-label",
+      typeof spec?.title === "string" && spec.title.trim() ? spec.title.trim() : "Guided steps",
+    );
+
+    const stage = el("div", "lui-guided-stage");
+    bodyMount.appendChild(stage);
+
+    function stepTo(nextIdx) {
+      const clamped = Math.max(0, Math.min(steps.length - 1, nextIdx));
+      if (clamped === idx && !completed) return;
+      idx = clamped;
+      visited.add(idx);
+      completed = false;
+      renderStep();
+    }
+
+    card.addEventListener("keydown", (ev) => {
+      const tag = String(ev.target?.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || ev.target?.isContentEditable) return;
+      if (ev.key === "ArrowLeft" && idx > 0) {
+        ev.preventDefault();
+        stepTo(idx - 1);
+      } else if (ev.key === "ArrowRight" && idx < steps.length - 1) {
+        ev.preventDefault();
+        stepTo(idx + 1);
+      }
+    });
+
+    function renderStep() {
+      if (copyResetTimer) {
+        clearTimeout(copyResetTimer);
+        copyResetTimer = null;
+      }
+      clearNode(stage);
+
+      const step = steps[idx];
+      const isFirst = idx === 0;
+      const isLast = idx === steps.length - 1;
+      const progressPct = completed ? 100 : ((idx + 1) / steps.length) * 100;
+
+      stage.appendChild(
+        el(
+          "div",
+          "lui-progress-meta",
+          el("span", { text: `Step ${idx + 1} of ${steps.length}` }),
+          el("span", { text: completed ? "Completed" : `${Math.round(progressPct)}%` }),
+        ),
+      );
+      stage.appendChild(
+        el(
+          "div",
+          "lui-progress-track",
+          el("div", {
+            className: `lui-progress-fill${completed ? " is-complete" : ""}`,
+            style: { width: `${progressPct.toFixed(1)}%` },
+          }),
+        ),
+      );
+
+      if (steps.length > 1 && steps.length <= 8) {
+        const stepper = el("div", { className: "lui-guided-stepper", role: "group", "aria-label": "Walkthrough steps" });
+        steps.forEach((sItem, sIdx) => {
+          const isCurrent = sIdx === idx;
+          const isVisited = visited.has(sIdx) && !isCurrent;
+          stepper.appendChild(
+            el("button", {
+              type: "button",
+              className: `lui-step-pill${isCurrent ? " is-active" : isVisited ? " is-visited" : ""}`,
+              text: String(sIdx + 1),
+              title: sItem.title || `Step ${sIdx + 1}`,
+              "aria-label": `Go to step ${sIdx + 1}: ${sItem.title || `Step ${sIdx + 1}`}`,
+              "aria-current": isCurrent ? "step" : undefined,
+              onClick: () => stepTo(sIdx),
+            }),
+          );
+        });
+        stage.appendChild(stepper);
+      }
+
+      const stepBox = el("div", "lui-guided-step");
+      if (step.title) {
+        stepBox.appendChild(el("div", { className: "lui-guided-step-title", text: step.title }));
+      }
+      if (step.body) {
+        stepBox.appendChild(el("div", { className: "lui-guided-step-body", text: step.body }));
+      }
+
+      if (step.code) {
+        const copyLabel = el("span", { text: "Copy" });
+        const copyBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "lui-ghost-btn lui-guided-copy-btn",
+            "aria-label": "Copy code",
+            onClick: () => {
+              const copyAction =
+                typeof opts.onCopy === "function"
+                  ? opts.onCopy(step.code)
+                  : typeof navigator !== "undefined"
+                    ? navigator.clipboard?.writeText?.(step.code)
+                    : undefined;
+              Promise.resolve(copyAction)
+                .then(() => {
+                  if (copyResetTimer) clearTimeout(copyResetTimer);
+                  copyBtn.classList.add("is-copied");
+                  copyLabel.textContent = "Copied";
+                  copyResetTimer = setTimeout(() => {
+                    copyResetTimer = null;
+                    copyBtn.classList.remove("is-copied");
+                    copyLabel.textContent = "Copy";
+                  }, 1400);
+                })
+                .catch(() => {});
+            },
+          },
+          iconSvg("copy", 12),
+          copyLabel,
+        );
+
+        stepBox.appendChild(
+          el(
+            "div",
+            "lui-guided-code",
+            el(
+              "div",
+              "lui-guided-code-bar",
+              el("span", { className: "lui-guided-code-lang", text: step.codeLang || "Code" }),
+              copyBtn,
+            ),
+            el("pre", "lui-guided-code-pre", el("code", { text: step.code })),
+          ),
+        );
+      }
+
+      if (step.widget && depth < MAX_TAB_DEPTH) {
+        stepBox.appendChild(
+          el(
+            "div",
+            "lui-guided-nested",
+            renderWidget(step.widget, { ...opts, _depth: depth + 1, _nested: true }),
+          ),
+        );
+      }
+
+      if (step.hint) {
+        const hintShown = hintsOpen.has(idx);
+        const hintBtn = el(
+          "button",
+          {
+            type: "button",
+            className: `lui-ghost-btn lui-guided-hint-btn${hintShown ? " is-active" : ""}`,
+            "aria-expanded": String(hintShown),
+            onClick: () => {
+              if (hintsOpen.has(idx)) hintsOpen.delete(idx);
+              else hintsOpen.add(idx);
+              renderStep();
+            },
+          },
+          iconSvg("lightbulb", 13),
+          hintShown ? "Hide hint" : "Show hint",
+        );
+        stepBox.appendChild(hintBtn);
+        if (hintShown) {
+          stepBox.appendChild(el("div", { className: "lui-quiz-hint-box lui-guided-hint-box", text: step.hint }));
+        }
+      }
+
+      stage.appendChild(stepBox);
+
+      if (completed) {
+        const restartBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "lui-ghost-btn",
+            onClick: () => {
+              idx = 0;
+              completed = false;
+              visited.clear();
+              visited.add(0);
+              hintsOpen.clear();
+              renderStep();
+            },
+          },
+          iconSvg("reset", 12),
+          "Restart",
+        );
+        stage.appendChild(
+          el(
+            "div",
+            "lui-guided-done-banner",
+            el("span", "lui-guided-done-copy", iconSvg("check", 13), "All steps completed."),
+            restartBtn,
+          ),
+        );
+      }
+
+      const backBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "lui-ghost-btn lui-guided-back-btn",
+          disabled: isFirst,
+          onClick: () => stepTo(idx - 1),
+        },
+        iconSvg("chevronLeft", 13),
+        "Back",
+      );
+
+      const actionButtons = [];
+      if (typeof opts.onFollowUp === "function") {
+        const verifyBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "lui-tonal-btn lui-guided-verify-btn",
+            onClick: () => {
+              const titleLabel =
+                typeof spec?.title === "string" && spec.title.trim() ? spec.title.trim() : "this walkthrough";
+              const fallbackPrompt = `Check my progress on step ${idx + 1} of "${titleLabel}" (${step.title}). Verify where I am and tell me what to do next.`;
+              opts.onFollowUp(step.verifyPrompt || fallbackPrompt);
+            },
+          },
+          iconSvg("spark", 12),
+          "Check my progress",
+        );
+        actionButtons.push(verifyBtn);
+      }
+
+      const nextBtn = el(
+        "button",
+        {
+          type: "button",
+          className: `lui-tonal-btn lui-guided-next-btn${isLast && completed ? " is-success" : " is-primary"}`,
+          onClick: () => {
+            if (!isLast) {
+              stepTo(idx + 1);
+            } else {
+              completed = !completed;
+              renderStep();
+            }
+          },
+        },
+        isLast ? (completed ? "Completed" : "Mark done") : "Next step",
+        isLast ? iconSvg("check", 12) : iconSvg("chevronRight", 13),
+      );
+      actionButtons.push(nextBtn);
+
+      stage.appendChild(el("div", "lui-guided-nav", backBtn, el("div", "lui-guided-actions", actionButtons)));
+    }
+
+    renderStep();
+    return card;
+  }
+
+  // ==========================================================================
+  // 10. Interactive Concept / Process Diagram Widget (Pure SVG DAG + Trace)
+  // ==========================================================================
+
+  function truncateSvgText(str, maxChars) {
+    const clean = String(str ?? "").trim();
+    if (clean.length <= maxChars) return clean;
+    return `${clean.slice(0, Math.max(1, maxChars - 1))}…`;
+  }
+
+  function renderDiagram(spec, opts = {}) {
+    const rawNodes = Array.isArray(spec?.nodes) ? spec.nodes.slice(0, 24) : [];
+    const rawEdges = Array.isArray(spec?.edges) ? spec.edges : [];
+    const { card, bodyMount } = createCardShell(spec, opts);
+
+    const nodes = [];
+    const nodeMap = new Map();
+    rawNodes.forEach((n, idx) => {
+      if (!n || typeof n !== "object") return;
+      const id = typeof n.id === "string" && n.id.trim() ? n.id.trim() : `n${idx}`;
+      if (nodeMap.has(id)) return;
+      const item = {
+        id,
+        label: String(n.label || n.title || id).trim(),
+        sublabel: typeof n.sublabel === "string" ? n.sublabel.trim() : "",
+        detail: typeof n.detail === "string" ? n.detail.trim() : "",
+        group: Number.isFinite(Number(n.group)) ? Math.abs(Math.trunc(Number(n.group))) : idx,
+        color: sanitizeColor(n.color, Number.isFinite(Number(n.group)) ? Number(n.group) : idx),
+      };
+      nodes.push(item);
+      nodeMap.set(id, item);
+    });
+
+    if (nodes.length === 0) {
+      bodyMount.appendChild(el("div", { className: "lui-empty-note", text: "No diagram nodes provided." }));
+      return card;
+    }
+
+    const edges = [];
+    const outAdj = new Map();
+    const inAdj = new Map();
+    for (const n of nodes) {
+      outAdj.set(n.id, []);
+      inAdj.set(n.id, []);
+    }
+    for (const e of rawEdges) {
+      if (!e || typeof e !== "object") continue;
+      const from = typeof e.from === "string" ? e.from.trim() : "";
+      const to = typeof e.to === "string" ? e.to.trim() : "";
+      if (!from || !to || !nodeMap.has(from) || !nodeMap.has(to)) continue;
+      edges.push({
+        from,
+        to,
+        label: typeof e.label === "string" ? e.label.trim() : "",
+      });
+      outAdj.get(from).push(to);
+      inAdj.get(to).push(from);
+    }
+
+    // Deterministic topological rank layout (gracefully handles cycles)
+    const inDeg = new Map();
+    for (const n of nodes) inDeg.set(n.id, inAdj.get(n.id).length);
+    const rank = new Map();
+    const placed = new Set();
+    const queue = nodes.filter((n) => inDeg.get(n.id) === 0).map((n) => n.id);
+    for (const qId of queue) rank.set(qId, 0);
+
+    while (placed.size < nodes.length) {
+      if (queue.length === 0) {
+        const nextUnplaced = nodes.find((n) => !placed.has(n.id));
+        if (!nextUnplaced) break;
+        const parentRanks = inAdj
+          .get(nextUnplaced.id)
+          .filter((p) => rank.has(p))
+          .map((p) => rank.get(p));
+        rank.set(nextUnplaced.id, parentRanks.length > 0 ? Math.max(...parentRanks) + 1 : 0);
+        queue.push(nextUnplaced.id);
+      }
+      const cur = queue.shift();
+      if (placed.has(cur)) continue;
+      placed.add(cur);
+      const curRank = rank.get(cur) || 0;
+      for (const nxt of outAdj.get(cur) || []) {
+        if (placed.has(nxt)) continue;
+        rank.set(nxt, Math.max(rank.get(nxt) || 0, curRank + 1));
+        inDeg.set(nxt, (inDeg.get(nxt) || 1) - 1);
+        if (inDeg.get(nxt) <= 0) queue.push(nxt);
+      }
+    }
+
+    const layerMap = new Map();
+    for (const n of nodes) {
+      const r = rank.get(n.id) || 0;
+      if (!layerMap.has(r)) layerMap.set(r, []);
+      layerMap.get(r).push(n);
+    }
+    const sortedRanks = Array.from(layerMap.keys()).sort((a, b) => a - b);
+    const layers = sortedRanks.map((r) => layerMap.get(r));
+
+    const direction = String(spec?.direction || "tb").toLowerCase() === "lr" ? "lr" : "tb";
+    const hasSublabels = nodes.some((n) => Boolean(n.sublabel));
+    const nodeW = direction === "lr" ? 114 : 126;
+    const nodeH = hasSublabels ? 46 : 36;
+    const gapMain = direction === "lr" ? 44 : 40;
+    const gapCross = direction === "lr" ? 16 : 18;
+    const pad = 14;
+    const maxPerLayer = Math.max(1, ...layers.map((l) => l.length));
+
+    const totalW =
+      direction === "lr"
+        ? pad * 2 + layers.length * nodeW + Math.max(0, layers.length - 1) * gapMain
+        : Math.max(260, pad * 2 + maxPerLayer * nodeW + Math.max(0, maxPerLayer - 1) * gapCross);
+    const totalH =
+      direction === "lr"
+        ? Math.max(110, pad * 2 + maxPerLayer * nodeH + Math.max(0, maxPerLayer - 1) * gapCross)
+        : pad * 2 + layers.length * nodeH + Math.max(0, layers.length - 1) * gapMain;
+
+    const posById = new Map();
+    layers.forEach((layer, lIdx) => {
+      const span = layer.length * (direction === "lr" ? nodeH : nodeW) + Math.max(0, layer.length - 1) * gapCross;
+      const startCross = ((direction === "lr" ? totalH : totalW) - span) / 2;
+      layer.forEach((n, i) => {
+        if (direction === "lr") {
+          const x = pad + lIdx * (nodeW + gapMain);
+          const y = startCross + i * (nodeH + gapCross);
+          posById.set(n.id, { x, y, cx: x + nodeW / 2, cy: y + nodeH / 2 });
+        } else {
+          const x = startCross + i * (nodeW + gapCross);
+          const y = pad + lIdx * (nodeH + gapMain);
+          posById.set(n.id, { x, y, cx: x + nodeW / 2, cy: y + nodeH / 2 });
+        }
+      });
+    });
+
+    function getConnectedSet(focusId) {
+      const connectedNodes = new Set([focusId]);
+      const upQ = [focusId];
+      while (upQ.length > 0) {
+        const cur = upQ.shift();
+        for (const prev of inAdj.get(cur) || []) {
+          if (!connectedNodes.has(prev)) {
+            connectedNodes.add(prev);
+            upQ.push(prev);
+          }
+        }
+      }
+      const downQ = [focusId];
+      while (downQ.length > 0) {
+        const cur = downQ.shift();
+        for (const nxt of outAdj.get(cur) || []) {
+          if (!connectedNodes.has(nxt)) {
+            connectedNodes.add(nxt);
+            downQ.push(nxt);
+          }
+        }
+      }
+      return connectedNodes;
+    }
+
+    let selectedId = null;
+    let hoveredId = null;
+    const markerId = `lui-diag-arr-${Math.random().toString(36).slice(2, 8)}`;
+    const markerActiveId = `${markerId}-active`;
+
+    const svgWrap = el("div", "lui-diagram-canvas");
+    const svg = svgEl("svg", {
+      class: "lui-diagram-svg",
+      viewBox: `0 0 ${Math.round(totalW)} ${Math.round(totalH)}`,
+      role: "img",
+      "aria-label": spec?.title || "Interactive diagram",
+    });
+    svgWrap.appendChild(svg);
+
+    const inspectorEl = el("div", "lui-diagram-inspector");
+    bodyMount.appendChild(svgWrap);
+    bodyMount.appendChild(inspectorEl);
+
+    // Build SVG <defs>, edges, and interactive node <g> elements ONCE so hover/click/keydown
+    // preserve keyboard focus and smooth CSS opacity/stroke transitions.
+    const makeMarker = (id, fill) =>
+      svgEl(
+        "marker",
+        { id, viewBox: "0 0 10 10", refX: "8.5", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" },
+        svgEl("path", { d: "M1 1.5 L8.5 5 L1 8.5 Z", fill }),
+      );
+    svg.appendChild(
+      svgEl("defs", {}, makeMarker(markerId, "var(--text-muted)"), makeMarker(markerActiveId, "var(--accent-warm)")),
+    );
+
+    const edgeRefs = [];
+    for (const edge of edges) {
+      const a = posById.get(edge.from);
+      const b = posById.get(edge.to);
+      if (!a || !b) continue;
+
+      let x1;
+      let y1;
+      let x2;
+      let y2;
+      let d;
+      if (direction === "lr") {
+        x1 = a.x + nodeW;
+        y1 = a.cy;
+        x2 = b.x;
+        y2 = b.cy;
+        const dx = Math.max(18, Math.abs(x2 - x1) * 0.45);
+        d = `M${x1.toFixed(1)},${y1.toFixed(1)} C${(x1 + dx).toFixed(1)},${y1.toFixed(1)} ${(x2 - dx).toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`;
+      } else {
+        x1 = a.cx;
+        y1 = a.y + nodeH;
+        x2 = b.cx;
+        y2 = b.y;
+        const dy = Math.max(16, Math.abs(y2 - y1) * 0.45);
+        d = `M${x1.toFixed(1)},${y1.toFixed(1)} C${x1.toFixed(1)},${(y1 + dy).toFixed(1)} ${x2.toFixed(1)},${(y2 - dy).toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`;
+      }
+
+      const pathEl = svgEl("path", {
+        d,
+        fill: "none",
+        stroke: "var(--text-muted)",
+        "stroke-width": "1.4",
+        opacity: "0.48",
+        "marker-end": `url(#${markerId})`,
+        class: "lui-diagram-edge",
+      });
+      svg.appendChild(pathEl);
+
+      let labelEl = null;
+      if (edge.label) {
+        const mx = (x1 + x2) / 2;
+        const my = (y1 + y2) / 2;
+        labelEl = svgEl(
+          "text",
+          {
+            x: mx.toFixed(1),
+            y: (my - 3).toFixed(1),
+            "text-anchor": "middle",
+            class: "lui-diagram-edge-label",
+            opacity: "0.85",
+          },
+          truncateSvgText(edge.label, 18),
+        );
+        svg.appendChild(labelEl);
+      }
+
+      edgeRefs.push({ edge, pathEl, labelEl });
+    }
+
+    const nodeRefs = new Map();
+    nodes.forEach((node, nIdx) => {
+      const pos = posById.get(node.id);
+      const g = svgEl("g", {
+        class: "lui-diagram-node",
+        role: "button",
+        tabindex: "0",
+        "aria-label": node.sublabel ? `${node.label}: ${node.sublabel}` : node.label,
+        "aria-pressed": "false",
+        "data-node-id": node.id,
+      });
+
+      const rectEl = svgEl("rect", {
+        x: pos.x.toFixed(1),
+        y: pos.y.toFixed(1),
+        width: nodeW,
+        height: nodeH,
+        rx: "10",
+        fill: "var(--surface-card)",
+        class: "lui-diagram-node-rect",
+      });
+      g.appendChild(rectEl);
+
+      // Subtle semantic group accent bar on left edge
+      const barEl = svgEl("rect", {
+        x: (pos.x + 6).toFixed(1),
+        y: (pos.y + 8).toFixed(1),
+        width: "3",
+        height: String(nodeH - 16),
+        rx: "1.5",
+        fill: node.color,
+      });
+      g.appendChild(barEl);
+
+      const textX = pos.x + 16;
+      g.appendChild(
+        svgEl(
+          "text",
+          {
+            x: textX.toFixed(1),
+            y: (pos.y + (node.sublabel ? 19 : nodeH / 2 + 4)).toFixed(1),
+            class: "lui-diagram-node-label",
+          },
+          truncateSvgText(node.label, direction === "lr" ? 14 : 16),
+        ),
+      );
+      if (node.sublabel) {
+        g.appendChild(
+          svgEl(
+            "text",
+            {
+              x: textX.toFixed(1),
+              y: (pos.y + 34).toFixed(1),
+              class: "lui-diagram-node-sub",
+            },
+            truncateSvgText(node.sublabel, direction === "lr" ? 16 : 18),
+          ),
+        );
+      }
+
+      g.addEventListener("mouseenter", () => {
+        hoveredId = node.id;
+        updateDiagramView();
+      });
+      g.addEventListener("mouseleave", () => {
+        if (hoveredId === node.id) {
+          hoveredId = null;
+          updateDiagramView();
+        }
+      });
+      g.addEventListener("click", () => {
+        selectedId = selectedId === node.id ? null : node.id;
+        updateDiagramView();
+      });
+      g.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          selectedId = selectedId === node.id ? null : node.id;
+          updateDiagramView();
+        } else if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
+          ev.preventDefault();
+          const nextNode = nodes[(nIdx + 1) % nodes.length];
+          selectedId = nextNode.id;
+          updateDiagramView();
+          nodeRefs.get(nextNode.id)?.g?.focus?.();
+        } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
+          ev.preventDefault();
+          const prevNode = nodes[(nIdx - 1 + nodes.length) % nodes.length];
+          selectedId = prevNode.id;
+          updateDiagramView();
+          nodeRefs.get(prevNode.id)?.g?.focus?.();
+        }
+      });
+
+      nodeRefs.set(node.id, { node, g, rectEl, barEl });
+      svg.appendChild(g);
+    });
+
+    function updateDiagramView() {
+      const activeId = hoveredId || selectedId;
+      const connected = activeId ? getConnectedSet(activeId) : null;
+
+      for (const { edge, pathEl, labelEl } of edgeRefs) {
+        const isEdgeActive = Boolean(connected && connected.has(edge.from) && connected.has(edge.to));
+        const isDimmed = Boolean(connected && !isEdgeActive);
+        pathEl.setAttribute("stroke", isEdgeActive ? "var(--accent-warm)" : "var(--text-muted)");
+        pathEl.setAttribute("stroke-width", isEdgeActive ? "2" : "1.4");
+        pathEl.setAttribute("opacity", isDimmed ? "0.2" : isEdgeActive ? "0.95" : "0.48");
+        pathEl.setAttribute("marker-end", `url(#${isEdgeActive ? markerActiveId : markerId})`);
+        if (labelEl) {
+          labelEl.setAttribute("opacity", isDimmed ? "0.2" : "0.85");
+        }
+      }
+
+      for (const { node, g, rectEl, barEl } of nodeRefs.values()) {
+        const isFocus = node.id === activeId;
+        const isDimmed = Boolean(connected && !connected.has(node.id));
+        g.setAttribute("class", `lui-diagram-node${isFocus ? " is-active" : ""}${isDimmed ? " is-dimmed" : ""}`);
+        g.setAttribute("aria-pressed", String(node.id === selectedId));
+        rectEl.setAttribute("fill", isFocus ? "var(--accent-warm-soft)" : "var(--surface-card)");
+        barEl.setAttribute("fill", isFocus ? "var(--accent-warm)" : node.color);
+      }
+
+      // Inspector strip below SVG
+      clearNode(inspectorEl);
+      const inspected = activeId ? nodeMap.get(activeId) : null;
+      if (!inspected) {
+        inspectorEl.appendChild(
+          el("div", {
+            className: "lui-diagram-inspector-empty",
+            text: "Hover or click a node to trace dependencies and inspect details.",
+          }),
+        );
+        return;
+      }
+
+      const upstreamLabels = (inAdj.get(inspected.id) || []).map((id) => nodeMap.get(id)?.label).filter(Boolean);
+      const downstreamLabels = (outAdj.get(inspected.id) || []).map((id) => nodeMap.get(id)?.label).filter(Boolean);
+      const flowSummary = [
+        upstreamLabels.length > 0 ? `From: ${upstreamLabels.join(", ")}` : "",
+        downstreamLabels.length > 0 ? `To: ${downstreamLabels.join(", ")}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+      const infoStack = el(
+        "div",
+        "lui-diagram-inspector-copy",
+        el(
+          "div",
+          "lui-diagram-inspector-title",
+          el("span", { className: "lui-var-dot", style: { background: inspected.color } }),
+          el("span", { text: inspected.label }),
+          inspected.sublabel ? el("span", { className: "lui-diagram-inspector-sub", text: inspected.sublabel }) : null,
+        ),
+        inspected.detail ? el("div", { className: "lui-diagram-inspector-detail", text: inspected.detail }) : null,
+        flowSummary ? el("div", { className: "lui-diagram-inspector-flow", text: flowSummary }) : null,
+      );
+      inspectorEl.appendChild(infoStack);
+
+      if (typeof opts.onFollowUp === "function") {
+        inspectorEl.appendChild(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "lui-ghost-btn lui-diagram-ask-btn",
+              onClick: () =>
+                opts.onFollowUp(
+                  `Explain "${inspected.label}" in the context of "${spec?.title || "this diagram"}" and how it connects to the rest of the flow.`,
+                ),
+            },
+            `Ask about ${truncateSvgText(inspected.label, 18)}`,
+            iconSvg("arrowUpRight", 12),
+          ),
+        );
+      }
+    }
+
+    updateDiagramView();
+    return card;
+  }
+
+  // ==========================================================================
+  // Fault-Tolerant Pure-JS JSON Parser & Repair (Finalized Turns Only)
+  // ==========================================================================
+
+  function stripJsonCommentsAndExtractObject(source) {
+    const firstBrace = source.indexOf("{");
+    if (firstBrace === -1) return null;
+
+    let out = "";
+    let inString = false;
+    let escaped = false;
+    const stack = [];
+    let closedAtRoot = false;
+
+    for (let i = firstBrace; i < source.length; i++) {
+      const ch = source[i];
+      const next = i + 1 < source.length ? source[i + 1] : "";
+
+      if (inString) {
+        out += ch;
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+
+      if (ch === "/" && next === "/") {
+        i += 2;
+        while (i < source.length && source[i] !== "\n" && source[i] !== "\r") {
+          i++;
+        }
+        if (i < source.length) out += source[i];
+        continue;
+      }
+
+      if (ch === "/" && next === "*") {
+        const closeIdx = source.indexOf("*/", i + 2);
+        if (closeIdx === -1) {
+          return null;
+        }
+        out += " ";
+        i = closeIdx + 1;
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = true;
+        out += ch;
+        continue;
+      }
+
+      if (ch === "{" || ch === "[") {
+        stack.push(ch === "{" ? "}" : "]");
+        out += ch;
+        continue;
+      }
+
+      if (ch === "}" || ch === "]") {
+        out += ch;
+        if (stack.length > 0 && stack[stack.length - 1] === ch) {
+          stack.pop();
+          if (stack.length === 0) {
+            closedAtRoot = true;
+            break;
+          }
+        }
+        continue;
+      }
+
+      out += ch;
+    }
+
+    if (inString) return null;
+    if (!closedAtRoot && (stack.length === 0 || stack.length > 2)) {
+      return null;
+    }
+
+    return { text: out, missingClosers: closedAtRoot ? [] : stack.slice().reverse() };
+  }
+
+  function stripTrailingJsonCommas(source) {
+    let out = "";
+    let inString = false;
+    let escaped = false;
+
+    for (let i = 0; i < source.length; i++) {
+      const ch = source[i];
+      if (inString) {
+        out += ch;
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        out += ch;
+        continue;
+      }
+      if (ch === ",") {
+        let j = i + 1;
+        while (j < source.length && /\s/.test(source[j])) j++;
+        if (j >= source.length || source[j] === "}" || source[j] === "]") {
+          continue;
+        }
+      }
+      out += ch;
+    }
+
+    return out;
+  }
+
+  /**
+   * Parses a Liquid UI JSON specification.
+   * Strict JSON.parse always runs first; bounded repair runs ONLY when allowRepair === true (!isStreaming).
+   */
+  function parseLiquidUiSpec(rawText, { allowRepair = false } = {}) {
+    if (typeof rawText !== "string") {
+      return { ok: false, spec: null, repaired: false, error: "Widget specification must be a JSON string." };
+    }
+    const trimmed = rawText.trim();
+    if (!trimmed) {
+      return { ok: false, spec: null, repaired: false, error: "Empty widget specification." };
+    }
+
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ok: false, spec: null, repaired: false, error: "Widget specification must be a JSON object." };
+      }
+      return { ok: true, spec: parsed, repaired: false };
+    } catch (strictErr) {
+      if (allowRepair !== true) {
+        return {
+          ok: false,
+          spec: null,
+          repaired: false,
+          error: strictErr?.message || "Could not parse structured widget JSON.",
+        };
+      }
+    }
+
+    const extracted = stripJsonCommentsAndExtractObject(trimmed);
+    if (!extracted) {
+      return { ok: false, spec: null, repaired: false, error: "Could not parse structured widget JSON." };
+    }
+
+    const withoutCommas = stripTrailingJsonCommas(extracted.text);
+    const repairedText =
+      extracted.missingClosers.length > 0
+        ? withoutCommas + extracted.missingClosers.join("")
+        : withoutCommas;
+
+    try {
+      const repaired = JSON.parse(repairedText);
+      if (!repaired || typeof repaired !== "object" || Array.isArray(repaired)) {
+        return { ok: false, spec: null, repaired: false, error: "Widget specification must be a JSON object." };
+      }
+      return { ok: true, spec: repaired, repaired: true };
+    } catch (repairErr) {
+      return {
+        ok: false,
+        spec: null,
+        repaired: false,
+        error: repairErr?.message || "Could not parse structured widget JSON.",
+      };
+    }
+  }
+
+  // ==========================================================================
   // Fallback & Main Entrypoints
   // ==========================================================================
 
@@ -2548,11 +3744,11 @@
 
     if (typeof specInput === "string") {
       rawSource = specInput;
-      try {
-        spec = JSON.parse(specInput);
-      } catch {
+      const parsedRes = parseLiquidUiSpec(specInput, { allowRepair: opts?.allowRepair === true });
+      if (!parsedRes.ok) {
         return renderFallbackCard("Interactive view unavailable", "Could not parse structured widget JSON.", rawSource);
       }
+      spec = parsedRes.spec;
     }
 
     if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
@@ -2575,6 +3771,12 @@
       case "checklist":
       case "steps":
         return renderChecklist(spec, opts);
+      case "guided_steps":
+      case "walkthrough":
+        return renderGuidedSteps(spec, opts);
+      case "diagram":
+      case "flow":
+        return renderDiagram(spec, opts);
       case "metrics":
         return renderMetrics(spec, opts);
       case "tabs":
@@ -2769,6 +3971,7 @@
 
   root.AntigravityLiquidUI = Object.freeze({
     safeEvaluateFormula,
+    parseLiquidUiSpec,
     renderWidget,
     createStreamingPlaceholder,
     enhanceMarkdownElement,

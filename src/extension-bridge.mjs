@@ -54,6 +54,7 @@ class FrameReader {
 
 const MAX_EXPRESSION_CACHE_KEYS = 128;
 const MAX_CACHED_EXPRESSION_LENGTH = 32768;
+const MAX_TAB_REPLACED_ALIASES = 512;
 
 /**
  * Persistent Unix Domain Socket Client connected to one running `antigravity-native-host.mjs` instance
@@ -73,6 +74,7 @@ export class ExtensionSocketClient extends EventEmitter {
     this.hostPid = null;
     this.registeredExpressionKeys = new Set();
     this.downloadsById = new Map();
+    this.tabReplacedAliases = new Map(); // oldTabId (number) -> newTabId (number)
     this.lastEventAt = 0;
     this.focusSummary = null;
   }
@@ -167,10 +169,81 @@ export class ExtensionSocketClient extends EventEmitter {
       return;
     }
 
+    if (msg.method === "tabReplaced" && msg.params) {
+      this.lastEventAt = Date.now();
+      const normalized = this._recordTabReplaced(msg.params);
+      if (normalized) {
+        this.emit("tabReplaced", normalized);
+      }
+      return;
+    }
+
     if (msg.method) {
       this.lastEventAt = Date.now();
       this.emit(msg.method, msg.params || {});
     }
+  }
+
+  _recordTabReplaced(ev) {
+    const oldTabId = Number(ev?.oldTabId ?? ev?.removedTabId);
+    const newTabId = Number(ev?.newTabId ?? ev?.addedTabId);
+    if (
+      !Number.isInteger(oldTabId) ||
+      !Number.isInteger(newTabId) ||
+      oldTabId <= 0 ||
+      newTabId <= 0 ||
+      oldTabId === newTabId
+    ) {
+      return null;
+    }
+    // Whenever `newTabId` becomes a live replacement, clear any stale outgoing alias
+    // from a prior lifecycle so recycled Chrome tab IDs (e.g. 10 -> 20, later 30 -> 10) never chain to a dead tab.
+    this.tabReplacedAliases.delete(newTabId);
+    if (this.tabReplacedAliases.has(oldTabId)) {
+      this.tabReplacedAliases.delete(oldTabId);
+    }
+    this.tabReplacedAliases.set(oldTabId, newTabId);
+    while (this.tabReplacedAliases.size > MAX_TAB_REPLACED_ALIASES) {
+      const oldest = this.tabReplacedAliases.keys().next().value;
+      if (oldest === undefined) break;
+      this.tabReplacedAliases.delete(oldest);
+    }
+    return {
+      oldTabId,
+      newTabId,
+      removedTabId: oldTabId,
+      addedTabId: newTabId,
+    };
+  }
+
+  resolveTabId(tabId) {
+    if (tabId == null) return tabId;
+    const isNum = typeof tabId === "number" && Number.isInteger(tabId);
+    const isNumStr = typeof tabId === "string" && /^\d+$/.test(tabId.trim());
+    if (!isNum && !isNumStr) return tabId;
+    let current = Number(tabId);
+    const visited = new Set([current]);
+    for (let hops = 0; hops < 16; hops += 1) {
+      const next = this.tabReplacedAliases.get(current);
+      if (next == null || visited.has(next)) break;
+      visited.add(next);
+      current = next;
+    }
+    return current;
+  }
+
+  async captureVisibleTab(tabId, opts = {}) {
+    const resolvedTabId = tabId != null ? this.resolveTabId(tabId) : undefined;
+    const format = opts?.format === "png" ? "png" : "jpeg";
+    const quality = opts?.quality != null ? Number(opts.quality) : 70;
+    const timeoutMs = opts?.timeoutMs != null ? Number(opts.timeoutMs) : 4000;
+    const params = {
+      ...(resolvedTabId != null ? { tabId: resolvedTabId } : {}),
+      ...(opts?.windowId != null ? { windowId: Number(opts.windowId) } : {}),
+      format,
+      ...(format === "jpeg" ? { quality } : {}),
+    };
+    return await this.request("captureVisibleTab", params, timeoutMs);
   }
 
   _recordDownloadEvent(ev) {
@@ -193,6 +266,13 @@ export class ExtensionSocketClient extends EventEmitter {
     if (!this.connected || !this.socket || this.socket.destroyed) {
       return Promise.reject(new Error(`Extension bridge socket disconnected (${this.sockPath})`));
     }
+    let effectiveParams = params;
+    if (params && typeof params === "object" && params.tabId != null && method !== "tabReplaced") {
+      const resolvedTabId = this.resolveTabId(params.tabId);
+      if (resolvedTabId !== params.tabId) {
+        effectiveParams = { ...params, tabId: resolvedTabId };
+      }
+    }
     const id = String(this.nextId++);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -206,7 +286,7 @@ export class ExtensionSocketClient extends EventEmitter {
             jsonrpc: "2.0",
             id,
             method,
-            params,
+            params: effectiveParams,
           }),
         );
       } catch (err) {
@@ -233,6 +313,7 @@ export class ExtensionSocketClient extends EventEmitter {
     { tabId, targetId, sessionId, method, params = {}, cache = true },
     timeoutMs = 15000,
   ) {
+    const resolvedTabId = tabId != null ? this.resolveTabId(tabId) : tabId;
     const canCache =
       cache !== false &&
       method === "Runtime.evaluate" &&
@@ -241,7 +322,11 @@ export class ExtensionSocketClient extends EventEmitter {
       params.expression.length <= MAX_CACHED_EXPRESSION_LENGTH;
 
     if (!canCache) {
-      return await this.request("sendCdp", { tabId, targetId, sessionId, method, params }, timeoutMs);
+      return await this.request(
+        "sendCdp",
+        { tabId: resolvedTabId, targetId, sessionId, method, params },
+        timeoutMs,
+      );
     }
 
     const hashKey = `expr_${crypto.createHash("sha1").update(params.expression).digest("hex").slice(0, 20)}`;
@@ -256,7 +341,7 @@ export class ExtensionSocketClient extends EventEmitter {
       return await this.request(
         "sendCdp",
         {
-          tabId,
+          tabId: resolvedTabId,
           targetId,
           sessionId,
           method,
@@ -273,7 +358,7 @@ export class ExtensionSocketClient extends EventEmitter {
         return await this.request(
           "sendCdp",
           {
-            tabId,
+            tabId: resolvedTabId,
             targetId,
             sessionId,
             method,
@@ -290,6 +375,7 @@ export class ExtensionSocketClient extends EventEmitter {
   close() {
     this.closed = true;
     this.connected = false;
+    this.tabReplacedAliases.clear();
     if (this.socket) {
       try {
         this.socket.destroy();
@@ -358,6 +444,11 @@ export class ExtensionCDPConnection extends EventEmitter {
       if (ev.tabId != null) {
         this.targetSessions.delete(`ext-tab-${ev.tabId}`);
         this.targetSessions.delete(`${this.browserId}:ext-tab-${ev.tabId}`);
+        for (const [childSid, route] of Array.from(this.childSessions.entries())) {
+          if (route.tabId === ev.tabId) {
+            this.childSessions.delete(childSid);
+          }
+        }
       }
       this.emit("cdpDetached", {
         tabId: ev.tabId ?? null,
@@ -367,8 +458,40 @@ export class ExtensionCDPConnection extends EventEmitter {
       });
     };
 
+    this._onTabReplaced = (ev) => {
+      const oldTabId = Number(ev?.oldTabId ?? ev?.removedTabId);
+      const newTabId = Number(ev?.newTabId ?? ev?.addedTabId);
+      if (!Number.isInteger(oldTabId) || !Number.isInteger(newTabId) || oldTabId === newTabId) {
+        return;
+      }
+      const oldSession = `ext-session-${oldTabId}`;
+      for (const [key, sid] of Array.from(this.targetSessions.entries())) {
+        if (
+          key === `ext-tab-${oldTabId}` ||
+          key === `${this.browserId}:ext-tab-${oldTabId}` ||
+          sid === oldSession
+        ) {
+          this.targetSessions.delete(key);
+        }
+      }
+      for (const [childSid, route] of Array.from(this.childSessions.entries())) {
+        if (route.tabId === oldTabId) {
+          this.childSessions.delete(childSid);
+        }
+      }
+      this.emit("tabReplaced", {
+        oldTabId,
+        newTabId,
+        removedTabId: oldTabId,
+        addedTabId: newTabId,
+        oldTargetId: `${this.browserId}:ext-tab-${oldTabId}`,
+        newTargetId: `${this.browserId}:ext-tab-${newTabId}`,
+      });
+    };
+
     this.client.on("cdpEvent", this._onCdpEvent);
     this.client.on("cdpDetached", this._onCdpDetached);
+    this.client.on("tabReplaced", this._onTabReplaced);
   }
 
   static parseChromeTabId(targetIdOrSessionId) {
@@ -378,31 +501,59 @@ export class ExtensionCDPConnection extends EventEmitter {
     return m ? Number(m[1]) : null;
   }
 
+  resolveTabId(tabIdOrRef) {
+    if (tabIdOrRef == null) return tabIdOrRef;
+    if (typeof tabIdOrRef === "number" || (typeof tabIdOrRef === "string" && /^\d+$/.test(tabIdOrRef.trim()))) {
+      return this.client.resolveTabId(Number(tabIdOrRef));
+    }
+    const parsed = ExtensionCDPConnection.parseChromeTabId(tabIdOrRef);
+    if (parsed != null) {
+      return this.client.resolveTabId(parsed);
+    }
+    return tabIdOrRef;
+  }
+
+  async captureVisibleTab(tabId, opts = {}) {
+    const numId =
+      typeof tabId === "number"
+        ? tabId
+        : ExtensionCDPConnection.parseChromeTabId(tabId) ??
+          (tabId != null && /^\d+$/.test(String(tabId).trim()) ? Number(tabId) : null);
+    const resolvedTabId = numId != null ? this.client.resolveTabId(numId) : undefined;
+    return await this.client.captureVisibleTab(resolvedTabId, opts);
+  }
+
   async ensureTargetSession(targetId) {
     const existing = this.targetSessions.get(targetId);
     if (existing) return existing;
 
-    const chromeTabId = ExtensionCDPConnection.parseChromeTabId(targetId);
-    if (chromeTabId == null) {
+    const rawTabId = ExtensionCDPConnection.parseChromeTabId(targetId);
+    if (rawTabId == null) {
       throw new Error(`Invalid extension targetId: ${targetId}`);
     }
+    const chromeTabId = this.client.resolveTabId(rawTabId);
 
     await this.client.request("attachDebugger", { tabId: chromeTabId }, 8000);
     const sessionId = `ext-session-${chromeTabId}`;
     this.targetSessions.set(targetId, sessionId);
+    if (chromeTabId !== rawTabId) {
+      this.targetSessions.set(`${this.browserId}:ext-tab-${chromeTabId}`, sessionId);
+    }
 
-    // Enable core CDP domains + Take Over binding + OOPIF auto-attach lazily on first attach
-    await this.client.request("sendCdp", { tabId: chromeTabId, method: "Page.enable", params: {} }).catch(() => {});
-    await this.client.request("sendCdp", { tabId: chromeTabId, method: "Runtime.enable", params: {} }).catch(() => {});
-    await this.client.request("sendCdp", { tabId: chromeTabId, method: "DOM.enable", params: {} }).catch(() => {});
-    await this.client.request("sendCdp", { tabId: chromeTabId, method: "Network.enable", params: {} }).catch(() => {});
-    await this.client
-      .request("sendCdp", {
-        tabId: chromeTabId,
-        method: "Runtime.addBinding",
-        params: { name: "__agCuaControl" },
-      })
-      .catch(() => {});
+    // Enable independent core CDP domains + Take Over binding concurrently, then enable OOPIF auto-attach cleanly
+    await Promise.all([
+      this.client.request("sendCdp", { tabId: chromeTabId, method: "Page.enable", params: {} }).catch(() => {}),
+      this.client.request("sendCdp", { tabId: chromeTabId, method: "Runtime.enable", params: {} }).catch(() => {}),
+      this.client.request("sendCdp", { tabId: chromeTabId, method: "DOM.enable", params: {} }).catch(() => {}),
+      this.client.request("sendCdp", { tabId: chromeTabId, method: "Network.enable", params: {} }).catch(() => {}),
+      this.client
+        .request("sendCdp", {
+          tabId: chromeTabId,
+          method: "Runtime.addBinding",
+          params: { name: "__agCuaControl" },
+        })
+        .catch(() => {}),
+    ]);
     await this.client
       .request("sendCdp", {
         tabId: chromeTabId,
@@ -423,9 +574,10 @@ export class ExtensionCDPConnection extends EventEmitter {
     const cache = sendOptions?.cache !== false;
     const rootTabId = ExtensionCDPConnection.parseChromeTabId(sessionId);
     if (rootTabId != null) {
+      const resolvedTabId = this.client.resolveTabId(rootTabId);
       return await this.client.sendCdpWithCache(
         {
-          tabId: rootTabId,
+          tabId: resolvedTabId,
           method,
           params,
           cache,
@@ -439,7 +591,7 @@ export class ExtensionCDPConnection extends EventEmitter {
       const child = this.childSessions.get(sessionId);
       return await this.client.sendCdpWithCache(
         {
-          tabId: child.tabId,
+          tabId: this.client.resolveTabId(child.tabId),
           targetId: child.childTargetId,
           sessionId,
           method,
@@ -454,7 +606,10 @@ export class ExtensionCDPConnection extends EventEmitter {
     if (params?.targetId) {
       const tid = ExtensionCDPConnection.parseChromeTabId(params.targetId);
       if (tid != null) {
-        return await this.client.sendCdpWithCache({ tabId: tid, method, params, cache }, timeoutMs);
+        return await this.client.sendCdpWithCache(
+          { tabId: this.client.resolveTabId(tid), method, params, cache },
+          timeoutMs,
+        );
       }
       return await this.client.sendCdpWithCache(
         { targetId: params.targetId, sessionId, method, params, cache },
@@ -466,13 +621,18 @@ export class ExtensionCDPConnection extends EventEmitter {
   }
 
   async detachTab(chromeTabId) {
+    const resolvedTabId = this.client.resolveTabId(chromeTabId);
     this.targetSessions.delete(`ext-tab-${chromeTabId}`);
-    return await this.client.request("detachDebugger", { tabId: chromeTabId }, 5000).catch(() => ({ ok: false }));
+    this.targetSessions.delete(`${this.browserId}:ext-tab-${chromeTabId}`);
+    this.targetSessions.delete(`ext-tab-${resolvedTabId}`);
+    this.targetSessions.delete(`${this.browserId}:ext-tab-${resolvedTabId}`);
+    return await this.client.request("detachDebugger", { tabId: resolvedTabId }, 5000).catch(() => ({ ok: false }));
   }
 
   close() {
     this.client.off("cdpEvent", this._onCdpEvent);
     this.client.off("cdpDetached", this._onCdpDetached);
+    this.client.off("tabReplaced", this._onTabReplaced);
     this.targetSessions.clear();
     this.childSessions.clear();
   }
@@ -555,7 +715,7 @@ export class ExtensionBridgeManager extends EventEmitter {
     await Promise.all(
       this.getConnectedBrowsers().map(async (rec) => {
         try {
-          const res = await rec.client.request("listAllTabs", {}, 600);
+          const res = await rec.client.request("listAllTabs", {}, 1500);
           if (Array.isArray(res?.tabs)) {
             this.updateBridgeFocusMetadata(rec, res.tabs, res);
           }

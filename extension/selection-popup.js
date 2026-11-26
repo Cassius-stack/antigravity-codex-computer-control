@@ -76,6 +76,7 @@
   // Expanded card elements
   let expandedWrapEl = null;
   let previewTextEl = null;
+  let newInlineThreadBtn = null;
   let expandedCloseBtn = null;
   let questionTextEl = null;
   let answerScrollEl = null;
@@ -113,6 +114,9 @@
   let activePort = null;
   let activeRequestId = "";
   let activeSessionId = "";
+  let inlineThreadSessionId = "";
+  let inlineTurnCount = 0;
+  let forceNextInlineNewThread = false;
   let answerText = "";
   let activeTheme = "light";
 
@@ -166,6 +170,10 @@
     pointerDownSnapshot = null;
     mode = "hidden";
     activeRange = null;
+    activeRequestId = "";
+    activeSessionId = "";
+    inlineThreadSessionId = "";
+    inlineTurnCount = 0;
 
     closeActivePort();
 
@@ -1182,6 +1190,12 @@
     const headerTopEl = createEl("div", "ag-sp-header-top");
     headerTopEl.appendChild(buildGeminiSparkSvg(14));
     previewTextEl = createEl("div", "ag-sp-preview");
+    newInlineThreadBtn = createEl("button", "ag-sp-icon-btn ag-sp-close-btn ag-sp-hidden", {
+      type: "button",
+      "aria-label": "Start fresh inline thread",
+      title: "New inline thread",
+    });
+    newInlineThreadBtn.appendChild(buildIconSvg(12, "M12 5v14M5 12h14", { strokeWidth: 1.65 }));
     expandedCloseBtn = createEl("button", "ag-sp-icon-btn ag-sp-close-btn", {
       type: "button",
       "aria-label": "Close",
@@ -1189,6 +1203,7 @@
     });
     expandedCloseBtn.appendChild(buildIconSvg(12, "M6 6l12 12M18 6L6 18", { strokeWidth: 1.7 }));
     headerTopEl.appendChild(previewTextEl);
+    headerTopEl.appendChild(newInlineThreadBtn);
     headerTopEl.appendChild(expandedCloseBtn);
 
     questionTextEl = createEl("div", "ag-sp-question");
@@ -1232,12 +1247,13 @@
 
     continueBtn = createEl("button", "ag-sp-quiet-btn ag-sp-continue-btn ag-sp-hidden", {
       type: "button",
-      "aria-label": "Continue in sidebar",
+      "aria-label": "Run in Side Panel",
+      title: "Continue and run in Side Panel",
     });
     const contLabel = createEl("span");
-    contLabel.textContent = "Continue in sidebar";
+    contLabel.textContent = "Run in Side Panel";
     continueBtn.appendChild(contLabel);
-    continueBtn.appendChild(buildIconSvg(12, "M7 17L17 7M9 7h8v8", { strokeWidth: 1.85 }));
+    continueBtn.appendChild(buildIconSvg(12, "M7 17L17 7M9 7h8v8", { strokeWidth: 1.65 }));
 
     actionsLeftEl.appendChild(statusHintEl);
     actionsLeftEl.appendChild(copyBtn);
@@ -1325,6 +1341,7 @@
     for (const btn of [
       compactSubmitBtn,
       compactCloseBtn,
+      newInlineThreadBtn,
       expandedCloseBtn,
       stopBtn,
       copyBtn,
@@ -1336,6 +1353,7 @@
 
     compactSubmitBtn?.addEventListener?.("click", () => submitQuestion());
     compactCloseBtn?.addEventListener?.("click", () => dismissCompactPopup());
+    newInlineThreadBtn?.addEventListener?.("click", () => resetInlineThread());
     expandedCloseBtn?.addEventListener?.("click", () => closeAndCancel());
     stopBtn?.addEventListener?.("click", () => cancelActiveStream());
     copyBtn?.addEventListener?.("click", () => copyCurrentAnswer());
@@ -1727,11 +1745,13 @@
       setClass(answerMdEl, "ag-sp-hidden", !hasAnswer);
       setClass(errorEl, "ag-sp-hidden", !isError);
 
+      const promotableSessionId = activeSessionId || inlineThreadSessionId;
+      setClass(newInlineThreadBtn, "ag-sp-hidden", isStreaming || inlineTurnCount < 2 || !inlineThreadSessionId);
       setClass(statusHintEl, "ag-sp-hidden", !isStreaming);
       setClass(stopBtn, "ag-sp-hidden", !isStreaming);
       setClass(copyBtn, "ag-sp-hidden", isStreaming || !hasAnswer);
-      setClass(continueBtn, "ag-sp-hidden", isStreaming || !activeSessionId);
-      setClass(footerEl, "ag-sp-hidden", isError && !hasAnswer && !activeSessionId);
+      setClass(continueBtn, "ag-sp-hidden", isStreaming || !promotableSessionId);
+      setClass(footerEl, "ag-sp-hidden", isError && !hasAnswer && !promotableSessionId);
     }
     updateScrollFadeState();
   }
@@ -1799,6 +1819,19 @@
     }
   }
 
+  function resetInlineThread() {
+    inlineThreadSessionId = "";
+    activeSessionId = "";
+    inlineTurnCount = 0;
+    forceNextInlineNewThread = true;
+    answerText = "";
+    if (activeSelectionText && activeRange) {
+      showCompactPopup(activeSelectionText, activeRange, activeAnchorRect, lastShownSignature);
+    } else {
+      closeAndCancel();
+    }
+  }
+
   function closeAndCancel() {
     if (mode === "streaming") {
       const reqId = activeRequestId;
@@ -1809,7 +1842,7 @@
       }
     }
     activeRequestId = "";
-    activeSessionId = "";
+    activeSessionId = inlineThreadSessionId;
     answerText = "";
     closeActivePort();
     dismissedSelectionText = activeSelectionText;
@@ -1846,11 +1879,15 @@
 
     // Cancel any lingering previous stream before starting a new one
     closeActivePort();
+    const startFresh = forceNextInlineNewThread;
+    forceNextInlineNewThread = false;
+    const requestStartInlineSid = startFresh ? "" : inlineThreadSessionId;
     activeRequestId = makeRequestId();
-    activeSessionId = "";
+    activeSessionId = requestStartInlineSid;
     answerText = "";
 
     // Notify background that inline ask consumed the live selection so sidebar drops unused chip
+    lastSentSelectionText = "";
     sendRuntimeMessage({ type: "selection:inlineUsed" });
 
     // Transition UI immediately to expanded streaming card
@@ -1881,6 +1918,12 @@
       if (!msg || typeof msg !== "object") return;
       if (msg.requestId && msg.requestId !== activeRequestId) return;
 
+      const announcedSid = msg.inlineThreadSessionId || msg.sessionId || "";
+      if (announcedSid) {
+        activeSessionId = String(announcedSid);
+        inlineThreadSessionId = String(announcedSid);
+      }
+
       if (msg.type === "thinking") {
         if (mode === "streaming" && !answerText.trim()) {
           thinkingEl.textContent = "Thinking…";
@@ -1909,8 +1952,16 @@
         if (typeof msg.fullText === "string" && msg.fullText.length > 0) {
           answerText = msg.fullText;
         }
-        if (msg.sessionId) {
-          activeSessionId = String(msg.sessionId);
+        const doneSid = msg.inlineThreadSessionId || msg.sessionId || "";
+        if (doneSid) {
+          const nextSid = String(doneSid);
+          if (requestStartInlineSid && nextSid === requestStartInlineSid) {
+            inlineTurnCount += 1;
+          } else {
+            inlineTurnCount = 1;
+          }
+          activeSessionId = nextSid;
+          inlineThreadSessionId = nextSid;
         }
         if (answerText.trim().length > 0) {
           renderMarkdownDom(answerMdEl, answerText);
@@ -1954,6 +2005,9 @@
       port.postMessage({
         type: "ask",
         requestId: reqId,
+        sessionId: requestStartInlineSid || null,
+        inlineThreadSessionId: requestStartInlineSid || null,
+        forceNewInlineThread: startFresh,
         question,
         selectionText: activeSelectionText,
         pageUrl: location.href,
@@ -2003,8 +2057,8 @@
   }
 
   async function continueInSidebar() {
-    if (!guardContextAlive() || !activeSessionId) return;
-    const sessionId = activeSessionId;
+    const sessionId = activeSessionId || inlineThreadSessionId;
+    if (!guardContextAlive() || !sessionId) return;
     const res = await sendRuntimeMessage({ type: "selection:openInSidebar", sessionId });
     if (contextInvalidated) return;
     if (!res || res.ok === false) {
@@ -2015,6 +2069,10 @@
       positionCard(activeAnchorRect);
       return;
     }
+    inlineThreadSessionId = "";
+    activeSessionId = "";
+    inlineTurnCount = 0;
+    forceNextInlineNewThread = false;
     closeAndCancel();
   }
 
@@ -2145,6 +2203,23 @@
       if (mode === "input") {
         hidePopupQuietly();
       }
+      if (lastSentSelectionText && !isElementPickerActive()) {
+        const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+        const rawText =
+          sel && sel.rangeCount > 0 && !sel.isCollapsed && typeof sel.toString === "function"
+            ? sel.toString().trim()
+            : "";
+        if (!rawText) {
+          lastSentSelectionText = "";
+          lastShownSignature = "";
+          sendRuntimeMessage({
+            type: "selection:changed",
+            text: "",
+            url: location.href,
+            title: document.title || "",
+          });
+        }
+      }
       return;
     }
 
@@ -2247,12 +2322,20 @@
     if (src.tabId !== undefined) {
       config.tabId = src.tabId;
     }
+    if (typeof src.inlineThreadSessionId === "string") {
+      inlineThreadSessionId = src.inlineThreadSessionId.trim();
+    } else if (src.inlineThreadSessionId === null) {
+      inlineThreadSessionId = "";
+    }
 
     applyTheme();
 
     if (config.policy === "block") {
       lastSentSelectionText = "";
       dismissedSelectionText = "";
+      inlineThreadSessionId = "";
+      activeSessionId = "";
+      inlineTurnCount = 0;
       closeAndCancel();
       return;
     }

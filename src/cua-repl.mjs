@@ -3,6 +3,40 @@ import fs from "node:fs/promises";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
+const EVAL_OPTION_KEYS = new Set(["timeoutMs", "cache", "frame"]);
+
+function isEvalOptionsOnly(val) {
+  if (!val || typeof val !== "object" || Array.isArray(val)) return false;
+  const proto = Object.getPrototypeOf(val);
+  // Cross-realm plain-object check (objects created inside vm.createContext have the VM realm's Object.prototype)
+  if (proto !== null && Object.getPrototypeOf(proto) !== null) return false;
+  const keys = Object.keys(val);
+  return keys.length > 0 && keys.every((k) => EVAL_OPTION_KEYS.has(k));
+}
+
+function normalizeReplElementTarget(raw) {
+  if (raw == null) return undefined;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
+  const s = String(raw).trim();
+  if (!s) return undefined;
+  if (/^\d+$/.test(s)) return Number(s);
+  return s;
+}
+
+function buildTabFunctionEvalExpr(fn, hasArg, arg) {
+  const fnSource = fn.toString();
+  if (!hasArg || arg === undefined) {
+    return `(${fnSource})()`;
+  }
+  let serialized;
+  try {
+    serialized = JSON.stringify(arg);
+  } catch {
+    throw new TypeError("tab.evaluate argument must be JSON-serializable");
+  }
+  return `(${fnSource})(${serialized === undefined ? "undefined" : serialized})`;
+}
+
 const CUA_REPL_QUICKSTART_TEXT = [
   "[cua_repl API quickstart]",
   "- macOS Desktop: const app = await cua.getApp('Safari'); await app.click(el); await app.typeText(el, 'hi'); await app.pressKey('cmd+l');",
@@ -796,7 +830,17 @@ export class CUAReplRuntime {
       },
 
       async getAXState(options = {}) {
-        const res = await ctrl.getAXState({ disableDiffing: Boolean(options.disableDiffing) });
+        const axOpts = {
+          disableDiffing: Boolean(options.disableDiffing ?? options.disable_diff),
+          ...(options.maxElements != null || options.max_elements != null
+            ? { maxElements: Number(options.maxElements ?? options.max_elements) }
+            : {}),
+          ...(options.mode != null ? { mode: String(options.mode) } : {}),
+          ...(options.returnState != null || options.return_state != null
+            ? { returnState: options.returnState ?? options.return_state }
+            : {}),
+        };
+        const res = await ctrl.getAXState(axOpts);
         if (options.emit !== false) {
           self.emitText(res.stateText);
         }
@@ -854,7 +898,371 @@ export class CUAReplRuntime {
       forward: () => ctrl.forward(),
       reload: () => ctrl.reload(),
       close: () => ctrl.close(),
-      evaluate: (expr, opts) => ctrl.evaluate(expr, opts),
+      evaluate(fnOrExpr, argOrOpts, maybeOpts) {
+        if (typeof fnOrExpr === "function") {
+          const treatSecondAsOpts =
+            fnOrExpr.length === 0 && maybeOpts === undefined && isEvalOptionsOnly(argOrOpts);
+          const hasArg = !treatSecondAsOpts && arguments.length >= 2;
+          const expr = buildTabFunctionEvalExpr(fnOrExpr, hasArg, argOrOpts);
+          const evalOpts = treatSecondAsOpts ? argOrOpts : maybeOpts;
+          return evalOpts !== undefined ? ctrl.evaluate(expr, evalOpts) : ctrl.evaluate(expr);
+        }
+        return argOrOpts !== undefined ? ctrl.evaluate(fnOrExpr, argOrOpts) : ctrl.evaluate(fnOrExpr);
+      },
+      action: async (actionNameOrObj, rawParams = {}) => {
+        const params =
+          actionNameOrObj && typeof actionNameOrObj === "object"
+            ? actionNameOrObj
+            : { ...(rawParams && typeof rawParams === "object" ? rawParams : {}), action: actionNameOrObj };
+        const act = String(params.action ?? "").trim().toLowerCase();
+        if (!act) {
+          throw new TypeError("tab.action requires an action name");
+        }
+        const elIdx = normalizeReplElementTarget(params.element_index ?? params.elementIndex);
+        const selector = params.selector != null ? String(params.selector) : undefined;
+        const showCursor =
+          params.show_cursor != null || params.showCursor != null
+            ? Boolean(params.show_cursor ?? params.showCursor)
+            : true;
+        const cursorExtra = {
+          showCursor,
+          ...(params.badge != null ? { badge: String(params.badge) } : {}),
+          ...(params.ripple != null ? { ripple: Boolean(params.ripple) } : {}),
+        };
+        const resolveTarget = (allowCoords = true) => {
+          if (elIdx !== undefined) return elIdx;
+          if (selector) return selector;
+          if (allowCoords && params.x != null && params.y != null) return [Number(params.x), Number(params.y)];
+          return null;
+        };
+
+        let result;
+        switch (act) {
+          case "click": {
+            const target = resolveTarget(true);
+            if (target == null) {
+              throw new TypeError("tab.action('click') requires element_index, selector, or (x, y)");
+            }
+            result = await ctrl.click(target, {
+              mouseButton: params.mouse_button ?? params.mouseButton ?? "left",
+              clickCount: params.click_count ?? params.clickCount ?? 1,
+              key: params.key,
+              durationMs: params.duration_ms ?? params.durationMs,
+              ...cursorExtra,
+            });
+            break;
+          }
+          case "hover":
+          case "move": {
+            const target = resolveTarget(true);
+            if (target == null) {
+              throw new TypeError(`tab.action('${act}') requires element_index, selector, or (x, y)`);
+            }
+            const dispatchMove =
+              params.dispatch_move_event != null || params.dispatchMoveEvent != null
+                ? Boolean(params.dispatch_move_event ?? params.dispatchMoveEvent)
+                : act === "hover";
+            result = await ctrl.hover(target, {
+              showCursor,
+              dispatchMoveEvent: dispatchMove,
+              ...(params.badge != null ? { badge: String(params.badge) } : {}),
+              ripple: Boolean(params.ripple),
+            });
+            break;
+          }
+          case "set_value": {
+            const target = resolveTarget(false);
+            if (target == null) throw new TypeError("tab.action('set_value') requires element_index or selector");
+            if (params.value === undefined) throw new TypeError("tab.action('set_value') requires value");
+            result = await ctrl.setValue(target, String(params.value), cursorExtra);
+            break;
+          }
+          case "type_text": {
+            if (params.text === undefined) throw new TypeError("tab.action('type_text') requires text");
+            result = await ctrl.typeText(resolveTarget(false), String(params.text), cursorExtra);
+            break;
+          }
+          case "press_key": {
+            if (!params.key) throw new TypeError("tab.action('press_key') requires key");
+            result = await ctrl.pressKey(resolveTarget(false), String(params.key), {
+              durationMs: params.duration_ms ?? params.durationMs,
+              ...cursorExtra,
+            });
+            break;
+          }
+          case "paste": {
+            if (params.text === undefined) throw new TypeError("tab.action('paste') requires text");
+            result = await ctrl.paste(resolveTarget(false), String(params.text), {
+              format: params.format ?? "text",
+              ...cursorExtra,
+            });
+            break;
+          }
+          case "select_text": {
+            const target = resolveTarget(false);
+            if (target == null) throw new TypeError("tab.action('select_text') requires element_index or selector");
+            if (params.text === undefined) throw new TypeError("tab.action('select_text') requires text");
+            result = await ctrl.selectText(target, String(params.text), {
+              prefix: params.prefix,
+              suffix: params.suffix,
+              selectionType: params.selection_type ?? params.selectionType ?? "text",
+              ...cursorExtra,
+            });
+            break;
+          }
+          case "perform_secondary_action": {
+            const target = resolveTarget(false);
+            if (target == null) {
+              throw new TypeError("tab.action('perform_secondary_action') requires element_index or selector");
+            }
+            const sec = params.secondary_action ?? params.secondaryAction;
+            if (!sec) throw new TypeError("tab.action('perform_secondary_action') requires secondary_action");
+            result = await ctrl.performSecondaryAction(target, String(sec), cursorExtra);
+            break;
+          }
+          case "scroll": {
+            result = await ctrl.scroll(
+              resolveTarget(true),
+              params.direction ?? "down",
+              params.pages ?? 1,
+              cursorExtra,
+            );
+            break;
+          }
+          case "drag": {
+            const fromEl = normalizeReplElementTarget(params.from_element_index ?? params.fromElementIndex);
+            const toEl = normalizeReplElementTarget(params.to_element_index ?? params.toElementIndex);
+            const fromSel = params.from_selector ?? params.fromSelector;
+            const toSel = params.to_selector ?? params.toSelector;
+            const fx = params.from_x ?? params.fromX;
+            const fy = params.from_y ?? params.fromY;
+            const tx = params.to_x ?? params.toX;
+            const ty = params.to_y ?? params.toY;
+            const fromTarget =
+              fromEl !== undefined
+                ? fromEl
+                : fromSel != null
+                  ? String(fromSel)
+                  : fx != null && fy != null
+                    ? [Number(fx), Number(fy)]
+                    : null;
+            const toTarget =
+              toEl !== undefined
+                ? toEl
+                : toSel != null
+                  ? String(toSel)
+                  : tx != null && ty != null
+                    ? [Number(tx), Number(ty)]
+                    : null;
+            if (fromTarget == null || toTarget == null) {
+              throw new TypeError("tab.action('drag') requires from and to targets");
+            }
+            result = await ctrl.drag(fromTarget, toTarget, cursorExtra);
+            break;
+          }
+          case "goto": {
+            if (!params.url) throw new TypeError("tab.action('goto') requires url");
+            result = await ctrl.goto(String(params.url));
+            break;
+          }
+          case "back":
+            result = await ctrl.back();
+            break;
+          case "forward":
+            result = await ctrl.forward();
+            break;
+          case "reload":
+            result = await ctrl.reload();
+            break;
+          case "close":
+            result = await ctrl.close();
+            break;
+          case "evaluate": {
+            const evalSource = params.fn ?? params.expression;
+            if (evalSource === undefined) {
+              throw new TypeError("tab.action('evaluate') requires expression or fn");
+            }
+            const evalOpts = {
+              ...(params.frame != null ? { frame: String(params.frame) } : {}),
+              ...(params.timeout_ms != null || params.timeoutMs != null
+                ? { timeoutMs: Number(params.timeout_ms ?? params.timeoutMs) }
+                : {}),
+            };
+            const hasEvalOpts = Object.keys(evalOpts).length > 0;
+            if (typeof evalSource === "function") {
+              const expr = buildTabFunctionEvalExpr(evalSource, "arg" in params, params.arg);
+              result = hasEvalOpts ? await ctrl.evaluate(expr, evalOpts) : await ctrl.evaluate(expr);
+            } else {
+              result = hasEvalOpts
+                ? await ctrl.evaluate(String(evalSource), evalOpts)
+                : await ctrl.evaluate(String(evalSource));
+            }
+            break;
+          }
+          case "upload_files": {
+            const trigEl = normalizeReplElementTarget(params.trigger_element_index ?? params.triggerElementIndex);
+            const trigSel = params.trigger_selector ?? params.triggerSelector;
+            const triggerTarget =
+              trigEl !== undefined ? trigEl : trigSel != null ? String(trigSel) : null;
+            const target = resolveTarget(false);
+            if (target == null && triggerTarget == null) {
+              throw new TypeError("tab.action('upload_files') requires target or triggerTarget");
+            }
+            if (!Array.isArray(params.files) || params.files.length === 0) {
+              throw new TypeError("tab.action('upload_files') requires a non-empty files array");
+            }
+            result = await ctrl.uploadFiles(target, params.files, {
+              triggerTarget,
+              showCursor,
+              preferDataTransfer: Boolean(params.prefer_data_transfer ?? params.preferDataTransfer),
+              timeoutMs: params.timeout_ms ?? params.timeoutMs,
+            });
+            break;
+          }
+          case "wait_for_download": {
+            const clickEl = normalizeReplElementTarget(params.click_element_index ?? params.clickElementIndex);
+            const clickSel = params.click_selector ?? params.clickSelector;
+            const clickTarget =
+              clickEl !== undefined
+                ? clickEl
+                : clickSel != null
+                  ? String(clickSel)
+                  : resolveTarget(true);
+            result = await ctrl.waitForDownload({
+              clickTarget,
+              url: params.url ?? null,
+              timeoutMs: Number(params.timeout_ms ?? params.timeoutMs ?? 30000),
+              showCursor,
+            });
+            break;
+          }
+          case "list_downloads":
+            result = await ctrl.listDownloads({ limit: params.limit ?? 30 });
+            break;
+          case "get_dialog":
+            result = ctrl.getDialog();
+            break;
+          case "handle_dialog":
+            result = await ctrl.handleDialog({
+              accept: params.accept ?? true,
+              promptText: params.prompt_text ?? params.promptText,
+            });
+            break;
+          case "get_console_logs":
+            result = ctrl.getConsoleLogs({
+              level: params.level ?? null,
+              clear: Boolean(params.clear),
+              limit: params.limit ?? 200,
+            });
+            break;
+          case "get_network_requests":
+            result = ctrl.getNetworkRequests({
+              urlFilter: params.url_filter ?? params.urlFilter ?? null,
+              method: params.method ?? null,
+              status: params.status ?? null,
+              clear: Boolean(params.clear),
+              limit: params.limit ?? 200,
+            });
+            break;
+          case "get_network_body": {
+            const reqId = params.request_id ?? params.requestId;
+            if (!reqId) throw new TypeError("tab.action('get_network_body') requires request_id");
+            result = await ctrl.getNetworkBody(String(reqId));
+            break;
+          }
+          case "get_cookies":
+            result = await ctrl.getCookies({
+              urls: params.urls ?? (params.url ? [String(params.url)] : null),
+              domain: params.domain ?? null,
+              name: params.name ?? null,
+            });
+            break;
+          case "set_cookies":
+            if (!params.cookies) throw new TypeError("tab.action('set_cookies') requires cookies");
+            result = await ctrl.setCookies(params.cookies);
+            break;
+          case "clear_cookies":
+            result = await ctrl.clearCookies({
+              url: params.url ?? null,
+              domain: params.domain ?? null,
+              name: params.name ?? null,
+              allBrowser: Boolean(params.all_browser ?? params.allBrowser),
+            });
+            break;
+          case "get_storage":
+            result = await ctrl.getStorage({
+              type: params.storage_type ?? params.storageType ?? params.type ?? "local",
+              key: params.key ?? null,
+            });
+            break;
+          case "set_storage":
+            result = await ctrl.setStorage({
+              type: params.storage_type ?? params.storageType ?? params.type ?? "local",
+              entries: params.entries ?? {},
+              clear: Boolean(params.clear),
+              removeKeys: params.remove_keys ?? params.removeKeys ?? [],
+            });
+            break;
+          case "wait_for": {
+            const timeoutMs = Number(params.timeout_ms ?? params.timeoutMs ?? 8000);
+            const hasRichPredicates =
+              params.text != null ||
+              params.text_gone != null ||
+              params.textGone != null ||
+              params.url_contains != null ||
+              params.urlContains != null ||
+              params.network_idle_ms != null ||
+              params.networkIdleMs != null;
+            if (hasRichPredicates) {
+              result = await ctrl.waitFor(
+                {
+                  ...(selector != null ? { selector } : {}),
+                  ...(params.state != null ? { state: String(params.state) } : {}),
+                  ...(params.text != null ? { text: String(params.text) } : {}),
+                  ...(params.text_gone != null || params.textGone != null
+                    ? {
+                        textGone: String(params.text_gone ?? params.textGone),
+                        text_gone: String(params.text_gone ?? params.textGone),
+                      }
+                    : {}),
+                  ...(params.url_contains != null || params.urlContains != null
+                    ? {
+                        urlContains: String(params.url_contains ?? params.urlContains),
+                        url_contains: String(params.url_contains ?? params.urlContains),
+                      }
+                    : {}),
+                  ...(params.network_idle_ms != null || params.networkIdleMs != null
+                    ? {
+                        networkIdleMs: Number(params.network_idle_ms ?? params.networkIdleMs),
+                        network_idle_ms: Number(params.network_idle_ms ?? params.networkIdleMs),
+                      }
+                    : {}),
+                  timeout: timeoutMs,
+                  timeoutMs,
+                },
+                timeoutMs,
+              );
+            } else if (selector != null) {
+              result =
+                params.state != null
+                  ? await ctrl.waitFor(selector, { state: String(params.state), timeout: timeoutMs, timeoutMs })
+                  : await ctrl.waitFor(selector, timeoutMs);
+            } else {
+              const sleepMsVal = Number(params.timeout_ms ?? params.timeoutMs ?? 500);
+              result = await ctrl.waitFor(sleepMsVal, timeoutMs);
+            }
+            break;
+          }
+          default:
+            throw new TypeError(`Unsupported tab.action '${act}'`);
+        }
+
+        const waitAfterMs = Number(params.wait_after_ms ?? params.waitAfterMs ?? 0);
+        if (Number.isFinite(waitAfterMs) && waitAfterMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, Math.min(30000, waitAfterMs)));
+        }
+        return result;
+      },
       domSnapshot: (opts) => ctrl.domSnapshot?.(opts),
       locator: (sel) => self._wrapLocatorWithGuard(ctrl.locator(sel)),
       getByRole: (role, opts) => self._wrapLocatorWithGuard(ctrl.getByRole?.(role, opts)),

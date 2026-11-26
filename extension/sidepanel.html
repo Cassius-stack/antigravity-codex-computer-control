@@ -336,6 +336,31 @@
                 placeholder="Preferences or rules for Antigravity…"
               ></textarea>
             </section>
+
+            <section class="settings-group" id="settings-session-brief-group">
+              <div class="settings-group-head">
+                <span class="settings-label-row">
+                  <svg class="settings-row-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6.5 4.5h11a1.5 1.5 0 0 1 1.5 1.5v13.5l-7-4.2-7 4.2V6a1.5 1.5 0 0 1 1.5-1.5Z" />
+                  </svg>
+                  <label class="settings-label" for="settings-session-brief">Pinned thread note</label>
+                </span>
+                <span class="settings-note-head-right">
+                  <span class="settings-note-meta" id="settings-session-brief-meta"></span>
+                  <button type="button" class="text-link-btn settings-note-clear-btn hidden" id="settings-session-brief-clear">Clear</button>
+                </span>
+              </div>
+              <textarea
+                class="settings-textarea"
+                id="settings-session-brief"
+                rows="2"
+                maxlength="1000"
+                placeholder="Goals, pacing, or facts pinned for this thread…"
+              ></textarea>
+              <p class="settings-hint" id="settings-session-brief-hint">
+                Pinned at the top of every turn in this thread so context survives long chats.
+              </p>
+            </section>
           </div>
 
           <div class="settings-section">

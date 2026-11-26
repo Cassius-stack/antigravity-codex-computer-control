@@ -6,7 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import vm from "node:vm";
+import { EventEmitter } from "node:events";
 import { AXDiffTracker } from "../src/diff.mjs";
+import { CDPTabController } from "../src/cdp-client.mjs";
+import { ExtensionSocketClient, ExtensionCDPConnection } from "../src/extension-bridge.mjs";
 import { MacBridge } from "../src/mac-bridge.mjs";
 import { createComputerUseServer } from "../src/server.mjs";
 import {
@@ -2605,4 +2608,447 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
     },
   ]);
   assert.ok(visibleBframeSnap.captchaSignals.includes("recaptcha"), "Visible reCAPTCHA challenge modal MUST trigger");
+});
+
+test("MCP Server End-to-End (v7): uploadFiles cleanup/verification/cascade, persistent takenOverByUser, OOPIF [fN:M] routing, rich wait_for, batch_execute({actions}), return_state summary, scroll/screenshot fallback & tabReplaced aliasing", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-v7-mcp-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const sampleFile = path.join(tmpDir, "upload-sample.txt");
+  fs.writeFileSync(sampleFile, "payload-data\n", "utf8");
+
+  // Track unhandled rejections during uploadFiles failure scenarios
+  const unhandledRejections = [];
+  const onUnhandled = (reason) => unhandledRejections.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.off("unhandledRejection", onUnhandled));
+
+  // Build an EventEmitter-backed mock extension CDP connection supporting OOPIF child sessions & captureVisibleTab
+  class FakeExtConn extends EventEmitter {
+    constructor() {
+      super();
+      this.isExtension = true;
+      this.targetSessions = new Map([["ext-tab-77", "ext-session-77"]]);
+      this.client = {
+        async request(method) {
+          if (method === "getTab") {
+            return { tab: { id: 77, windowId: 1, active: true, title: "Main App", url: "https://app.example.test/work" } };
+          }
+          return { ok: true };
+        },
+      };
+      this.interceptCalls = [];
+      this.cdpCalls = [];
+      this.captureVisibleTabCalls = [];
+      this._pendingTimers = [];
+      this.mode = {
+        triggerFailClick: false,
+        cdpDomFilesLen: 0,
+        captureTimeout: false,
+        wheelStall: false,
+        waitStep: 0,
+        domScrolls: 0,
+        oopifClicks: [],
+        oopifEvals: [],
+      };
+    }
+    async ensureTargetSession(targetId) {
+      return this.targetSessions.get(targetId) || "ext-session-77";
+    }
+    async captureVisibleTab(tabId, opts) {
+      this.captureVisibleTabCalls.push({ tabId, opts });
+      return {
+        ok: true,
+        mimeType: "image/jpeg",
+        data: Buffer.from("FALLBACK_JPEG_BYTES").toString("base64"),
+      };
+    }
+    async send(method, params = {}, sessionId = "ext-session-77") {
+      this.cdpCalls.push({ method, params, sessionId });
+
+      if (method === "Page.setInterceptFileChooserDialog") {
+        this.interceptCalls.push(Boolean(params.enabled));
+        return {};
+      }
+      if (method === "Target.getTargetInfo") {
+        return { targetInfo: { targetId: "ext-tab-77", title: "App", url: "https://app.example.test/work" } };
+      }
+      if (method === "Page.captureScreenshot") {
+        if (this.mode.captureTimeout) {
+          return await new Promise((resolve) => {
+            const tmr = setTimeout(() => resolve({ data: "" }), 2000);
+            this._pendingTimers.push(tmr);
+          });
+        }
+        return { data: Buffer.from("CDP_JPEG").toString("base64") };
+      }
+      if (method === "Input.dispatchMouseEvent") {
+        if (params.type === "mouseWheel" && this.mode.wheelStall) {
+          return await new Promise(() => {});
+        }
+        if (params.type === "mousePressed" && this.mode.triggerFailClick) {
+          throw new Error("Simulated trigger click failure");
+        }
+        if (sessionId === "child-sid-1" && params.type === "mousePressed") {
+          this.mode.oopifClicks.push({ x: params.x, y: params.y });
+        }
+        if (sessionId === "ext-session-77" && params.type === "mousePressed") {
+          this.mode.oopifClicks.push({ top: true, x: params.x, y: params.y });
+        }
+        return {};
+      }
+      if (method === "DOM.describeNode") {
+        return { node: { backendNodeId: 501 } };
+      }
+      if (method === "DOM.resolveNode") {
+        return { object: { objectId: "obj-file-1" } };
+      }
+      if (method === "DOM.setFileInputFiles") {
+        return {};
+      }
+      if (method === "Runtime.callFunctionOn") {
+        // _verifyAndDispatchFileInput check
+        if (String(params.functionDeclaration || "").includes("this.files")) {
+          if (this.mode.cdpDomFilesLen > 0) {
+            return { result: { value: { verified: true, count: this.mode.cdpDomFilesLen } } };
+          }
+          return { result: { value: { verified: false, count: 0 } } };
+        }
+        return { result: { value: true } };
+      }
+      if (method === "Runtime.evaluate") {
+        const expr = String(params.expression || "");
+        if (sessionId === "child-sid-1") {
+          if (expr.includes('Object.defineProperty(window, "__agCuaMap"')) {
+            return {
+              result: {
+                value: {
+                  title: "Embedded Frame",
+                  url: "https://embed.example.test/widget",
+                  viewport: { width: 400, height: 300 },
+                  scroll: { x: 0, y: 0 },
+                  lines: ['  [f1:1] button "Pay Inside Frame" @(20,30 120x32)'],
+                  elementCount: 1,
+                  captchaSignals: [],
+                  crossOriginIframes: [],
+                },
+              },
+            };
+          }
+          if (expr.includes("resolveTargetElement")) {
+            return {
+              result: {
+                value: { ok: true, tag: "BUTTON", type: "", x: 80, y: 46, rect: { x: 20, y: 30, width: 120, height: 32 } },
+              },
+            };
+          }
+          this.mode.oopifEvals.push(expr);
+          return { result: { value: 42 } };
+        }
+
+        if (expr.includes("__agCuaUploadStaging") && expr.includes("DataTransfer")) {
+          return { result: { value: { ok: true, count: 1, files: ["upload-sample.txt"] } } };
+        }
+        if (expr.includes("__agCuaUploadStaging")) {
+          return { result: { value: { ok: true } } };
+        }
+        if (expr.includes("scrollBy(") || expr.includes("scrollIntoView")) {
+          if (!expr.includes("resolveTargetElement")) {
+            this.mode.domScrolls++;
+            return { result: { value: { ok: true, scrollX: 0, scrollY: 480 } } };
+          }
+        }
+        if (expr.includes("urlContains") && expr.includes("textGone")) {
+          this.mode.waitStep++;
+          const ok = this.mode.waitStep >= 2;
+          return { result: { value: { satisfied: ok, urlOk: ok, textOk: ok, textGoneOk: ok } } };
+        }
+        if (expr.includes("checkWait")) {
+          return { result: { value: { ok: true, satisfied: true } } };
+        }
+        if (expr.includes("resolveTargetElement") && !params.returnByValue) {
+          // buildResolveElementRefExpr -> return live objectId
+          return { result: { objectId: "obj-file-1", subtype: "node" } };
+        }
+        if (expr.includes("resolveTargetElement")) {
+          if (expr.includes("#missing-trigger")) {
+            return { result: { value: { ok: false, error: "No element matched selector: #missing-trigger" } } };
+          }
+          return {
+            result: {
+              value: { ok: true, tag: "BUTTON", type: "", x: 120, y: 80, rect: { x: 60, y: 64, width: 120, height: 32 } },
+            },
+          };
+        }
+        if (expr.includes('Object.defineProperty(window, "__agCuaMap"')) {
+          return {
+            result: {
+              value: {
+                title: "Main App",
+                url: "https://app.example.test/work",
+                viewport: { width: 1280, height: 800 },
+                scroll: { x: 0, y: 0 },
+                lines: [
+                  '  [1] button "Save" @(40,50 90x32)',
+                  '  [2] textbox "Title" value="v7" focused @(40,100 220x32)',
+                ],
+                elementCount: 2,
+                captchaSignals: [],
+                crossOriginIframes: [
+                  {
+                    src: "https://embed.example.test/widget",
+                    resolvedSrc: "https://embed.example.test/widget",
+                    visible: true,
+                    left: 100,
+                    top: 200,
+                    width: 400,
+                    height: 300,
+                  },
+                ],
+              },
+            },
+          };
+        }
+        if (expr.includes("window.innerWidth")) {
+          return { result: { value: { width: 1280, height: 800, scrollX: 0, scrollY: 0 } } };
+        }
+        return { result: { value: { ok: true, wasPresent: false, didPrep: false } } };
+      }
+      return {};
+    }
+  }
+
+  const fakeConn = new FakeExtConn();
+  const diffTracker = new AXDiffTracker();
+  const ctrl = new CDPTabController({
+    id: "chrome-ext:ext-tab-77",
+    targetId: "ext-tab-77",
+    browserId: "chrome-ext",
+    httpEndpoint: "extension://chrome-ext",
+    conn: fakeConn,
+    diffTracker,
+    title: "Main App",
+    url: "https://app.example.test/work",
+  });
+  ctrl.childFrames.set("child-sid-1", {
+    sessionId: "child-sid-1",
+    targetId: "iframe-target-1",
+    url: "https://embed.example.test/widget",
+  });
+  assert.equal(ctrl.canonicalId, "ext-tab-77");
+
+  // 1a. uploadFiles pre-resolves missing trigger BEFORE enabling Page.setInterceptFileChooserDialog
+  await assert.rejects(() => ctrl.uploadFiles(null, [sampleFile], { triggerTarget: "#missing-trigger" }), /No element matched/);
+  assert.deepEqual(fakeConn.interceptCalls, [], "Must NOT enable file chooser interception when triggerTarget fails pre-resolve");
+
+  // 1b. uploadFiles when trigger click fails AFTER interception armed: cleans up timer & interception, ZERO UnhandledPromiseRejection!
+  fakeConn.mode.triggerFailClick = true;
+  await assert.rejects(
+    () => ctrl.uploadFiles(null, [sampleFile], { triggerTarget: "#upload-btn", timeoutMs: 30 }),
+    /Simulated trigger click failure/,
+  );
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(unhandledRejections.length, 0, "Failed trigger click must NEVER leak UnhandledPromiseRejection");
+  assert.deepEqual(fakeConn.interceptCalls, [true, false], "Must disable file chooser interception in finally");
+  fakeConn.mode.triggerFailClick = false;
+
+  // 1c. uploadFiles Tier-1 cdp_dom verifies el.files.length > 0; when 0, cascades cleanly to DataTransfer instead of fake ok:true!
+  fakeConn.mode.cdpDomFilesLen = 0;
+  const cascadeRes = await ctrl.uploadFiles("#file-input", [sampleFile]);
+  assert.equal(cascadeRes.ok, true);
+  assert.equal(cascadeRes.tier, "datatransfer");
+
+  // 1d. uploadFiles Tier-1 cdp_dom succeeds when el.files.length > 0 (and dispatches input/change)
+  fakeConn.mode.cdpDomFilesLen = 1;
+  const domUploadRes = await ctrl.uploadFiles("#file-input", [sampleFile]);
+  assert.equal(domUploadRes.ok, true);
+  assert.equal(domUploadRes.tier, "cdp_dom");
+
+  // 2. Persistent takenOverByUser: subsequent send() fails cleanly & stays true until resumeAfterTakeover()
+  ctrl.takenOverByUser = true;
+  await assert.rejects(() => ctrl.send("Runtime.evaluate", { expression: "1" }), /takenOverByUser=true/);
+  assert.equal(ctrl.takenOverByUser, true, "Failed send() must NOT silently reset takenOverByUser");
+  const allowedRes = await ctrl.send("Target.getTargetInfo", {}, 2000, { allowAfterTakeover: true });
+  assert.equal(allowedRes.targetInfo.targetId, "ext-tab-77");
+  assert.equal(ctrl.takenOverByUser, true, "allowAfterTakeover must preserve takenOverByUser flag");
+  ctrl.resumeAfterTakeover();
+  assert.equal(ctrl.takenOverByUser, false);
+
+  // 3. OOPIF [fN:M] snapshot + coordinate-translated click + frame evaluate
+  const ax = await ctrl.getAXState({ disableDiffing: true });
+  assert.match(ax.stateText, /Frame \[f1\] origin="https:\/\/embed\.example\.test"/);
+  assert.match(ax.stateText, /\[f1:1\] button "Pay Inside Frame"/);
+
+  await ctrl.click("f1:1", { showCursor: false });
+  // Frame left=100, top=200 + local x=80, y=46 => translated top-level (180, 246)
+  assert.ok(
+    fakeConn.mode.oopifClicks.some((c) => c.x === 180 && c.y === 246),
+    `Expected translated OOPIF click at (180,246), got ${JSON.stringify(fakeConn.mode.oopifClicks)}`,
+  );
+
+  const oopifVal = await ctrl.evaluate("21 * 2", { frame: "f1" });
+  assert.equal(oopifVal, 42);
+  assert.equal(fakeConn.mode.oopifEvals.length, 1);
+
+  // 4. Rich waitFor predicates (text, text_gone, url_contains, network_idle_ms)
+  ctrl._lastNetworkActivityAt = Date.now() - 500;
+  const waited = await ctrl.waitFor({
+    selector: "#ready",
+    state: "visible",
+    text: "Loaded",
+    text_gone: "Loading...",
+    url_contains: "/work",
+    network_idle_ms: 100,
+    timeout: 2000,
+  });
+  assert.equal(waited, true);
+  assert.ok(fakeConn.mode.waitStep >= 2, "waitFor must poll until predicate is satisfied");
+
+  // 5. getScreenshot() timeout falls back cleanly to conn.captureVisibleTab on extension tabs
+  fakeConn.mode.captureTimeout = true;
+  const shot = await ctrl.getScreenshot({ timeoutMs: 500 });
+  for (const tmr of fakeConn._pendingTimers) clearTimeout(tmr);
+  fakeConn._pendingTimers.length = 0;
+  assert.equal(fakeConn.captureVisibleTabCalls.length, 1);
+  assert.equal(shot.mimeType, "image/jpeg");
+  assert.equal(shot.mechanism, "captureVisibleTab_fallback");
+  assert.equal(Buffer.from(shot.base64, "base64").toString("utf8"), "FALLBACK_JPEG_BYTES");
+  fakeConn.mode.captureTimeout = false;
+
+  // 6. Wire hermetic MCP server with this ctrl to test return_state="summary" default on scroll/hover + batch_execute({actions}) + OOPIF string element_index
+  const clientToServer = new PassThrough();
+  const serverToClient = new PassThrough();
+  const emptySockDir = path.join(tmpDir, "empty-socks");
+  fs.mkdirSync(emptySockDir, { recursive: true });
+  const { mcp, browserManager } = createComputerUseServer({
+    input: clientToServer,
+    output: serverToClient,
+    extensionSockDir: emptySockDir,
+  });
+  browserManager.tabs.set(ctrl.id, ctrl);
+  browserManager.tabs.set(ctrl.canonicalId, ctrl);
+  browserManager.getTab = async (id) => {
+    if (id === ctrl.id || id === ctrl.canonicalId) return ctrl;
+    throw new Error(`Unknown tab ${id}`);
+  };
+  browserManager.createTab = async () => ctrl;
+  browserManager.openTabs = async () => [ctrl];
+  mcp.start();
+  t.after(() => {
+    clientToServer.end();
+    ctrl.dispose?.();
+  });
+
+  const responses = new Map();
+  let buf = "";
+  serverToClient.on("data", (chunk) => {
+    buf += chunk.toString("utf8");
+    let nl;
+    while ((nl = buf.indexOf("\n")) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.id != null && responses.has(msg.id)) {
+        responses.get(msg.id)(msg);
+        responses.delete(msg.id);
+      }
+    }
+  });
+  let seq = 1;
+  const rpc = (method, params = {}) =>
+    new Promise((resolve) => {
+      const id = seq++;
+      responses.set(id, resolve);
+      clientToServer.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    });
+  await rpc("initialize", { protocolVersion: "2025-03-26" });
+
+  // browser_open_tab returns canonical ext-tab-77
+  const openRes = await rpc("tools/call", { name: "browser_open_tab", arguments: { url: "https://app.example.test/work" } });
+  assert.ok(!openRes.result.isError, JSON.stringify(openRes.result));
+  assert.match(openRes.result.content[0].text, /ext-tab-77/);
+
+  // scroll defaults to return_state="summary" (compact [Summary] output!)
+  const scrollRes = await rpc("tools/call", {
+    name: "browser_tab_action",
+    arguments: { tab_id: "ext-tab-77", action: "scroll", direction: "down", pages: 1 },
+  });
+  assert.ok(!scrollRes.result.isError, JSON.stringify(scrollRes.result));
+  const scrollText = scrollRes.result.content.map((c) => c.text || "").join("\n");
+  assert.match(scrollText, /\[Summary\]/);
+
+  // batch_execute accepts { actions: [...] } alias & OOPIF string element_index "f1:1"
+  const batchAliasRes = await rpc("tools/call", {
+    name: "batch_execute",
+    arguments: {
+      actions: [
+        { kind: "browser_tab_action", tab_id: "ext-tab-77", action: "click", element_index: "f1:1", show_cursor: false },
+        { kind: "browser_tab_action", tab_id: "ext-tab-77", action: "evaluate", frame: "f1", expression: "6 * 7" },
+      ],
+    },
+  });
+  assert.ok(!batchAliasRes.result.isError, JSON.stringify(batchAliasRes.result));
+  const batchText = batchAliasRes.result.content.map((c) => c.text || "").join("\n");
+  assert.match(batchText, /42/);
+
+  // 7. ExtensionSocketClient & ExtensionCDPConnection: tabReplaced aliasing (including recycled tabId) + parallel ensureTargetSession + captureVisibleTab RPC
+  const sockClient = new ExtensionSocketClient("/tmp/nonexistent-test.sock");
+  sockClient._handleMessage({ method: "tabReplaced", params: { oldTabId: 10, newTabId: 20 } });
+  sockClient._handleMessage({ method: "tabReplaced", params: { removedTabId: 20, addedTabId: 30 } });
+  assert.equal(sockClient.resolveTabId(10), 30, "Chained tabReplaced aliases must resolve transitively");
+  assert.equal(sockClient.resolveTabId("10"), 30);
+  // Recycled tabId (30 -> 10 where 10 was previously an old key) must NOT chain onto dead 20/30
+  sockClient._handleMessage({ method: "tabReplaced", params: { oldTabId: 40, newTabId: 10 } });
+  assert.equal(sockClient.resolveTabId(40), 10, "Recycled live tabId 10 must clear stale outgoing alias");
+  // Re-establish 10 -> 30 for captureVisibleTab test below
+  sockClient._handleMessage({ method: "tabReplaced", params: { oldTabId: 10, newTabId: 30 } });
+
+  const sentRpc = [];
+  sockClient.connected = true;
+  sockClient.socket = {
+    destroyed: false,
+    write(payload) {
+      const rawBuf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+      const msg = JSON.parse(rawBuf.subarray(4).toString("utf8"));
+      sentRpc.push(msg);
+      queueMicrotask(() => {
+        sockClient._handleMessage({ id: msg.id, result: { ok: true, method: msg.method, tabId: msg.params?.tabId } });
+      });
+    },
+    destroy() {},
+  };
+  const capRpcRes = await sockClient.captureVisibleTab(10, { format: "jpeg", quality: 72 });
+  assert.equal(capRpcRes.ok, true);
+  assert.equal(sentRpc[0].method, "captureVisibleTab");
+  assert.equal(sentRpc[0].params.tabId, 30, "captureVisibleTab must transparently rewrite replaced tabId 10 -> 30");
+
+  // ExtensionCDPConnection.ensureTargetSession runs domain enables concurrently after attachDebugger
+  const inFlightDomains = [];
+  let maxConcurrentDomains = 0;
+  let currentDomains = 0;
+  const mockBridgeClient = Object.assign(new EventEmitter(), {
+    browserId: "chrome-ext",
+    resolveTabId: (id) => (Number(id) === 10 ? 30 : Number(id)),
+    async request(method, params) {
+      if (method === "attachDebugger") return { ok: true };
+      if (method === "sendCdp") {
+        if (["Page.enable", "Runtime.enable", "DOM.enable", "Network.enable", "Runtime.addBinding"].includes(params.method)) {
+          currentDomains++;
+          maxConcurrentDomains = Math.max(maxConcurrentDomains, currentDomains);
+          inFlightDomains.push(params.method);
+          await new Promise((r) => setTimeout(r, 15));
+          currentDomains--;
+        }
+        return {};
+      }
+      return {};
+    },
+  });
+  const extConn = new ExtensionCDPConnection(mockBridgeClient, "chrome-ext");
+  const sid = await extConn.ensureTargetSession("ext-tab-30");
+  assert.equal(sid, "ext-session-30");
+  assert.ok(maxConcurrentDomains >= 4, `Expected concurrent CDP domain enables via Promise.all, maxConcurrent=${maxConcurrentDomains}`);
+  assert.equal(extConn.resolveTabId("ext-tab-10"), 30);
+  extConn.close();
+  sockClient.close();
 });
