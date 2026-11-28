@@ -521,7 +521,7 @@ export const BUILD_AX_SNAPSHOT_EXPR = (maxElements = 300, opts = {}) => {
       if (nodeType !== Node.ELEMENT_NODE) return;
       if (visitedNodes.has(node)) return;
       visitedNodes.add(node);
-      if (node.id === "__ag_cua_cursor_host__" || safeHasAttr(node, "data-ag-cua-ignore")) return;
+      if (node.id === "__ag_cua_cursor_host__" || node.id === "__ag-annotation-host" || safeHasAttr(node, "data-ag-cua-ignore")) return;
       tag = String(node.tagName || "").toUpperCase();
       if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "TEMPLATE" || (tag === "SVG" && !safeGetAttr(node, "aria-label"))) {
         return;
@@ -969,7 +969,7 @@ const QUERY_SMART_FN_SOURCE = `
 
   function isIgnoredCuaEl(el) {
     try {
-      return !el || el.id === "__ag_cua_cursor_host__" || Boolean(el.closest?.("[data-ag-cua-ignore]"));
+      return !el || el.id === "__ag_cua_cursor_host__" || el.id === "__ag-annotation-host" || Boolean(el.closest?.("[data-ag-cua-ignore]"));
     } catch {
       return true;
     }
@@ -1475,6 +1475,7 @@ export function buildGetActiveElementAnchorExpr() {
       active !== document.body &&
       active !== document.documentElement &&
       active.id !== "__ag_cua_cursor_host__" &&
+      active.id !== "__ag-annotation-host" &&
       !active.closest?.("[data-ag-cua-ignore]") &&
       typeof active.getBoundingClientRect === "function"
     ) {
@@ -2640,7 +2641,11 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
     let prevX = null;
     let prevY = null;
     let prevTakenOver = false;
-    if (!ctrl || !ctrl.host || !ctrl.host.isConnected || ctrl.overlayVersion !== 2) {
+    const hasEmeraldOptics =
+      ctrl?.opticsVersion === "emerald-diffusive" ||
+      ctrl?.sessionChrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
+      Boolean(ctrl?.shadow?.querySelector?.('[data-ag-optics="emerald-diffusive"]'));
+    if (!ctrl || !ctrl.host || !ctrl.host.isConnected || ctrl.overlayVersion !== 2 || !hasEmeraldOptics) {
       const oldHost = ctrl?.host;
       if (ctrl) {
         if (Number.isFinite(ctrl.x)) prevX = ctrl.x;
@@ -2668,7 +2673,15 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
 
       const style = document.createElement("style");
       style.textContent = \`
-        :host { pointer-events: none !important; user-select: none !important; }
+        :host {
+          --ag-emerald: #10b981;
+          --ag-emerald-light: #34d399;
+          --ag-emerald-deep: #059669;
+          --ag-emerald-mint: #6ee7b7;
+          --ag-emerald-teal: #14b8a6;
+          pointer-events: none !important;
+          user-select: none !important;
+        }
         * { pointer-events: none !important; user-select: none !important; box-sizing: border-box; }
         .ag-session-chrome {
           position: fixed;
@@ -2680,59 +2693,81 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
           display: none;
         }
         @keyframes agEdgeShimmer {
-          0% { transform: translate(-50%, -50%) rotate(0deg); }
-          100% { transform: translate(-50%, -50%) rotate(360deg); }
+          0% { transform: translate(-50%, -50%) rotate(0deg) scale(1); }
+          50% { transform: translate(-50%, -50%) rotate(180deg) scale(1.03); }
+          100% { transform: translate(-50%, -50%) rotate(360deg) scale(1); }
+        }
+        @keyframes agAuraBreathe {
+          0%, 100% { opacity: 0.72; }
+          50% { opacity: 1; }
         }
         .ag-viewport-shimmer {
           position: fixed;
           inset: 0;
-          padding: 2.5px;
+          padding: 0;
+          border: 0;
           pointer-events: none !important;
           overflow: hidden;
-          opacity: 0.78;
-          -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-          -webkit-mask-composite: xor;
-          mask-composite: exclude;
+          opacity: 0.92;
+          -webkit-mask-image:
+            linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+            linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+            linear-gradient(to right, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+            linear-gradient(to left, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px);
+          mask-image:
+            linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+            linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+            linear-gradient(to right, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+            linear-gradient(to left, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px);
+          -webkit-mask-composite: source-over;
+          mask-composite: add;
         }
         .ag-viewport-shimmer-sweep {
           position: absolute;
           left: 50%;
           top: 50%;
-          width: 200vmax;
-          height: 200vmax;
-          transform: translate(-50%, -50%) rotate(0deg);
+          width: 170vmax;
+          height: 170vmax;
+          transform: translate(-50%, -50%) rotate(0deg) scale(1);
+          filter: blur(28px);
           background: conic-gradient(
             from 0deg,
-            #38bdf8 0deg,
-            #bae6fd 55deg,
-            #818cf8 115deg,
-            #0ea5e9 180deg,
-            #38bdf8 235deg,
-            #bae6fd 295deg,
-            #818cf8 335deg,
-            #38bdf8 360deg
+            rgba(16, 185, 129, 0.42) 0deg,
+            rgba(52, 211, 153, 0.56) 52deg,
+            rgba(110, 231, 183, 0.34) 108deg,
+            rgba(5, 150, 105, 0.44) 168deg,
+            rgba(20, 184, 166, 0.40) 224deg,
+            rgba(52, 211, 153, 0.54) 288deg,
+            rgba(16, 185, 129, 0.42) 360deg
           );
           will-change: transform;
-          animation: agEdgeShimmer 3.6s linear infinite;
+          animation: agEdgeShimmer 10s linear infinite;
         }
         .ag-viewport-aura {
           position: fixed;
           inset: 0;
+          border: 0;
           pointer-events: none !important;
-          box-shadow: inset 0 0 18px rgba(56, 189, 248, 0.14);
+          will-change: opacity;
+          animation: agAuraBreathe 4.6s ease-in-out infinite;
+          box-shadow:
+            inset 0 0 22px 2px rgba(16, 185, 129, 0.24),
+            inset 0 0 54px 8px rgba(52, 211, 153, 0.14),
+            inset 0 0 104px 14px rgba(5, 150, 105, 0.08);
         }
         @media (prefers-reduced-motion: reduce) {
           .ag-viewport-shimmer {
-            opacity: 1;
+            opacity: 0.78;
             padding: 0;
-            -webkit-mask: none;
-            mask: none;
-            border: 2px solid rgba(56, 189, 248, 0.45);
+            border: 0;
           }
           .ag-viewport-shimmer-sweep {
             animation: none !important;
-            display: none;
+            opacity: 0.55;
+          }
+          .ag-viewport-aura {
+            animation: none !important;
+            opacity: 0.88;
           }
         }
         .ag-layer { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; opacity: 0; transition: opacity 220ms ease; z-index: 2147483646; }
@@ -2741,9 +2776,9 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
           position: fixed;
           left: 0; top: 0; width: 0; height: 0;
           border-radius: 8px;
-          border: 1.8px solid rgba(56, 189, 248, 0.90);
-          background: rgba(56, 189, 248, 0.08);
-          box-shadow: 0 0 10px rgba(14, 165, 233, 0.42);
+          border: 1.5px solid rgba(16, 185, 129, 0.82);
+          background: rgba(16, 185, 129, 0.09);
+          box-shadow: 0 0 16px rgba(16, 185, 129, 0.28), inset 0 0 8px rgba(52, 211, 153, 0.14);
           opacity: 0;
           transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), width 110ms cubic-bezier(0.22, 1, 0.36, 1), height 110ms cubic-bezier(0.22, 1, 0.36, 1);
           will-change: transform, width, height, opacity;
@@ -2775,7 +2810,7 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
           width: 27px; height: 27px;
           border-radius: 50%;
           transform-origin: 50% 50%;
-          background: radial-gradient(circle, rgba(11, 158, 255, 0.34) 0%, rgba(62, 192, 255, 0.18) 52%, rgba(188, 233, 252, 0) 76%);
+          background: radial-gradient(circle, rgba(16, 185, 129, 0.34) 0%, rgba(52, 211, 153, 0.18) 52%, rgba(110, 231, 183, 0) 76%);
           will-change: transform, opacity;
         }
         @keyframes agRippleExpand {
@@ -2787,8 +2822,8 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
           position: fixed;
           width: 38px; height: 38px;
           border-radius: 50%;
-          border: 1.6px solid #38bdf8;
-          box-shadow: 0 0 5px rgba(56, 189, 248, 0.32);
+          border: 1.6px solid #10b981;
+          box-shadow: 0 0 6px rgba(16, 185, 129, 0.34);
           transform: translate(-50%, -50%) scale(0.36);
           animation: agRippleExpand 740ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
         }
@@ -2815,6 +2850,7 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
 
       const sessionChrome = document.createElement("div");
       sessionChrome.className = "ag-session-chrome";
+      sessionChrome.setAttribute("data-ag-optics", "emerald-diffusive");
       const viewportShimmer = document.createElement("div");
       viewportShimmer.className = "ag-viewport-shimmer";
       const shimmerSweep = document.createElement("div");
@@ -2908,6 +2944,7 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
 
       ctrl = {
         overlayVersion: 2,
+        opticsVersion: "emerald-diffusive",
         host,
         shadow,
         sessionChrome,
@@ -2930,7 +2967,7 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
         destroyed: false,
         badgeText: null,
         showBadgePill: false,
-        badgeAccent: "#38bdf8",
+        badgeAccent: "#10b981",
         highlightedRect: null,
         lastRipple: null,
         idleTimer: null,
@@ -3254,7 +3291,7 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
       const k = String(kind || "left").toLowerCase();
       if (k === "right" || k === "r" || k === "secondary") return "#a855f7";
       if (k === "middle" || k === "m") return "#f59e0b";
-      return "#38bdf8";
+      return "#10b981";
     };
 
     if (spec.sessionChrome !== undefined) {
@@ -3477,7 +3514,11 @@ export function buildSetActiveTabIndicatorExpr(active = true) {
       if (ctrl) {
         ctrl.sessionChromeActive = false;
         if (ctrl.sessionChrome) ctrl.sessionChrome.style.display = "none";
-        if (ctrl.overlayVersion !== 2) {
+        const hasEmerald =
+          ctrl.opticsVersion === "emerald-diffusive" ||
+          ctrl.sessionChrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
+          Boolean(ctrl.shadow?.querySelector?.('[data-ag-optics="emerald-diffusive"]'));
+        if (ctrl.overlayVersion !== 2 || !hasEmerald) {
           ctrl.destroyed = true;
           ctrl.visible = false;
           if (typeof ctrl.cancelScheduledFrame === "function") {
@@ -3501,7 +3542,10 @@ export function buildSetActiveTabIndicatorExpr(active = true) {
         const legacyBtn = sr?.querySelector?.(".ag-takeover-btn");
         const chrome = sr?.querySelector?.(".ag-session-chrome");
         if (chrome) chrome.style.display = "none";
-        if (legacyBtn || !sr?.querySelector?.(".ag-viewport-shimmer")) {
+        const hasEmerald =
+          chrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
+          Boolean(sr?.querySelector?.('[data-ag-optics="emerald-diffusive"]'));
+        if (legacyBtn || !sr?.querySelector?.(".ag-viewport-shimmer") || !hasEmerald) {
           if (legacyBtn && typeof legacyBtn.remove === "function") legacyBtn.remove();
           if (typeof existingHost.remove === "function") existingHost.remove();
           return { ok: true, sessionChromeActive: false, removedLegacyOverlay: true };
@@ -3513,11 +3557,15 @@ export function buildSetActiveTabIndicatorExpr(active = true) {
   const initExpr = buildBrowserCursorOverlayExpr({ sessionChrome: true, cursorOnlyChrome: true });
   return `(() => {
     const existing = window.__agCuaCursorCtrl;
-    if (existing && existing.host && existing.host.isConnected && existing.overlayVersion === 2) {
+    const hasEmerald =
+      existing?.opticsVersion === "emerald-diffusive" ||
+      existing?.sessionChrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
+      Boolean(existing?.shadow?.querySelector?.('[data-ag-optics="emerald-diffusive"]'));
+    if (existing && existing.host && existing.host.isConnected && existing.overlayVersion === 2 && hasEmerald) {
       existing.takenOver = false;
       existing.sessionChromeActive = true;
       if (existing.sessionChrome) existing.sessionChrome.style.display = "block";
-      return { ok: true, active: true, sessionChromeActive: true, overlayVersion: 2 };
+      return { ok: true, active: true, sessionChromeActive: true, overlayVersion: 2, opticsVersion: "emerald-diffusive" };
     }
     const res = ${initExpr};
     const ctrl = window.__agCuaCursorCtrl;
@@ -3643,7 +3691,7 @@ export function buildPrepareBrowserCursorForScreenshotExpr(prepare = true, { awa
       }
       const rx = ctrl.lastRipple?.x ?? ctrl.x ?? 0;
       const ry = ctrl.lastRipple?.y ?? ctrl.y ?? 0;
-      const rAccent = ctrl.lastRipple?.accent || ctrl.badgeAccent || "#38bdf8";
+      const rAccent = ctrl.lastRipple?.accent || ctrl.badgeAccent || "#10b981";
       const rCount = Math.max(1, Math.min(3, Number(ctrl.lastRipple?.count) || 1));
       for (let i = 0; i < rCount; i++) {
         const size = 30 + i * 10;
@@ -3654,7 +3702,7 @@ export function buildPrepareBrowserCursorForScreenshotExpr(prepare = true, { awa
         ring.style.width = \`\${size}px\`;
         ring.style.height = \`\${size}px\`;
         ring.style.border = \`1.6px solid \${rAccent}\`;
-        ring.style.boxShadow = "0 0 5px rgba(56, 189, 248, 0.34)";
+        ring.style.boxShadow = "0 0 6px rgba(16, 185, 129, 0.34)";
         ring.style.opacity = i === 0 ? "0.88" : "0.62";
         ctrl.fxContainer.appendChild(ring);
       }
@@ -3900,7 +3948,7 @@ export function buildDomSnapshotExpr(opts = {}) {
 
     function walkDom(node, depth) {
       if (!node || depth > maxDepth || nodesVisited >= maxNodes) return null;
-      if (node.id === "__ag_cua_cursor_host__" || node.hasAttribute?.("data-ag-cua-ignore")) return null;
+      if (node.id === "__ag_cua_cursor_host__" || node.id === "__ag-annotation-host" || node.hasAttribute?.("data-ag-cua-ignore")) return null;
       const tag = String(node.tagName || "").toLowerCase();
       if (!tag || tag === "script" || tag === "style" || tag === "noscript") return null;
       nodesVisited += 1;
@@ -3963,5 +4011,1971 @@ export function buildDomSnapshotExpr(opts = {}) {
       nodeCount: nodesVisited,
       tree: rootEl ? walkDom(rootEl, 0) : null,
     };
+  })()`;
+}
+
+/**
+ * Shared Pure-DOM + createElementNS SVG On-Page Visual Coaching & Drawing Engine.
+ * Zero .innerHTML, zero eval, 100% Trusted-Types & strict-CSP safe, non-blocking (pointer-events: none
+ * everywhere except the tiny borderless whisper control), live rAF scroll/resize/mutation re-anchoring,
+ * and cross-world (CDP MAIN world <-> Extension ISOLATED world) deduplication.
+ */
+export function buildAnnotatePageExpr(spec = {}) {
+  const payload = JSON.stringify(spec && typeof spec === "object" ? spec : {});
+  return `(() => {
+    const rawSpec = ${payload};
+    const rootDoc = document.documentElement;
+    if (!rootDoc) return { ok: false, error: "Document root unavailable", count: 0, ids: [], activeTour: null, warnings: [] };
+    ${QUERY_SMART_FN_SOURCE}
+
+    const SVG_NS = "http://www.w3.org/2000/svg";
+    const HOST_ID = "__ag-annotation-host";
+    const CMD_EVENT = "__ag_annotation_cmd__";
+    const CMD_ATTR = "data-ag-ann-cmd";
+
+    const PALETTES = {
+      emerald: {
+        stroke: "#10b981",
+        strokeLight: "#34d399",
+        strokeDeep: "#059669",
+        fillSoft: "rgba(16, 185, 129, 0.12)",
+        haloSoft: "rgba(52, 211, 153, 0.24)",
+        badgeBg: "#059669",
+        badgeFg: "#ffffff",
+      },
+      amber: {
+        stroke: "#f59e0b",
+        strokeLight: "#fbbf24",
+        strokeDeep: "#d97706",
+        fillSoft: "rgba(245, 158, 11, 0.13)",
+        haloSoft: "rgba(251, 191, 36, 0.24)",
+        badgeBg: "#d97706",
+        badgeFg: "#ffffff",
+      },
+      terracotta: {
+        stroke: "#e06d53",
+        strokeLight: "#f08c74",
+        strokeDeep: "#c2533b",
+        fillSoft: "rgba(224, 109, 83, 0.13)",
+        haloSoft: "rgba(240, 140, 116, 0.24)",
+        badgeBg: "#c2533b",
+        badgeFg: "#ffffff",
+      },
+      slate: {
+        stroke: "#64748b",
+        strokeLight: "#94a3b8",
+        strokeDeep: "#475569",
+        fillSoft: "rgba(100, 116, 139, 0.13)",
+        haloSoft: "rgba(148, 163, 184, 0.22)",
+        badgeBg: "#334155",
+        badgeFg: "#ffffff",
+      },
+    };
+
+    const pickPalette = (colorName) => {
+      const k = String(colorName || "emerald").trim().toLowerCase();
+      return PALETTES[k] || PALETTES.emerald;
+    };
+
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const round1 = (v) => Math.round(Number(v || 0) * 10) / 10;
+
+    const getViewport = () => ({
+      width: window.innerWidth || document.documentElement?.clientWidth || 1280,
+      height: window.innerHeight || document.documentElement?.clientHeight || 800,
+    });
+
+    const emitChangedCount = (count) => {
+      try {
+        if (typeof CustomEvent === "function" && typeof document.dispatchEvent === "function") {
+          document.dispatchEvent(new CustomEvent("ag-annotations-changed", { detail: { count } }));
+        }
+      } catch {}
+      try {
+        if (typeof chrome !== "undefined" && chrome?.runtime && typeof chrome.runtime.sendMessage === "function") {
+          const p = chrome.runtime.sendMessage({ type: "page:annotationsChanged", count });
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
+      } catch {}
+      try {
+        if (typeof window.__agCuaControl === "function") {
+          window.__agCuaControl(JSON.stringify({ action: "annotations_changed", count, ts: Date.now() }));
+        }
+      } catch {}
+    };
+
+    const broadcastWorldCmd = (cmd) => {
+      try {
+        rootDoc.setAttribute(CMD_ATTR, JSON.stringify(cmd));
+        if (typeof Event === "function" && typeof document.dispatchEvent === "function") {
+          document.dispatchEvent(new Event(CMD_EVENT));
+        }
+      } catch {}
+    };
+
+    const makeSvg = (tag, attrs = {}) => {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v !== undefined && v !== null) el.setAttribute(k, String(v));
+      }
+      return el;
+    };
+
+    const catmullRomToSvgPath = (pts, closed = false) => {
+      if (!Array.isArray(pts) || pts.length < 2) return "";
+      if (pts.length === 2) {
+        return \`M \${round1(pts[0].x)} \${round1(pts[0].y)} L \${round1(pts[1].x)} \${round1(pts[1].y)}\`;
+      }
+      const n = pts.length;
+      const get = (i) => {
+        if (closed) return pts[((i % n) + n) % n];
+        return pts[Math.max(0, Math.min(n - 1, i))];
+      };
+      const parts = [\`M \${round1(pts[0].x)} \${round1(pts[0].y)}\`];
+      const segs = closed ? n : n - 1;
+      for (let i = 0; i < segs; i++) {
+        const p0 = get(i - 1);
+        const p1 = get(i);
+        const p2 = get(i + 1);
+        const p3 = get(i + 2);
+        const c1x = p1.x + (p2.x - p0.x) / 6;
+        const c1y = p1.y + (p2.y - p0.y) / 6;
+        const c2x = p2.x - (p3.x - p1.x) / 6;
+        const c2y = p2.y - (p3.y - p1.y) / 6;
+        parts.push(
+          \`C \${round1(c1x)} \${round1(c1y)}, \${round1(c2x)} \${round1(c2y)}, \${round1(p2.x)} \${round1(p2.y)}\`
+        );
+      }
+      if (closed) parts.push("Z");
+      return parts.join(" ");
+    };
+
+    const buildOrganicCirclePath = (cx, cy, rx, ry) => {
+      const steps = 18;
+      const startAng = -Math.PI * 0.44;
+      const sweep = Math.PI * 2.08;
+      const tilt = -0.045;
+      const cosT = Math.cos(tilt);
+      const sinT = Math.sin(tilt);
+      const pts = [];
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const a = startAng + t * sweep;
+        const wobble = 1 + 0.032 * Math.sin(2 * a + 0.55) - 0.02 * Math.cos(3 * a - 0.4);
+        const lx = Math.cos(a) * rx * wobble;
+        const ly = Math.sin(a) * ry * wobble;
+        pts.push({
+          x: cx + lx * cosT - ly * sinT,
+          y: cy + lx * sinT + ly * cosT,
+        });
+      }
+      return catmullRomToSvgPath(pts, false);
+    };
+
+    const normalizePoints = (rawPts, normalizedFlag) => {
+      if (!Array.isArray(rawPts) || rawPts.length < 2) return null;
+      const parsed = [];
+      for (const p of rawPts) {
+        let x, y;
+        if (Array.isArray(p) && p.length >= 2) {
+          x = Number(p[0]);
+          y = Number(p[1]);
+        } else if (p && typeof p === "object") {
+          x = Number(p.x);
+          y = Number(p.y);
+        }
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+        parsed.push({ x, y });
+      }
+      const allUnit = parsed.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1);
+      const isNormalized = normalizedFlag === true || (normalizedFlag !== false && allUnit);
+      return { raw: parsed, isNormalized };
+    };
+
+    const projectPoints = (ptSpec, vp) => {
+      if (!ptSpec) return [];
+      return ptSpec.raw.map((p) => ({
+        x: ptSpec.isNormalized ? p.x * vp.width : p.x,
+        y: ptSpec.isNormalized ? p.y * vp.height : p.y,
+      }));
+    };
+
+    const normalizeTargetInput = (raw) => {
+      if (raw == null) return null;
+      if (typeof raw === "number" && Number.isFinite(raw)) {
+        return { element_index: raw };
+      }
+      if (typeof raw === "string" && raw.trim()) {
+        return { selector: raw.trim() };
+      }
+      if (Array.isArray(raw) && raw.length >= 2) {
+        return { x: Number(raw[0]), y: Number(raw[1]) };
+      }
+      if (typeof raw === "object") {
+        if (raw.target !== undefined && raw.target !== null) {
+          const base = normalizeTargetInput(raw.target) || {};
+          return { ...base, ...raw, target: undefined };
+        }
+        return raw;
+      }
+      return null;
+    };
+
+    const resolveAnchor = (rawInput, { scrollIntoView = true, smoothScroll = false } = {}) => {
+      const spec = normalizeTargetInput(rawInput);
+      if (!spec) return { ok: false, error: "No target specified" };
+      const vp = getViewport();
+      const side = typeof spec.side === "string" ? spec.side.trim().toLowerCase() : "auto";
+
+      const tryResolveEl = (querySpec, meta) => {
+        const res = resolveTargetElement(querySpec);
+        if (!res?.el) return { ok: false, error: res?.error || "Element not found" };
+        const el = res.el;
+        let r = getTopLevelRect(el);
+        if (scrollIntoView && typeof el.scrollIntoView === "function") {
+          const offscreen =
+            r.top + r.height < 20 || r.top > vp.height - 20 || r.left + r.width < 20 || r.left > vp.width - 20;
+          if (offscreen) {
+            try {
+              el.scrollIntoView({ behavior: smoothScroll ? "smooth" : "instant", block: "center", inline: "center" });
+            } catch {
+              try { el.scrollIntoView(); } catch {}
+            }
+            r = getTopLevelRect(el);
+          }
+        }
+        return {
+          ok: true,
+          kind: "element",
+          el,
+          side,
+          ...meta,
+          rect: {
+            left: r.left,
+            top: r.top,
+            right: r.left + r.width,
+            bottom: r.top + r.height,
+            width: r.width,
+            height: r.height,
+          },
+        };
+      };
+
+      const rawIdx = spec.element_index ?? spec.elementIndex;
+      if (rawIdx !== undefined && rawIdx !== null && String(rawIdx).trim() !== "") {
+        const idxNum = typeof rawIdx === "number" ? rawIdx : (/^\\d+$/.test(String(rawIdx).trim()) ? Number(rawIdx) : null);
+        if (idxNum != null && Number.isFinite(idxNum)) {
+          const res = tryResolveEl(idxNum, { elementIndex: idxNum, selector: spec.selector || null, text: spec.text || null });
+          if (res.ok) return res;
+          if (!spec.selector && !spec.text && !spec.region) return res;
+        }
+      }
+
+      if (typeof spec.selector === "string" && spec.selector.trim()) {
+        const res = tryResolveEl(spec.selector.trim(), { elementIndex: null, selector: spec.selector.trim(), text: spec.text || null });
+        if (res.ok) return res;
+        if (!spec.text && !spec.region) return res;
+      }
+
+      if (typeof spec.text === "string" && spec.text.trim()) {
+        const sel = \`text=\${JSON.stringify(spec.text.trim())}\`;
+        const res = tryResolveEl(sel, { elementIndex: null, selector: sel, text: spec.text.trim() });
+        if (res.ok) return res;
+        if (!spec.region) return res;
+      }
+
+      const reg = spec.region && typeof spec.region === "object"
+        ? spec.region
+        : (Number.isFinite(Number(spec.x)) && Number.isFinite(Number(spec.y)) && Number.isFinite(Number(spec.width)) && Number.isFinite(Number(spec.height))
+            ? { x: Number(spec.x), y: Number(spec.y), width: Number(spec.width), height: Number(spec.height), normalized: spec.normalized }
+            : null);
+
+      if (reg) {
+        const rx = Number(reg.x ?? reg.left);
+        const ry = Number(reg.y ?? reg.top);
+        const rw = Number(reg.width);
+        const rh = Number(reg.height);
+        if (!Number.isFinite(rx) || !Number.isFinite(ry) || !Number.isFinite(rw) || !Number.isFinite(rh) || rw <= 0 || rh <= 0) {
+          return { ok: false, error: "Invalid region coordinates" };
+        }
+        const unitBounds = rx >= 0 && rx <= 1 && ry >= 0 && ry <= 1 && rw > 0 && rw <= 1 && rh > 0 && rh <= 1;
+        const isNormalized = (reg.normalized ?? spec.normalized) === true || ((reg.normalized ?? spec.normalized) !== false && unitBounds);
+        const left = isNormalized ? rx * vp.width : rx;
+        const top = isNormalized ? ry * vp.height : ry;
+        const width = isNormalized ? rw * vp.width : rw;
+        const height = isNormalized ? rh * vp.height : rh;
+        return {
+          ok: true,
+          kind: "region",
+          side,
+          rawRegion: { x: rx, y: ry, width: rw, height: rh, isNormalized },
+          rect: { left, top, right: left + width, bottom: top + height, width, height },
+        };
+      }
+
+      if (spec.x !== undefined && spec.y !== undefined) {
+        const px = Number(spec.x);
+        const py = Number(spec.y);
+        if (!Number.isFinite(px) || !Number.isFinite(py)) {
+          return { ok: false, error: "Invalid point coordinates" };
+        }
+        const unitBounds = px >= 0 && px <= 1 && py >= 0 && py <= 1;
+        const isNormalized = spec.normalized === true || (spec.normalized !== false && unitBounds);
+        const x = isNormalized ? px * vp.width : px;
+        const y = isNormalized ? py * vp.height : py;
+        return {
+          ok: true,
+          kind: "point",
+          side: "center",
+          rawPoint: { x: px, y: py, isNormalized },
+          x,
+          y,
+          rect: { left: x - 2, top: y - 2, right: x + 2, bottom: y + 2, width: 4, height: 4 },
+        };
+      }
+
+      return { ok: false, error: "Target requires element_index, selector, text, region, or (x, y)" };
+    };
+
+    const measureAnchorLive = (anchor, vp) => {
+      if (!anchor) return null;
+      if (anchor.kind === "element") {
+        let el = anchor.el;
+        if (!el || !el.isConnected) {
+          const query =
+            anchor.elementIndex != null
+              ? anchor.elementIndex
+              : anchor.selector
+                ? anchor.selector
+                : anchor.text
+                  ? \`text=\${JSON.stringify(anchor.text)}\`
+                  : null;
+          if (query != null) {
+            const re = resolveTargetElement(query);
+            if (re?.el && re.el.isConnected) {
+              anchor.el = re.el;
+              el = re.el;
+            }
+          }
+        }
+        if (!el || !el.isConnected) return null;
+        const r = getTopLevelRect(el);
+        if (r.width < 1 && r.height < 1) return null;
+        return {
+          kind: "element",
+          side: anchor.side || "auto",
+          rect: { left: r.left, top: r.top, right: r.left + r.width, bottom: r.top + r.height, width: r.width, height: r.height },
+          cx: r.left + r.width / 2,
+          cy: r.top + r.height / 2,
+        };
+      }
+      if (anchor.kind === "region") {
+        const rr = anchor.rawRegion;
+        const left = rr.isNormalized ? rr.x * vp.width : rr.x;
+        const top = rr.isNormalized ? rr.y * vp.height : rr.y;
+        const width = rr.isNormalized ? rr.width * vp.width : rr.width;
+        const height = rr.isNormalized ? rr.height * vp.height : rr.height;
+        return {
+          kind: "region",
+          side: anchor.side || "auto",
+          rect: { left, top, right: left + width, bottom: top + height, width, height },
+          cx: left + width / 2,
+          cy: top + height / 2,
+        };
+      }
+      if (anchor.kind === "point") {
+        const rp = anchor.rawPoint;
+        const x = rp.isNormalized ? rp.x * vp.width : rp.x;
+        const y = rp.isNormalized ? rp.y * vp.height : rp.y;
+        return {
+          kind: "point",
+          side: "center",
+          rect: { left: x - 2, top: y - 2, right: x + 2, bottom: y + 2, width: 4, height: 4 },
+          cx: x,
+          cy: y,
+        };
+      }
+      return null;
+    };
+
+    const pickEdgePoint = (measured, otherPt, gap = 9) => {
+      if (measured.kind === "point" || measured.side === "center") {
+        return { x: measured.cx, y: measured.cy };
+      }
+      const r = measured.rect;
+      let side = measured.side;
+      if (!side || side === "auto") {
+        const dx = (otherPt?.x ?? measured.cx) - measured.cx;
+        const dy = (otherPt?.y ?? measured.cy) - measured.cy;
+        const normX = Math.abs(dx) / Math.max(24, r.width * 0.5);
+        const normY = Math.abs(dy) / Math.max(24, r.height * 0.5);
+        if (normX >= normY) {
+          side = dx >= 0 ? "right" : "left";
+        } else {
+          side = dy >= 0 ? "bottom" : "top";
+        }
+      }
+      if (side === "top") return { x: measured.cx, y: r.top - gap };
+      if (side === "bottom") return { x: measured.cx, y: r.bottom + gap };
+      if (side === "left") return { x: r.left - gap, y: measured.cy };
+      if (side === "right") return { x: r.right + gap, y: measured.cy };
+      return { x: measured.cx, y: measured.cy };
+    };
+
+    const computeAutoArrowPlan = (toMeasured, vp, placedCards = [], rawCurv = 0.26, hasExplicitCurvature = false) => {
+      const r = toMeasured.rect;
+      const gap = 11;
+      const marginX = 32;
+      const marginTop = 32;
+      const marginBottom = 86;
+      const toCenter = { x: toMeasured.cx, y: toMeasured.cy };
+      const vpCenter = { x: vp.width * 0.5, y: vp.height * 0.46 };
+
+      const candidates = [
+        { from: { x: r.left - 122, y: toCenter.y - 16 }, to: { x: r.left - gap, y: toCenter.y }, bias: 0 },
+        { from: { x: r.left - 108, y: r.top - 58 }, to: { x: r.left - gap, y: toCenter.y - 2 }, bias: 4 },
+        { from: { x: r.right + 122, y: toCenter.y - 16 }, to: { x: r.right + gap, y: toCenter.y }, bias: 0 },
+        { from: { x: r.right + 108, y: r.top - 58 }, to: { x: r.right + gap, y: toCenter.y - 2 }, bias: 4 },
+        { from: { x: toCenter.x - 68, y: r.top - 96 }, to: { x: toCenter.x, y: r.top - gap }, bias: 8 },
+        { from: { x: toCenter.x + 68, y: r.top - 96 }, to: { x: toCenter.x, y: r.top - gap }, bias: 8 },
+        { from: { x: r.left - 110, y: r.bottom + 54 }, to: { x: r.left - gap, y: toCenter.y + 4 }, bias: 10 },
+        { from: { x: r.right + 110, y: r.bottom + 54 }, to: { x: r.right + gap, y: toCenter.y + 4 }, bias: 10 },
+        { from: { x: toCenter.x - 62, y: r.bottom + 98 }, to: { x: toCenter.x, y: r.bottom + gap }, bias: 14 },
+      ];
+
+      const pointInPaddedBox = (pt, box, pad) =>
+        pt.x >= box.left - pad && pt.x <= box.right + pad && pt.y >= box.top - pad && pt.y <= box.bottom + pad;
+
+      const curv = clamp(Number.isFinite(rawCurv) ? rawCurv : 0.26, -1, 1);
+      let best = null;
+      let bestPenalty = Infinity;
+
+      for (const c of candidates) {
+        const p1 = {
+          x: clamp(c.from.x, marginX, vp.width - marginX),
+          y: clamp(c.from.y, marginTop, vp.height - marginBottom),
+        };
+        const p2 = toMeasured.kind === "point" || toMeasured.side === "center"
+          ? toCenter
+          : (toMeasured.side && toMeasured.side !== "auto" ? pickEdgePoint(toMeasured, p1, gap) : c.to);
+
+        let penalty = c.bias;
+        // Penalize candidates whose ideal origin clipped offscreen or ended up too short
+        penalty += (Math.abs(c.from.x - p1.x) + Math.abs(c.from.y - p1.y)) * 18;
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        if (dist < 64) penalty += (64 - dist) * 40;
+
+        let nx = -dy / dist;
+        let ny = dx / dist;
+        if (!hasExplicitCurvature && ny > 0.25) {
+          nx = -nx;
+          ny = -ny;
+        }
+        const cx = (p1.x + p2.x) / 2 + nx * dist * curv;
+        const cy = (p1.y + p2.y) / 2 + ny * dist * curv;
+
+        // Sample quadratic Bezier curve to avoid every placed editorial card and the target rect interior
+        for (let s = 0; s <= 8; s++) {
+          const t = s / 8;
+          const omt = 1 - t;
+          const pt = {
+            x: omt * omt * p1.x + 2 * omt * t * cx + t * t * p2.x,
+            y: omt * omt * p1.y + 2 * omt * t * cy + t * t * p2.y,
+          };
+          if (pt.x < 16 || pt.x > vp.width - 16 || pt.y < 16 || pt.y > vp.height - 74) {
+            penalty += 1200;
+          }
+          if (s > 0 && s < 8 && pointInPaddedBox(pt, r, 4)) {
+            penalty += 1800;
+          }
+          for (const cardBox of placedCards) {
+            if (pointInPaddedBox(pt, cardBox, 16)) {
+              penalty += 5000;
+            }
+          }
+        }
+
+        // Gentle preference for approaching from the open interior side of the viewport
+        const distToCenter = Math.hypot(p1.x - vpCenter.x, p1.y - vpCenter.y);
+        penalty += distToCenter * 0.04;
+
+        if (penalty < bestPenalty) {
+          bestPenalty = penalty;
+          best = { from: p1, to: p2 };
+        }
+      }
+
+      return best || {
+        from: { x: clamp(r.left - 110, marginX, vp.width - marginX), y: clamp(toCenter.y - 20, marginTop, vp.height - marginBottom) },
+        to: pickEdgePoint(toMeasured, vpCenter, gap),
+      };
+    };
+
+    const rectsOverlapArea = (a, b) => {
+      const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+      const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+      return ix * iy;
+    };
+
+    const placeEditorialCard = (targetRect, cardEl, placedCards, vp, preferSide = "auto") => {
+      const measuredRect = typeof cardEl.getBoundingClientRect === "function" ? cardEl.getBoundingClientRect() : null;
+      const cw = measuredRect && measuredRect.width >= 30 ? measuredRect.width : 244;
+      const ch = measuredRect && measuredRect.height >= 20 ? measuredRect.height : 64;
+      const gap = 14;
+      const margin = 14;
+      const bottomReserve = 74;
+      const cx = (targetRect.left + targetRect.right) / 2;
+      const cy = (targetRect.top + targetRect.bottom) / 2;
+
+      const cands = [
+        { side: "bottom", left: clamp(cx - cw / 2, margin, Math.max(margin, vp.width - cw - margin)), top: targetRect.bottom + gap },
+        { side: "top", left: clamp(cx - cw / 2, margin, Math.max(margin, vp.width - cw - margin)), top: targetRect.top - ch - gap },
+        { side: "right", left: targetRect.right + gap, top: clamp(cy - ch / 2, margin, Math.max(margin, vp.height - ch - bottomReserve)) },
+        { side: "left", left: targetRect.left - cw - gap, top: clamp(cy - ch / 2, margin, Math.max(margin, vp.height - ch - bottomReserve)) },
+      ];
+
+      let best = cands[0];
+      let bestPenalty = Infinity;
+      for (let i = 0; i < cands.length; i++) {
+        const c = cands[i];
+        const box = { left: c.left, top: c.top, right: c.left + cw, bottom: c.top + ch };
+        let penalty = i * 4;
+        if (preferSide === c.side) penalty -= 15;
+        if (box.left < margin) penalty += (margin - box.left) * 20;
+        if (box.right > vp.width - margin) penalty += (box.right - (vp.width - margin)) * 20;
+        if (box.top < margin) penalty += (margin - box.top) * 20;
+        if (box.bottom > vp.height - bottomReserve) penalty += (box.bottom - (vp.height - bottomReserve)) * 25;
+        penalty += rectsOverlapArea(box, targetRect) * 0.4;
+        for (const p of placedCards) {
+          penalty += rectsOverlapArea(box, p) * 0.6;
+        }
+        if (penalty < bestPenalty) {
+          bestPenalty = penalty;
+          best = c;
+        }
+      }
+
+      const finalLeft = clamp(best.left, margin, Math.max(margin, vp.width - cw - margin));
+      const finalTop = clamp(best.top, margin, Math.max(margin, vp.height - ch - bottomReserve));
+      cardEl.style.left = \`\${round1(finalLeft)}px\`;
+      cardEl.style.top = \`\${round1(finalTop)}px\`;
+      const finalBox = { left: finalLeft, top: finalTop, right: finalLeft + cw, bottom: finalTop + ch };
+      placedCards.push(finalBox);
+      return finalBox;
+    };
+
+    const ensureController = () => {
+      const existingHost = document.getElementById(HOST_ID);
+      let ctrl = window.__agAnnotationCtrl;
+      if (ctrl && ctrl.host && ctrl.host.isConnected && ctrl.host === existingHost && !ctrl.destroyed) {
+        return ctrl;
+      }
+
+      const worldToken = "agw-" + Math.random().toString(36).slice(2, 10) + "-" + Date.now();
+      if (ctrl && typeof ctrl.destroy === "function") {
+        try { ctrl.destroy({ silent: true }); } catch {}
+      }
+      if (existingHost) {
+        broadcastWorldCmd({ op: "teardown", fromToken: worldToken });
+        try { existingHost.remove(); } catch {}
+      }
+
+      const host = document.createElement("div");
+      host.id = HOST_ID;
+      host.setAttribute("data-ag-cua-ignore", "true");
+      host.setAttribute("aria-hidden", "true");
+      host.setAttribute("data-ag-world-token", worldToken);
+      host.style.cssText =
+        "position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none !important;z-index:2147483646;overflow:hidden;contain:layout style paint;margin:0;padding:0;border:0;background:transparent;";
+
+      const shadow = host.attachShadow({ mode: "open" });
+
+      const style = document.createElement("style");
+      style.textContent = \`
+        :host {
+          pointer-events: none !important;
+          user-select: none !important;
+          font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+        }
+        * {
+          box-sizing: border-box;
+          pointer-events: none !important;
+          user-select: none !important;
+        }
+        .ag-ann-root {
+          position: fixed;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          pointer-events: none !important;
+          overflow: hidden;
+        }
+        .ag-ann-svg {
+          position: fixed;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          overflow: visible;
+          pointer-events: none !important;
+        }
+        .ag-ann-cards {
+          position: fixed;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          pointer-events: none !important;
+        }
+        @keyframes agAnnBloomPulse {
+          0%, 100% { opacity: 0.78; }
+          50% { opacity: 1; }
+        }
+        @keyframes agAnnStrokeDraw {
+          0% { stroke-dashoffset: 100; }
+          100% { stroke-dashoffset: 0; }
+        }
+        @keyframes agAnnCardIn {
+          0% { opacity: 0; transform: translate3d(0, 4px, 0); }
+          100% { opacity: 1; transform: translate3d(0, 0, 0); }
+        }
+        @keyframes agAnnBeacon {
+          0%, 100% { transform: scale(1); opacity: 0.72; }
+          50% { transform: scale(1.24); opacity: 0.34; }
+        }
+        .ag-ann-bloom {
+          animation: agAnnBloomPulse 3.2s ease-in-out infinite;
+        }
+        .ag-ann-draw {
+          stroke-dasharray: 100;
+          stroke-dashoffset: 0;
+          animation: agAnnStrokeDraw 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .ag-ann-root.ag-ann-settled .ag-ann-draw,
+        .ag-ann-root.ag-ann-settled .ag-ann-card {
+          animation: none !important;
+          stroke-dashoffset: 0 !important;
+        }
+        .ag-ann-beacon-ring {
+          transform-box: fill-box;
+          transform-origin: center;
+          animation: agAnnBeacon 2.4s ease-in-out infinite;
+        }
+        .ag-ann-card {
+          position: fixed;
+          left: 0;
+          top: 0;
+          width: max-content;
+          max-width: 280px;
+          padding: 10px 14px;
+          border-radius: 12px;
+          background: rgba(13, 21, 19, 0.92);
+          -webkit-backdrop-filter: blur(14px) saturate(140%);
+          backdrop-filter: blur(14px) saturate(140%);
+          border: 1px solid rgba(255, 255, 255, 0.11);
+          box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.16);
+          color: #f8fafc;
+          pointer-events: none !important;
+          animation: agAnnCardIn 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .ag-ann-card-row {
+          display: flex;
+          align-items: flex-start;
+          gap: 9px;
+        }
+        .ag-ann-badge {
+          flex: 0 0 auto;
+          min-width: 20px;
+          height: 20px;
+          padding: 0 6px;
+          border-radius: 999px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 11px;
+          font-weight: 700;
+          line-height: 1;
+          letter-spacing: 0.01em;
+          margin-top: 1px;
+        }
+        .ag-ann-dot {
+          flex: 0 0 auto;
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          margin-top: 5px;
+        }
+        .ag-ann-copy {
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+        }
+        .ag-ann-label {
+          font-size: 13px;
+          font-weight: 600;
+          line-height: 1.32;
+          letter-spacing: -0.01em;
+          color: #f8fafc;
+          word-break: break-word;
+        }
+        .ag-ann-detail {
+          font-size: 12px;
+          font-weight: 400;
+          line-height: 1.45;
+          color: rgba(226, 232, 240, 0.84);
+          word-break: break-word;
+        }
+        .ag-ann-whisper {
+          position: fixed;
+          left: 50%;
+          bottom: 18px;
+          transform: translateX(-50%);
+          display: inline-flex;
+          align-items: center;
+          gap: 10px;
+          padding: 6px 14px;
+          border: 0;
+          border-radius: 999px;
+          background: rgba(13, 21, 19, 0.88);
+          -webkit-backdrop-filter: blur(14px) saturate(140%);
+          backdrop-filter: blur(14px) saturate(140%);
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.16);
+          color: rgba(241, 245, 249, 0.92);
+          font-size: 12px;
+          font-weight: 500;
+          line-height: 1;
+          letter-spacing: -0.005em;
+          pointer-events: auto !important;
+          z-index: 2147483647;
+        }
+        .ag-ann-whisper * {
+          pointer-events: auto !important;
+        }
+        .ag-ann-whisper-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          background: #34d399;
+          box-shadow: 0 0 8px rgba(52, 211, 153, 0.72);
+          flex: 0 0 auto;
+        }
+        .ag-ann-whisper-status {
+          color: rgba(241, 245, 249, 0.88);
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+        }
+        .ag-ann-whisper-sep {
+          width: 1px;
+          height: 12px;
+          background: rgba(255, 255, 255, 0.16);
+          flex: 0 0 auto;
+        }
+        .ag-ann-whisper-btn {
+          appearance: none;
+          border: 0;
+          background: transparent;
+          color: rgba(241, 245, 249, 0.92);
+          font: 500 12px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+          padding: 4px 6px;
+          border-radius: 6px;
+          cursor: pointer;
+          transition: background 120ms ease, color 120ms ease;
+        }
+        .ag-ann-whisper-btn:hover:not(:disabled) {
+          background: rgba(52, 211, 153, 0.16);
+          color: #ffffff;
+        }
+        .ag-ann-whisper-btn:disabled {
+          opacity: 0.36;
+          cursor: default;
+        }
+        .ag-ann-whisper-btn.ag-ann-primary {
+          color: #6ee7b7;
+          font-weight: 600;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .ag-ann-bloom,
+          .ag-ann-draw,
+          .ag-ann-card,
+          .ag-ann-beacon-ring {
+            animation: none !important;
+          }
+          .ag-ann-draw {
+            stroke-dashoffset: 0 !important;
+          }
+        }
+      \`;
+
+      const root = document.createElement("div");
+      root.className = "ag-ann-root";
+
+      const svg = makeSvg("svg", { class: "ag-ann-svg", "aria-hidden": "true" });
+      const cardsLayer = document.createElement("div");
+      cardsLayer.className = "ag-ann-cards";
+      const whisper = document.createElement("div");
+      whisper.className = "ag-ann-whisper";
+      whisper.style.display = "none";
+
+      root.appendChild(svg);
+      root.appendChild(cardsLayer);
+      root.appendChild(whisper);
+      shadow.appendChild(style);
+      shadow.appendChild(root);
+      rootDoc.appendChild(host);
+
+      let rafId = null;
+      let observer = null;
+      const ttlTimers = new Map();
+
+      const clearAllChildren = (node) => {
+        while (node.firstChild) node.removeChild(node.firstChild);
+        if (Array.isArray(node.children) && node.children.length > 0 && !node.firstChild) {
+          for (const ch of [...node.children]) ch.remove?.();
+        }
+      };
+
+      const render = (isReproject = false) => {
+        if (ctrl.destroyed) return;
+        const vp = getViewport();
+        svg.setAttribute("viewBox", \`0 0 \${vp.width} \${vp.height}\`);
+        svg.setAttribute("width", String(vp.width));
+        svg.setAttribute("height", String(vp.height));
+        if (isReproject) {
+          root.classList.add("ag-ann-settled");
+        } else {
+          root.classList.remove("ag-ann-settled");
+        }
+
+        clearAllChildren(svg);
+        clearAllChildren(cardsLayer);
+
+        const activeEntries = ctrl.tour ? ctrl.tourActiveItems : Array.from(ctrl.items.values());
+        if (activeEntries.length === 0) {
+          whisper.style.display = "none";
+          return;
+        }
+
+        const defs = makeSvg("defs");
+        const fGlow = makeSvg("filter", { id: "ag-ann-glow", x: "-30%", y: "-30%", width: "160%", height: "160%" });
+        fGlow.appendChild(makeSvg("feGaussianBlur", { stdDeviation: "6" }));
+        defs.appendChild(fGlow);
+
+        const fSoft = makeSvg("filter", { id: "ag-ann-soft-glow", x: "-25%", y: "-25%", width: "150%", height: "150%" });
+        fSoft.appendChild(makeSvg("feGaussianBlur", { stdDeviation: "3.2" }));
+        defs.appendChild(fSoft);
+
+        const fScrim = makeSvg("filter", { id: "ag-ann-scrim-blur", x: "-15%", y: "-15%", width: "130%", height: "130%" });
+        fScrim.appendChild(makeSvg("feGaussianBlur", { stdDeviation: "6" }));
+        defs.appendChild(fScrim);
+
+        // First pass: measure all entries live and collect dim cutouts
+        const measuredList = [];
+        const dimCutouts = [];
+        for (const entry of activeEntries) {
+          const m = { entry, target: null, from: null, to: null, points: null };
+          if (entry.targetAnchor) m.target = measureAnchorLive(entry.targetAnchor, vp);
+          if (entry.fromAnchor) m.from = measureAnchorLive(entry.fromAnchor, vp);
+          if (entry.toAnchor) m.to = measureAnchorLive(entry.toAnchor, vp);
+          if (entry.pointsSpec) m.points = projectPoints(entry.pointsSpec, vp);
+          measuredList.push(m);
+          if (entry.dim && m.target?.rect) {
+            dimCutouts.push(m.target.rect);
+          }
+        }
+
+        if (dimCutouts.length > 0) {
+          const mask = makeSvg("mask", { id: "ag-ann-scrim-mask" });
+          mask.appendChild(makeSvg("rect", { x: 0, y: 0, width: vp.width, height: vp.height, fill: "#ffffff" }));
+          const cutGroup = makeSvg("g", { filter: "url(#ag-ann-scrim-blur)" });
+          for (const r of dimCutouts) {
+            const pad = 12;
+            cutGroup.appendChild(
+              makeSvg("rect", {
+                x: round1(r.left - pad),
+                y: round1(r.top - pad),
+                width: round1(r.width + pad * 2),
+                height: round1(r.height + pad * 2),
+                rx: 14,
+                fill: "#000000",
+              })
+            );
+          }
+          mask.appendChild(cutGroup);
+          defs.appendChild(mask);
+        }
+
+        svg.appendChild(defs);
+
+        if (dimCutouts.length > 0) {
+          svg.appendChild(
+            makeSvg("rect", {
+              class: "ag-ann-scrim",
+              x: 0,
+              y: 0,
+              width: vp.width,
+              height: vp.height,
+              fill: "rgba(6, 12, 11, 0.44)",
+              mask: "url(#ag-ann-scrim-mask)",
+            })
+          );
+        }
+
+        const placedCards = [];
+        const appendCard = (entry, pal, anchorRect, preferSide = "auto") => {
+          if (!entry.label && !entry.detail && !entry.badge) return null;
+          const card = document.createElement("div");
+          card.className = "ag-ann-card";
+          card.setAttribute("data-ann-id", entry.id);
+
+          const row = document.createElement("div");
+          row.className = "ag-ann-card-row";
+          if (entry.badge != null && String(entry.badge).trim() !== "") {
+            const badgeEl = document.createElement("span");
+            badgeEl.className = "ag-ann-badge";
+            badgeEl.textContent = String(entry.badge).trim().slice(0, 12);
+            badgeEl.style.background = pal.badgeBg;
+            badgeEl.style.color = pal.badgeFg;
+            row.appendChild(badgeEl);
+          } else {
+            const dot = document.createElement("span");
+            dot.className = "ag-ann-dot";
+            dot.style.background = pal.strokeLight;
+            dot.style.boxShadow = \`0 0 8px \${pal.stroke}\`;
+            row.appendChild(dot);
+          }
+
+          const copy = document.createElement("div");
+          copy.className = "ag-ann-copy";
+          if (entry.label) {
+            const lbl = document.createElement("div");
+            lbl.className = "ag-ann-label";
+            lbl.textContent = String(entry.label);
+            copy.appendChild(lbl);
+          }
+          if (entry.detail) {
+            const det = document.createElement("div");
+            det.className = "ag-ann-detail";
+            det.textContent = String(entry.detail);
+            copy.appendChild(det);
+          }
+          row.appendChild(copy);
+          card.appendChild(row);
+          cardsLayer.appendChild(card);
+          return placeEditorialCard(anchorRect, card, placedCards, vp, preferSide);
+        };
+
+        for (const item of measuredList) {
+          const { entry } = item;
+          const pal = pickPalette(entry.color);
+          const group = makeSvg("g", { "data-ann-id": entry.id, "data-ann-action": entry.action });
+
+          if (entry.action === "spotlight" && item.target?.rect) {
+            const r = item.target.rect;
+            const pad = 7;
+            const rx = round1(r.left - pad);
+            const ry = round1(r.top - pad);
+            const rw = round1(r.width + pad * 2);
+            const rh = round1(r.height + pad * 2);
+            group.appendChild(
+              makeSvg("rect", {
+                class: "ag-ann-bloom",
+                x: rx,
+                y: ry,
+                width: rw,
+                height: rh,
+                rx: 12,
+                fill: "none",
+                stroke: pal.strokeLight,
+                "stroke-width": 10,
+                "stroke-opacity": 0.24,
+                filter: "url(#ag-ann-glow)",
+              })
+            );
+            group.appendChild(
+              makeSvg("rect", {
+                x: rx,
+                y: ry,
+                width: rw,
+                height: rh,
+                rx: 11,
+                fill: "none",
+                stroke: pal.stroke,
+                "stroke-width": 4,
+                "stroke-opacity": 0.42,
+                filter: "url(#ag-ann-soft-glow)",
+              })
+            );
+            group.appendChild(
+              makeSvg("rect", {
+                x: rx,
+                y: ry,
+                width: rw,
+                height: rh,
+                rx: 10,
+                fill: pal.fillSoft,
+                stroke: pal.stroke,
+                "stroke-width": 1.8,
+                "stroke-opacity": 0.94,
+              })
+            );
+            svg.appendChild(group);
+            appendCard(entry, pal, { left: r.left - pad, top: r.top - pad, right: r.right + pad, bottom: r.bottom + pad });
+          } else if (entry.action === "box" && item.target?.rect) {
+            const r = item.target.rect;
+            const pad = 5;
+            const rx = round1(r.left - pad);
+            const ry = round1(r.top - pad);
+            const rw = round1(r.width + pad * 2);
+            const rh = round1(r.height + pad * 2);
+            group.appendChild(
+              makeSvg("rect", {
+                x: rx,
+                y: ry,
+                width: rw,
+                height: rh,
+                rx: 9,
+                fill: "none",
+                stroke: pal.strokeLight,
+                "stroke-width": 5,
+                "stroke-opacity": 0.28,
+                filter: "url(#ag-ann-soft-glow)",
+              })
+            );
+            group.appendChild(
+              makeSvg("rect", {
+                x: rx,
+                y: ry,
+                width: rw,
+                height: rh,
+                rx: 9,
+                fill: pal.fillSoft,
+                stroke: pal.stroke,
+                "stroke-width": 2,
+                "stroke-opacity": 0.92,
+              })
+            );
+            svg.appendChild(group);
+            appendCard(entry, pal, { left: r.left - pad, top: r.top - pad, right: r.right + pad, bottom: r.bottom + pad });
+          } else if (entry.action === "circle" && item.target?.rect) {
+            const r = item.target.rect;
+            const cx = (r.left + r.right) / 2;
+            const cy = (r.top + r.bottom) / 2;
+            const radX = Math.max(18, r.width * 0.54 + 9);
+            const radY = Math.max(14, r.height * 0.54 + 5);
+            const d = buildOrganicCirclePath(cx, cy, radX, radY);
+            group.appendChild(
+              makeSvg("path", {
+                d,
+                fill: "none",
+                stroke: pal.strokeLight,
+                "stroke-width": 6,
+                "stroke-opacity": 0.25,
+                "stroke-linecap": "round",
+                filter: "url(#ag-ann-soft-glow)",
+              })
+            );
+            group.appendChild(
+              makeSvg("path", {
+                class: "ag-ann-draw",
+                d,
+                pathLength: 100,
+                fill: "none",
+                stroke: pal.stroke,
+                "stroke-width": 2.5,
+                "stroke-linecap": "round",
+                "stroke-opacity": 0.95,
+              })
+            );
+            svg.appendChild(group);
+            appendCard(entry, pal, { left: cx - radX, top: cy - radY, right: cx + radX, bottom: cy + radY });
+          } else if (entry.action === "underline" && item.target?.rect) {
+            const r = item.target.rect;
+            const x1 = r.left - 3;
+            const x2 = r.right + 3;
+            const y = r.bottom + 4;
+            const midX = (x1 + x2) / 2;
+            const d = \`M \${round1(x1)} \${round1(y + 1.4)} Q \${round1(midX)} \${round1(y - 2.2)} \${round1(x2)} \${round1(y + 0.6)}\`;
+            group.appendChild(
+              makeSvg("path", {
+                d,
+                fill: "none",
+                stroke: pal.strokeLight,
+                "stroke-width": 7.5,
+                "stroke-opacity": 0.24,
+                "stroke-linecap": "round",
+              })
+            );
+            group.appendChild(
+              makeSvg("path", {
+                class: "ag-ann-draw",
+                d,
+                pathLength: 100,
+                fill: "none",
+                stroke: pal.stroke,
+                "stroke-width": 2.6,
+                "stroke-linecap": "round",
+                "stroke-opacity": 0.96,
+              })
+            );
+            svg.appendChild(group);
+            appendCard(entry, pal, { left: x1, top: r.top, right: x2, bottom: y + 6 }, "bottom");
+          } else if (entry.action === "arrow") {
+            const toM = item.to || item.target;
+            if (!toM) continue;
+            const fromM = item.from;
+            const curv = clamp(Number.isFinite(entry.curvature) ? entry.curvature : 0.26, -1, 1);
+            let p1, p2;
+            if (fromM) {
+              const approxFrom = { x: fromM.cx, y: fromM.cy };
+              p2 = pickEdgePoint(toM, approxFrom, 9);
+              p1 = pickEdgePoint(fromM, p2, 9);
+            } else {
+              const autoPlan = computeAutoArrowPlan(toM, vp, placedCards, curv, Boolean(entry.hasExplicitCurvature));
+              p1 = autoPlan.from;
+              p2 = autoPlan.to;
+            }
+
+            const dx = p2.x - p1.x;
+            const dy = p2.y - p1.y;
+            const dist = Math.hypot(dx, dy) || 1;
+            let nx = -dy / dist;
+            let ny = dx / dist;
+            if (!entry.hasExplicitCurvature && ny > 0.25) {
+              nx = -nx;
+              ny = -ny;
+            }
+            const cx = (p1.x + p2.x) / 2 + nx * dist * curv;
+            const cy = (p1.y + p2.y) / 2 + ny * dist * curv;
+
+            const ang = Math.atan2(p2.y - cy, p2.x - cx);
+            const shaftEndX = p2.x - Math.cos(ang) * 7.5;
+            const shaftEndY = p2.y - Math.sin(ang) * 7.5;
+            const shaftD = \`M \${round1(p1.x)} \${round1(p1.y)} Q \${round1(cx)} \${round1(cy)} \${round1(shaftEndX)} \${round1(shaftEndY)}\`;
+
+            group.appendChild(
+              makeSvg("path", {
+                d: shaftD,
+                fill: "none",
+                stroke: pal.strokeLight,
+                "stroke-width": 6.5,
+                "stroke-opacity": 0.3,
+                "stroke-linecap": "round",
+                filter: "url(#ag-ann-soft-glow)",
+              })
+            );
+            group.appendChild(
+              makeSvg("path", {
+                class: "ag-ann-draw",
+                d: shaftD,
+                pathLength: 100,
+                fill: "none",
+                stroke: pal.stroke,
+                "stroke-width": 2.6,
+                "stroke-linecap": "round",
+                "stroke-opacity": 0.96,
+              })
+            );
+            // Origin anchor dot
+            group.appendChild(
+              makeSvg("circle", {
+                cx: round1(p1.x),
+                cy: round1(p1.y),
+                r: 3.4,
+                fill: pal.strokeLight,
+                "fill-opacity": 0.88,
+              })
+            );
+            // Sculpted curved dart arrowhead
+            const rotPt = (lx, ly) => ({
+              x: p2.x + lx * Math.cos(ang) - ly * Math.sin(ang),
+              y: p2.y + lx * Math.sin(ang) + ly * Math.cos(ang),
+            });
+            const tip = rotPt(0, 0);
+            const w1 = rotPt(-13.5, -6.0);
+            const notch = rotPt(-9.4, 0);
+            const w2 = rotPt(-13.5, 6.0);
+            const headD = \`M \${round1(tip.x)} \${round1(tip.y)} L \${round1(w1.x)} \${round1(w1.y)} Q \${round1(notch.x)} \${round1(notch.y)} \${round1(w2.x)} \${round1(w2.y)} Z\`;
+            group.appendChild(
+              makeSvg("path", {
+                d: headD,
+                fill: pal.stroke,
+                stroke: pal.strokeLight,
+                "stroke-width": 0.6,
+                "stroke-linejoin": "round",
+              })
+            );
+            svg.appendChild(group);
+
+            if (entry.label || entry.detail || entry.badge) {
+              const midX = 0.25 * p1.x + 0.5 * cx + 0.25 * p2.x;
+              const midY = 0.25 * p1.y + 0.5 * cy + 0.25 * p2.y;
+              appendCard(entry, pal, { left: midX - 8, top: midY - 8, right: midX + 8, bottom: midY + 8 });
+            }
+          } else if ((entry.action === "freehand" || entry.action === "path") && item.points && item.points.length >= 2) {
+            const d = catmullRomToSvgPath(item.points, Boolean(entry.closed));
+            const sw = clamp(Number(entry.strokeWidth) || 3, 2, 8);
+            group.appendChild(
+              makeSvg("path", {
+                d,
+                fill: "none",
+                stroke: pal.strokeLight,
+                "stroke-width": sw + 4,
+                "stroke-opacity": 0.26,
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                filter: "url(#ag-ann-soft-glow)",
+              })
+            );
+            group.appendChild(
+              makeSvg("path", {
+                class: "ag-ann-draw",
+                d,
+                pathLength: 100,
+                fill: entry.closed ? pal.fillSoft : "none",
+                stroke: pal.stroke,
+                "stroke-width": sw,
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                "stroke-opacity": 0.94,
+              })
+            );
+            svg.appendChild(group);
+
+            if (entry.label || entry.detail || entry.badge) {
+              let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+              for (const p of item.points) {
+                if (p.x < minX) minX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y > maxY) maxY = p.y;
+              }
+              appendCard(entry, pal, { left: minX, top: minY, right: maxX, bottom: maxY });
+            }
+          } else if ((entry.action === "callout" || entry.action === "pin") && item.target?.rect) {
+            const r = item.target.rect;
+            const ax = item.target.kind === "point" ? item.target.cx : clamp(r.right - 2, 12, vp.width - 12);
+            const ay = item.target.kind === "point" ? item.target.cy : clamp(r.top + 2, 12, vp.height - 12);
+            const cardBox = appendCard(
+              entry,
+              pal,
+              item.target.kind === "point" ? { left: ax - 6, top: ay - 6, right: ax + 6, bottom: ay + 6 } : r,
+            );
+            if (cardBox) {
+              const nearX = clamp(ax, cardBox.left + 8, cardBox.right - 8);
+              const nearY = clamp(ay, cardBox.top + 8, cardBox.bottom - 8);
+              group.appendChild(
+                makeSvg("line", {
+                  x1: round1(ax),
+                  y1: round1(ay),
+                  x2: round1(nearX),
+                  y2: round1(nearY),
+                  stroke: pal.stroke,
+                  "stroke-width": 1.6,
+                  "stroke-opacity": 0.72,
+                  "stroke-dasharray": "3 3",
+                })
+              );
+            }
+            group.appendChild(
+              makeSvg("circle", {
+                class: "ag-ann-beacon-ring",
+                cx: round1(ax),
+                cy: round1(ay),
+                r: 11,
+                fill: pal.haloSoft,
+              })
+            );
+            group.appendChild(
+              makeSvg("circle", {
+                cx: round1(ax),
+                cy: round1(ay),
+                r: 5.5,
+                fill: pal.stroke,
+                stroke: "#ffffff",
+                "stroke-width": 1.8,
+              })
+            );
+            svg.appendChild(group);
+          }
+        }
+
+        renderWhisper();
+      };
+
+      const renderWhisper = () => {
+        clearAllChildren(whisper);
+        const dot = document.createElement("span");
+        dot.className = "ag-ann-whisper-dot";
+        whisper.appendChild(dot);
+
+        if (ctrl.tour) {
+          const total = ctrl.tour.steps.length;
+          const idx = ctrl.tour.index;
+          const status = document.createElement("span");
+          status.className = "ag-ann-whisper-status";
+          status.textContent = \`Step \${idx + 1} of \${total}\`;
+          whisper.appendChild(status);
+
+          const sep1 = document.createElement("span");
+          sep1.className = "ag-ann-whisper-sep";
+          whisper.appendChild(sep1);
+
+          const backBtn = document.createElement("button");
+          backBtn.type = "button";
+          backBtn.className = "ag-ann-whisper-btn ag-ann-tour-back";
+          backBtn.textContent = "Back";
+          backBtn.disabled = idx <= 0;
+          backBtn.addEventListener?.("click", (ev) => {
+            ev.stopPropagation?.();
+            ctrl.setTourIndex(idx - 1, { smoothScroll: true });
+          });
+          whisper.appendChild(backBtn);
+
+          const nextBtn = document.createElement("button");
+          nextBtn.type = "button";
+          nextBtn.className = "ag-ann-whisper-btn ag-ann-primary ag-ann-tour-next";
+          nextBtn.textContent = idx + 1 < total ? "Next" : "Done";
+          nextBtn.addEventListener?.("click", (ev) => {
+            ev.stopPropagation?.();
+            if (idx + 1 < total) {
+              ctrl.setTourIndex(idx + 1, { smoothScroll: true });
+            } else {
+              ctrl.destroy({ silent: false });
+            }
+          });
+          whisper.appendChild(nextBtn);
+
+          const sep2 = document.createElement("span");
+          sep2.className = "ag-ann-whisper-sep";
+          whisper.appendChild(sep2);
+
+          const clearBtn = document.createElement("button");
+          clearBtn.type = "button";
+          clearBtn.className = "ag-ann-whisper-btn ag-ann-clear-btn";
+          clearBtn.textContent = "Clear";
+          clearBtn.addEventListener?.("click", (ev) => {
+            ev.stopPropagation?.();
+            ctrl.destroy({ silent: false });
+          });
+          whisper.appendChild(clearBtn);
+        } else {
+          const hint = document.createElement("span");
+          hint.className = "ag-ann-whisper-status";
+          hint.textContent = "Esc to clear";
+          whisper.appendChild(hint);
+
+          const sep = document.createElement("span");
+          sep.className = "ag-ann-whisper-sep";
+          whisper.appendChild(sep);
+
+          const clearBtn = document.createElement("button");
+          clearBtn.type = "button";
+          clearBtn.className = "ag-ann-whisper-btn ag-ann-clear-btn";
+          clearBtn.textContent = "Clear";
+          clearBtn.addEventListener?.("click", (ev) => {
+            ev.stopPropagation?.();
+            ctrl.destroy({ silent: false });
+          });
+          whisper.appendChild(clearBtn);
+        }
+        whisper.style.display = "inline-flex";
+      };
+
+      const scheduleReproject = () => {
+        if (ctrl.destroyed || rafId != null) return;
+        const run = () => {
+          rafId = null;
+          if (!ctrl.destroyed) render(true);
+        };
+        if (typeof window.requestAnimationFrame === "function") {
+          rafId = window.requestAnimationFrame(run);
+        } else {
+          rafId = setTimeout(run, 16);
+        }
+      };
+
+      const onKeyDown = (ev) => {
+        if (ctrl.destroyed) return;
+        if (ev.key === "Escape") {
+          ctrl.destroy({ silent: false });
+          return;
+        }
+        if (ctrl.tour) {
+          const active = document.activeElement;
+          const tag = String(active?.tagName || "").toUpperCase();
+          if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active?.isContentEditable) return;
+          if (ev.key === "ArrowRight") {
+            if (ctrl.tour.index + 1 < ctrl.tour.steps.length) {
+              ctrl.setTourIndex(ctrl.tour.index + 1, { smoothScroll: true });
+            }
+          } else if (ev.key === "ArrowLeft") {
+            if (ctrl.tour.index > 0) {
+              ctrl.setTourIndex(ctrl.tour.index - 1, { smoothScroll: true });
+            }
+          }
+        }
+      };
+
+      const onPassiveClick = (ev) => {
+        if (ctrl.destroyed || !ctrl.tour || !ctrl.tour.advanceOnClick) return;
+        if (ev.target === host || (typeof host.contains === "function" && host.contains(ev.target))) return;
+        const activeSpot = ctrl.tourActiveItems[0];
+        if (!activeSpot?.targetAnchor) return;
+        let hit = false;
+        if (activeSpot.targetAnchor.kind === "element" && activeSpot.targetAnchor.el) {
+          const el = activeSpot.targetAnchor.el;
+          if (ev.target === el || (typeof el.contains === "function" && el.contains(ev.target))) {
+            hit = true;
+          }
+        }
+        if (!hit && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
+          const live = measureAnchorLive(activeSpot.targetAnchor, getViewport());
+          if (live?.rect) {
+            const pad = 8;
+            if (
+              ev.clientX >= live.rect.left - pad &&
+              ev.clientX <= live.rect.right + pad &&
+              ev.clientY >= live.rect.top - pad &&
+              ev.clientY <= live.rect.bottom + pad
+            ) {
+              hit = true;
+            }
+          }
+        }
+        if (hit) {
+          const nextIdx = ctrl.tour.index + 1;
+          setTimeout(() => {
+            if (ctrl.destroyed || !ctrl.tour) return;
+            if (nextIdx < ctrl.tour.steps.length) {
+              ctrl.setTourIndex(nextIdx, { smoothScroll: true });
+            } else {
+              ctrl.destroy({ silent: false });
+            }
+          }, 80);
+        }
+      };
+
+      const onWorldCmd = () => {
+        if (ctrl.destroyed) return;
+        let cmd = null;
+        try {
+          const raw = rootDoc.getAttribute(CMD_ATTR);
+          if (raw) cmd = JSON.parse(raw);
+        } catch {}
+        if (!cmd || cmd.fromToken === worldToken) return;
+        if (cmd.op === "teardown" || cmd.op === "clear_all") {
+          ctrl.destroy({ silent: true });
+        } else if (cmd.op === "remove" && cmd.id) {
+          ctrl.removeById(cmd.id, { notify: false });
+        }
+      };
+
+      if (typeof window.addEventListener === "function") {
+        window.addEventListener("scroll", scheduleReproject, { capture: true, passive: true });
+        window.addEventListener("resize", scheduleReproject, { passive: true });
+      }
+      if (typeof document.addEventListener === "function") {
+        document.addEventListener("keydown", onKeyDown, true);
+        document.addEventListener("click", onPassiveClick, { capture: true, passive: true });
+        document.addEventListener(CMD_EVENT, onWorldCmd);
+      }
+      if (typeof MutationObserver === "function") {
+        try {
+          observer = new MutationObserver((muts) => {
+            if (ctrl.destroyed) return;
+            for (const m of muts) {
+              const t = m.target;
+              if (!t || t === host || t.id === HOST_ID || t.id === "__ag_cua_cursor_host__") continue;
+              if (typeof host.contains === "function" && host.contains(t)) continue;
+              scheduleReproject();
+              break;
+            }
+          });
+          const obsTarget = document.body || rootDoc;
+          if (obsTarget) {
+            observer.observe(obsTarget, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
+          }
+        } catch {}
+      }
+
+      ctrl = {
+        worldToken,
+        host,
+        shadow,
+        root,
+        svg,
+        cardsLayer,
+        whisper,
+        items: new Map(),
+        tour: null,
+        tourActiveItems: [],
+        seq: 0,
+        destroyed: false,
+        getCount() {
+          if (this.tour) return this.tour.steps.length;
+          return this.items.size;
+        },
+        getIds() {
+          if (this.tour) return this.tourActiveItems.map((i) => i.id);
+          return Array.from(this.items.keys());
+        },
+        getActiveTourSummary() {
+          if (!this.tour) return null;
+          return { index: this.tour.index, total: this.tour.steps.length };
+        },
+        render,
+        clearTtlTimer(id) {
+          const sid = String(id);
+          if (ttlTimers.has(sid)) {
+            clearTimeout(ttlTimers.get(sid));
+            ttlTimers.delete(sid);
+          }
+        },
+        clearAllTtlTimers() {
+          for (const t of ttlTimers.values()) clearTimeout(t);
+          ttlTimers.clear();
+        },
+        scheduleTtl(ids, ttlMs) {
+          const ms = Number(ttlMs);
+          if (!Number.isFinite(ms) || ms <= 0) return;
+          for (const id of ids) {
+            this.clearTtlTimer(id);
+            const tid = setTimeout(() => {
+              ttlTimers.delete(id);
+              if (!this.destroyed) this.removeById(id, { notify: true });
+            }, Math.min(300000, Math.max(200, ms)));
+            ttlTimers.set(id, tid);
+          }
+        },
+        setTourIndex(nextIdx, { smoothScroll = false } = {}) {
+          if (!this.tour || !Array.isArray(this.tour.steps) || this.tour.steps.length === 0) return { warnings: [] };
+          const idx = clamp(Number(nextIdx) || 0, 0, this.tour.steps.length - 1);
+          this.tour.index = idx;
+          const step = this.tour.steps[idx];
+          const warnings = [];
+          const stepItems = [];
+          const scroll = step.scroll_into_view !== false;
+          const anchor = resolveAnchor(step, { scrollIntoView: scroll, smoothScroll });
+          if (!anchor.ok) {
+            warnings.push(\`Tour step \${idx + 1}: \${anchor.error}\`);
+          } else {
+            const spotId = step.id || \`\${this.tour.id}-step-\${idx + 1}\`;
+            stepItems.push({
+              id: spotId,
+              action: "spotlight",
+              targetAnchor: anchor,
+              label: step.label || \`Step \${idx + 1}\`,
+              detail: step.detail || "",
+              badge: step.badge != null ? String(step.badge) : String(idx + 1),
+              color: step.color || "emerald",
+              dim: step.dim !== false,
+            });
+            if (step.arrow) {
+              const arrowCfg = typeof step.arrow === "object" ? step.arrow : {};
+              const fromAnchor = arrowCfg.from ? resolveAnchor(arrowCfg.from, { scrollIntoView: false }) : null;
+              stepItems.push({
+                id: \`\${spotId}-arrow\`,
+                action: "arrow",
+                fromAnchor: fromAnchor?.ok ? fromAnchor : null,
+                toAnchor: anchor,
+                curvature: arrowCfg.curvature != null ? Number(arrowCfg.curvature) : 0.26,
+                hasExplicitCurvature: arrowCfg.curvature != null,
+                color: arrowCfg.color || step.color || "emerald",
+                label: arrowCfg.label || "",
+                detail: "",
+                badge: null,
+              });
+            }
+          }
+          this.tourActiveItems = stepItems;
+          render(false);
+          return { warnings };
+        },
+        removeById(id, { notify = true } = {}) {
+          const sid = String(id);
+          if (ttlTimers.has(sid)) {
+            clearTimeout(ttlTimers.get(sid));
+            ttlTimers.delete(sid);
+          }
+          if (this.tour && (this.tour.id === sid || this.tourActiveItems.some((it) => it.id === sid))) {
+            this.destroy({ silent: !notify });
+            return;
+          }
+          this.items.delete(sid);
+          if (this.items.size === 0 && !this.tour) {
+            this.destroy({ silent: !notify });
+          } else {
+            render(true);
+            if (notify) emitChangedCount(this.getCount());
+          }
+        },
+        destroy({ silent = false } = {}) {
+          if (this.destroyed) return;
+          this.destroyed = true;
+          if (rafId != null) {
+            try {
+              if (typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(rafId);
+              else clearTimeout(rafId);
+            } catch {}
+            rafId = null;
+          }
+          this.clearAllTtlTimers();
+          if (observer) {
+            try { observer.disconnect(); } catch {}
+            observer = null;
+          }
+          if (typeof window.removeEventListener === "function") {
+            window.removeEventListener("scroll", scheduleReproject, true);
+            window.removeEventListener("resize", scheduleReproject);
+          }
+          if (typeof document.removeEventListener === "function") {
+            document.removeEventListener("keydown", onKeyDown, true);
+            document.removeEventListener("click", onPassiveClick, true);
+            document.removeEventListener(CMD_EVENT, onWorldCmd);
+          }
+          this.items.clear();
+          this.tour = null;
+          this.tourActiveItems = [];
+          try { host.remove(); } catch {}
+          if (window.__agAnnotationCtrl === this) {
+            delete window.__agAnnotationCtrl;
+          }
+          if (!silent) emitChangedCount(0);
+        },
+      };
+
+      Object.defineProperty(window, "__agAnnotationCtrl", {
+        value: ctrl,
+        configurable: true,
+        writable: true,
+        enumerable: false,
+      });
+      return ctrl;
+    };
+
+    const topAction = String(rawSpec.action || rawSpec.kind || rawSpec.type || "").trim().toLowerCase();
+
+    // Handle clear action directly
+    if (topAction === "clear") {
+      const clearId = rawSpec.id != null ? String(rawSpec.id) : null;
+      const ctrl = window.__agAnnotationCtrl;
+      if (clearId) {
+        if (ctrl && !ctrl.destroyed) {
+          ctrl.removeById(clearId, { notify: true });
+          const stillAlive = window.__agAnnotationCtrl && !window.__agAnnotationCtrl.destroyed;
+          return {
+            ok: true,
+            count: stillAlive ? window.__agAnnotationCtrl.getCount() : 0,
+            ids: stillAlive ? window.__agAnnotationCtrl.getIds() : [],
+            activeTour: stillAlive ? window.__agAnnotationCtrl.getActiveTourSummary() : null,
+            warnings: [],
+          };
+        }
+        const foreign = document.getElementById(HOST_ID);
+        if (foreign) broadcastWorldCmd({ op: "remove", id: clearId });
+        const afterHost = document.getElementById(HOST_ID);
+        const sr = afterHost && afterHost.isConnected ? afterHost.shadowRoot : null;
+        const nodes = sr ? Array.from(sr.querySelectorAll?.("[data-ann-id]") || []) : [];
+        const remIds = Array.from(new Set(nodes.map((n) => n.getAttribute?.("data-ann-id")).filter(Boolean)));
+        return { ok: true, count: remIds.length, ids: remIds, activeTour: null, warnings: [] };
+      }
+      broadcastWorldCmd({ op: "clear_all" });
+      if (ctrl && typeof ctrl.destroy === "function") ctrl.destroy({ silent: false });
+      const foreign = document.getElementById(HOST_ID);
+      if (foreign) {
+        try { foreign.remove(); } catch {}
+        emitChangedCount(0);
+      }
+      return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
+    }
+
+    const ctrl = ensureController();
+    const warnings = [];
+
+    if (rawSpec.clear_existing || rawSpec.clearExisting) {
+      ctrl.clearAllTtlTimers();
+      ctrl.items.clear();
+      ctrl.tour = null;
+      ctrl.tourActiveItems = [];
+    }
+
+    // Handle tour action
+    if (topAction === "tour" || (Array.isArray(rawSpec.steps) && rawSpec.steps.length > 0 && !Array.isArray(rawSpec.items))) {
+      const steps = Array.isArray(rawSpec.steps) ? rawSpec.steps : [];
+      if (steps.length === 0) {
+        if (ctrl.getCount() === 0) ctrl.destroy({ silent: true });
+        return { ok: false, error: "tour requires a non-empty steps[] array", count: 0, ids: [], activeTour: null, warnings: ["tour requires a non-empty steps[] array"] };
+      }
+      ctrl.clearAllTtlTimers();
+      ctrl.items.clear();
+      ctrl.tour = {
+        id: rawSpec.id ? String(rawSpec.id) : \`tour-\${++ctrl.seq}\`,
+        steps,
+        index: 0,
+        advanceOnClick: Boolean(rawSpec.advance_on_click ?? rawSpec.advanceOnClick),
+      };
+      const startIdx = Number(rawSpec.start_index ?? rawSpec.startIndex ?? 0);
+      const stepRes = ctrl.setTourIndex(startIdx, { smoothScroll: false });
+      warnings.push(...(stepRes.warnings || []));
+      if (rawSpec.ttl_ms || rawSpec.ttlMs) {
+        ctrl.scheduleTtl([ctrl.tour.id], rawSpec.ttl_ms ?? rawSpec.ttlMs);
+      }
+      emitChangedCount(ctrl.getCount());
+      return {
+        ok: true,
+        count: ctrl.getCount(),
+        ids: ctrl.getIds(),
+        activeTour: ctrl.getActiveTourSummary(),
+        warnings,
+      };
+    }
+
+    // Normalize single item or batched items[]
+    const rawItems = Array.isArray(rawSpec.items) && rawSpec.items.length > 0 ? rawSpec.items : [rawSpec];
+    const addedIds = [];
+    let didScrollAny = false;
+
+    for (let idx = 0; idx < rawItems.length; idx++) {
+      const it = rawItems[idx];
+      if (!it || typeof it !== "object") continue;
+      const act = String(it.action || it.kind || it.type || topAction || "spotlight").trim().toLowerCase();
+      if (act === "clear") {
+        if (it.id) {
+          ctrl.clearTtlTimer(it.id);
+          ctrl.items.delete(String(it.id));
+        } else {
+          ctrl.clearAllTtlTimers();
+          ctrl.items.clear();
+        }
+        continue;
+      }
+      const id = it.id != null && String(it.id).trim() ? String(it.id).trim() : \`ann-\${++ctrl.seq}\`;
+      ctrl.clearTtlTimer(id);
+      const color = it.color || rawSpec.color || "emerald";
+      const label = it.label != null ? String(it.label) : "";
+      const detail = it.detail != null ? String(it.detail) : "";
+      const badge = it.badge != null ? String(it.badge) : null;
+      const dim = Boolean(it.dim ?? (rawItems.length === 1 ? rawSpec.dim : false));
+      const wantScroll = (it.scroll_into_view ?? it.scrollIntoView ?? rawSpec.scroll_into_view ?? rawSpec.scrollIntoView) !== false && !didScrollAny;
+
+      if (act === "freehand" || act === "path") {
+        const ptSpec = normalizePoints(it.points, it.normalized ?? rawSpec.normalized);
+        if (!ptSpec) {
+          warnings.push(\`Item \${id}: freehand/path requires points[] with at least 2 finite coordinates\`);
+          continue;
+        }
+        ctrl.tour = null;
+        ctrl.tourActiveItems = [];
+        ctrl.items.set(id, {
+          id,
+          action: "freehand",
+          pointsSpec: ptSpec,
+          closed: Boolean(it.closed),
+          strokeWidth: Number(it.stroke_width ?? it.strokeWidth ?? 3),
+          color,
+          label,
+          detail,
+          badge,
+          dim: false,
+        });
+        addedIds.push(id);
+        continue;
+      }
+
+      if (act === "arrow") {
+        const toInput = it.to !== undefined ? it.to : it;
+        const toRes = resolveAnchor(toInput, { scrollIntoView: wantScroll, smoothScroll: false });
+        if (!toRes.ok) {
+          warnings.push(\`Item \${id} (arrow to): \${toRes.error}\`);
+          continue;
+        }
+        if (toRes.kind === "element") didScrollAny = true;
+        let fromRes = null;
+        if (it.from !== undefined && it.from !== null) {
+          const fr = resolveAnchor(it.from, { scrollIntoView: false });
+          if (fr.ok) fromRes = fr;
+          else warnings.push(\`Item \${id} (arrow from): \${fr.error}; using auto entry vector\`);
+        }
+        const rawCurv = it.curvature ?? rawSpec.curvature;
+        ctrl.tour = null;
+        ctrl.tourActiveItems = [];
+        ctrl.items.set(id, {
+          id,
+          action: "arrow",
+          fromAnchor: fromRes,
+          toAnchor: toRes,
+          curvature: rawCurv != null ? Number(rawCurv) : 0.26,
+          hasExplicitCurvature: rawCurv != null,
+          color,
+          label,
+          detail,
+          badge,
+          dim: false,
+        });
+        addedIds.push(id);
+        continue;
+      }
+
+      if (["spotlight", "box", "circle", "underline", "callout", "pin"].includes(act)) {
+        const tRes = resolveAnchor(it, { scrollIntoView: wantScroll, smoothScroll: false });
+        if (!tRes.ok) {
+          warnings.push(\`Item \${id} (\${act}): \${tRes.error}\`);
+          continue;
+        }
+        if (tRes.kind === "element") didScrollAny = true;
+        ctrl.tour = null;
+        ctrl.tourActiveItems = [];
+        ctrl.items.set(id, {
+          id,
+          action: act === "pin" ? "callout" : act,
+          targetAnchor: tRes,
+          color,
+          label,
+          detail,
+          badge,
+          dim: act === "spotlight" ? dim : false,
+        });
+        addedIds.push(id);
+        continue;
+      }
+
+      warnings.push(\`Item \${id}: unsupported annotation action "\${act}"\`);
+    }
+
+    if (addedIds.length === 0 && ctrl.getCount() === 0) {
+      ctrl.destroy({ silent: true });
+      return {
+        ok: false,
+        error: warnings[0] || "No valid annotations could be rendered",
+        count: 0,
+        ids: [],
+        activeTour: null,
+        warnings,
+      };
+    }
+
+    ctrl.render(false);
+    const ttl = rawSpec.ttl_ms ?? rawSpec.ttlMs;
+    if (ttl && addedIds.length > 0) {
+      ctrl.scheduleTtl(addedIds, ttl);
+    }
+    emitChangedCount(ctrl.getCount());
+
+    return {
+      ok: true,
+      count: ctrl.getCount(),
+      ids: ctrl.getIds(),
+      activeTour: ctrl.getActiveTourSummary(),
+      warnings,
+    };
+  })()`;
+}
+
+/**
+ * Clear one annotation by `id` or remove all active on-page annotations cleanly (cross-world safe).
+ */
+export function buildClearAnnotationsExpr(opts = {}) {
+  const payload = JSON.stringify({ id: opts?.id != null ? String(opts.id) : null });
+  return `(() => {
+    const { id } = ${payload};
+    const HOST_ID = "__ag-annotation-host";
+    const CMD_EVENT = "__ag_annotation_cmd__";
+    const CMD_ATTR = "data-ag-ann-cmd";
+    const rootDoc = document.documentElement;
+    const broadcast = (cmd) => {
+      try {
+        rootDoc?.setAttribute?.(CMD_ATTR, JSON.stringify(cmd));
+        if (typeof Event === "function" && typeof document.dispatchEvent === "function") {
+          document.dispatchEvent(new Event(CMD_EVENT));
+        }
+      } catch {}
+    };
+    const notifyZero = () => {
+      try {
+        if (typeof CustomEvent === "function" && typeof document.dispatchEvent === "function") {
+          document.dispatchEvent(new CustomEvent("ag-annotations-changed", { detail: { count: 0 } }));
+        }
+      } catch {}
+      try {
+        if (typeof chrome !== "undefined" && chrome?.runtime && typeof chrome.runtime.sendMessage === "function") {
+          const p = chrome.runtime.sendMessage({ type: "page:annotationsChanged", count: 0 });
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
+      } catch {}
+    };
+
+    const ctrl = window.__agAnnotationCtrl;
+    if (id) {
+      if (ctrl && !ctrl.destroyed && typeof ctrl.removeById === "function") {
+        ctrl.removeById(id, { notify: true });
+        const alive = window.__agAnnotationCtrl && !window.__agAnnotationCtrl.destroyed;
+        return {
+          ok: true,
+          clearedId: id,
+          count: alive ? window.__agAnnotationCtrl.getCount() : 0,
+          ids: alive ? window.__agAnnotationCtrl.getIds() : [],
+          activeTour: alive ? window.__agAnnotationCtrl.getActiveTourSummary() : null,
+        };
+      }
+      if (document.getElementById(HOST_ID)) {
+        broadcast({ op: "remove", id });
+      }
+      const afterHost = document.getElementById(HOST_ID);
+      const sr = afterHost && afterHost.isConnected ? afterHost.shadowRoot : null;
+      const nodes = sr ? Array.from(sr.querySelectorAll?.("[data-ann-id]") || []) : [];
+      const remIds = Array.from(new Set(nodes.map((n) => n.getAttribute?.("data-ann-id")).filter(Boolean)));
+      return { ok: true, clearedId: id, count: remIds.length, ids: remIds, activeTour: null };
+    }
+
+    broadcast({ op: "clear_all" });
+    if (ctrl && typeof ctrl.destroy === "function") {
+      ctrl.destroy({ silent: false });
+    }
+    const host = document.getElementById(HOST_ID);
+    if (host) {
+      try { host.remove(); } catch {}
+      notifyZero();
+    }
+    return { ok: true, clearedAll: true, count: 0, ids: [], activeTour: null };
+  })()`;
+}
+
+/**
+ * Temporarily hide or restore #__ag-annotation-host during default agent screenshots.
+ * When `hidden` is false, snaps SVG animations to settled state if requested.
+ */
+export function buildSetAnnotationsTemporarilyHiddenExpr(hidden) {
+  return `(() => {
+    const hide = ${Boolean(hidden)};
+    const host = document.getElementById("__ag-annotation-host");
+    if (!host) return { ok: true, wasPresent: false };
+    host.style.display = hide ? "none" : "";
+    return { ok: true, wasPresent: true };
+  })()`;
+}
+
+/**
+ * Inspect active on-page annotation overlay state (count, IDs, tour progress).
+ */
+export function buildGetAnnotationStateExpr() {
+  return `(() => {
+    const host = document.getElementById("__ag-annotation-host");
+    const ctrl = window.__agAnnotationCtrl;
+    if (!host || !host.isConnected) {
+      return { present: false, count: 0, ids: [], activeTour: null };
+    }
+    if (ctrl && !ctrl.destroyed && ctrl.host === host) {
+      return {
+        present: true,
+        count: ctrl.getCount(),
+        ids: ctrl.getIds(),
+        activeTour: ctrl.getActiveTourSummary(),
+      };
+    }
+    const sr = host.shadowRoot;
+    const groups = sr ? Array.from(sr.querySelectorAll?.("[data-ann-id]") || []) : [];
+    const ids = Array.from(new Set(groups.map((g) => g.getAttribute?.("data-ann-id")).filter(Boolean)));
+    return { present: true, count: ids.length, ids, activeTour: null };
   })()`;
 }

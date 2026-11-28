@@ -55,6 +55,7 @@ class FrameReader {
 const MAX_EXPRESSION_CACHE_KEYS = 128;
 const MAX_CACHED_EXPRESSION_LENGTH = 32768;
 const MAX_TAB_REPLACED_ALIASES = 512;
+export const DEFAULT_WORKSPACE_GROUP_COLOR = "green";
 
 /**
  * Persistent Unix Domain Socket Client connected to one running `antigravity-native-host.mjs` instance
@@ -75,6 +76,8 @@ export class ExtensionSocketClient extends EventEmitter {
     this.registeredExpressionKeys = new Set();
     this.downloadsById = new Map();
     this.tabReplacedAliases = new Map(); // oldTabId (number) -> newTabId (number)
+    this.workspaceGroupsByWindow = new Map(); // windowId (number) -> { windowId, groupId, title, color, ... }
+    this.annotationCountByTabId = new Map(); // tabId (number) -> count (number)
     this.lastEventAt = 0;
     this.focusSummary = null;
   }
@@ -173,8 +176,43 @@ export class ExtensionSocketClient extends EventEmitter {
       this.lastEventAt = Date.now();
       const normalized = this._recordTabReplaced(msg.params);
       if (normalized) {
+        this.annotationCountByTabId.delete(normalized.oldTabId);
         this.emit("tabReplaced", normalized);
       }
+      return;
+    }
+
+    if (msg.method === "annotationsChanged" && msg.params) {
+      this.lastEventAt = Date.now();
+      const rawTabId = msg.params.tabId;
+      const tabId = rawTabId != null ? this.resolveTabId(rawTabId) : null;
+      const count = Math.max(0, Number(msg.params.count ?? 0) || 0);
+      if (typeof tabId === "number" && Number.isInteger(tabId)) {
+        if (count > 0) this.annotationCountByTabId.set(tabId, count);
+        else this.annotationCountByTabId.delete(tabId);
+      }
+      this.emit("annotationsChanged", {
+        ...msg.params,
+        ...(tabId != null ? { tabId } : {}),
+        count,
+      });
+      return;
+    }
+
+    if (msg.method === "workspaceGroupUpdated" && msg.params) {
+      this.lastEventAt = Date.now();
+      const winId = Number(msg.params.windowId);
+      const dissolved = Boolean(msg.params.dissolved || msg.params.groupId == null || Number(msg.params.groupId) < 0);
+      const normalized = {
+        ...msg.params,
+        color: msg.params.color || DEFAULT_WORKSPACE_GROUP_COLOR,
+        dissolved,
+      };
+      if (Number.isInteger(winId)) {
+        if (dissolved) this.workspaceGroupsByWindow.delete(winId);
+        else this.workspaceGroupsByWindow.set(winId, normalized);
+      }
+      this.emit("workspaceGroupUpdated", normalized);
       return;
     }
 
@@ -376,6 +414,8 @@ export class ExtensionSocketClient extends EventEmitter {
     this.closed = true;
     this.connected = false;
     this.tabReplacedAliases.clear();
+    this.workspaceGroupsByWindow.clear();
+    this.annotationCountByTabId.clear();
     if (this.socket) {
       try {
         this.socket.destroy();
@@ -489,9 +529,28 @@ export class ExtensionCDPConnection extends EventEmitter {
       });
     };
 
+    this._onAnnotationsChanged = (ev) => {
+      const tabId = ev?.tabId != null ? this.client.resolveTabId(ev.tabId) : null;
+      this.emit("annotationsChanged", {
+        ...ev,
+        tabId,
+        targetId: ev?.targetId || (tabId != null ? `${this.browserId}:ext-tab-${tabId}` : null),
+        count: Math.max(0, Number(ev?.count ?? 0) || 0),
+      });
+    };
+
+    this._onWorkspaceGroupUpdated = (ev) => {
+      this.emit("workspaceGroupUpdated", {
+        ...ev,
+        color: ev?.color || DEFAULT_WORKSPACE_GROUP_COLOR,
+      });
+    };
+
     this.client.on("cdpEvent", this._onCdpEvent);
     this.client.on("cdpDetached", this._onCdpDetached);
     this.client.on("tabReplaced", this._onTabReplaced);
+    this.client.on("annotationsChanged", this._onAnnotationsChanged);
+    this.client.on("workspaceGroupUpdated", this._onWorkspaceGroupUpdated);
   }
 
   static parseChromeTabId(targetIdOrSessionId) {
@@ -633,6 +692,8 @@ export class ExtensionCDPConnection extends EventEmitter {
     this.client.off("cdpEvent", this._onCdpEvent);
     this.client.off("cdpDetached", this._onCdpDetached);
     this.client.off("tabReplaced", this._onTabReplaced);
+    this.client.off("annotationsChanged", this._onAnnotationsChanged);
+    this.client.off("workspaceGroupUpdated", this._onWorkspaceGroupUpdated);
     this.targetSessions.clear();
     this.childSessions.clear();
   }

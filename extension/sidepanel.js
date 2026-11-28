@@ -137,6 +137,7 @@ const state = {
   attachedFiles: [], // [{ id, name, mimeType, kind: "image"|"file", dataUrl?, base64?, textContent?, size }]
   liveSelection: "",
   dismissedSelectionText: "",
+  annotationCount: 0,
   sitePermissions: {},
   confirmedHostsForSession: new Set(),
   settings: {
@@ -334,6 +335,8 @@ const reshareActiveTabBtn = document.getElementById("reshare-active-tab-btn") ||
 const selectionChipEl = document.getElementById("selection-chip");
 const selectionChipTextEl = document.getElementById("selection-chip-text");
 const dismissSelectionBtn = document.getElementById("dismiss-selection-btn");
+const clearAnnotationsBtn = document.getElementById("clear-annotations-btn");
+const clearAnnotationsLabelEl = document.getElementById("clear-annotations-label");
 const attachmentChipsEl = document.getElementById("attachment-chips");
 
 const promptInput = document.getElementById("prompt-input");
@@ -1236,6 +1239,69 @@ function handleLiquidUiFollowUp(promptText) {
   }
 }
 
+function getActiveAnnotatableTabId() {
+  const boundTid = typeof BOUND_TAB_ID !== "undefined" ? BOUND_TAB_ID : null;
+  return boundTid || state.activeTab?.tabId || state.activeTab?.id || null;
+}
+
+function syncAnnotationsUI(count = state.annotationCount) {
+  const n = Math.max(0, Math.trunc(Number(count) || 0));
+  state.annotationCount = n;
+  const btn =
+    typeof clearAnnotationsBtn !== "undefined"
+      ? clearAnnotationsBtn
+      : globalThis.document?.getElementById?.("clear-annotations-btn");
+  if (!btn) return;
+  btn.classList.toggle("hidden", n <= 0);
+  const lbl =
+    typeof clearAnnotationsLabelEl !== "undefined"
+      ? clearAnnotationsLabelEl
+      : globalThis.document?.getElementById?.("clear-annotations-label");
+  if (lbl) {
+    lbl.textContent = "Clear highlights";
+  }
+  btn.title =
+    n === 1 ? "Clear 1 on-page highlight (Esc)" : `Clear ${n} on-page highlights (Esc)`;
+}
+
+async function handleLiquidUiAnnotatePage(annSpec) {
+  if (!annSpec || typeof annSpec !== "object") {
+    return { ok: false, error: "Invalid annotation specification" };
+  }
+  const activeTid = getActiveAnnotatableTabId();
+  if (!activeTid) {
+    if (typeof showComposerNotice === "function") {
+      showComposerNotice("No active webpage tab available to highlight.");
+    }
+    return { ok: false, error: "No active webpage tab" };
+  }
+  try {
+    const res = await sendRuntimeMessage({
+      type: "sidepanel:annotateTab",
+      tabId: activeTid,
+      spec: annSpec,
+    });
+    if (res?.ok) {
+      if (typeof res.count === "number") {
+        syncAnnotationsUI(res.count);
+      }
+      return res;
+    }
+    if (typeof showComposerNotice === "function") {
+      if (res?.blockedBySitePolicy) {
+        showComposerNotice(res.error || "Site access is blocked for this site.");
+      } else if (res?.error) {
+        showComposerNotice(res.error);
+      }
+    }
+    return res || { ok: false };
+  } catch (err) {
+    const msg = err?.message || "Could not highlight element on this page.";
+    if (typeof showComposerNotice === "function") showComposerNotice(msg);
+    return { ok: false, error: msg };
+  }
+}
+
 function renderMarkdownIntoElement(targetEl, rawMarkdown, refs = null) {
   if (!targetEl) return;
   const src = String(rawMarkdown ?? "");
@@ -1296,6 +1362,7 @@ function renderMarkdownIntoElement(targetEl, rawMarkdown, refs = null) {
         const widgetEl = liquidUI.renderWidget(seg.rawJson, {
           onFollowUp: handleLiquidUiFollowUp,
           onCopy,
+          onAnnotatePage: handleLiquidUiAnnotatePage,
           allowRepair: !isStreaming,
         });
         if (widgetEl) {
@@ -1319,6 +1386,7 @@ function renderMarkdownIntoElement(targetEl, rawMarkdown, refs = null) {
           const widgetEl = liquidUI.renderWidget(seg.rawPartial || "", {
             onFollowUp: handleLiquidUiFollowUp,
             onCopy,
+            onAnnotatePage: handleLiquidUiAnnotatePage,
             allowRepair: true,
           });
           if (widgetEl) {
@@ -2258,6 +2326,7 @@ function updateActiveTabBar(tabs, preferredWindowId = null) {
     state.dismissedSelectionText = "";
     if (prevTab) {
       hasLiveContentSelection = false;
+      syncAnnotationsUI(0);
     }
     refreshLiveSelectionFromActiveTab();
   }
@@ -4304,6 +4373,19 @@ dismissSelectionBtn.addEventListener("click", () => {
   syncSelectionChipUI();
 });
 
+clearAnnotationsBtn?.addEventListener("click", async () => {
+  const activeTid = getActiveAnnotatableTabId();
+  if (!activeTid) {
+    syncAnnotationsUI(0);
+    return;
+  }
+  const res = await sendRuntimeMessage({
+    type: "sidepanel:clearAnnotations",
+    tabId: activeTid,
+  }).catch(() => ({ ok: false }));
+  syncAnnotationsUI(typeof res?.count === "number" ? res.count : 0);
+});
+
 addMenuBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   const willOpen = addMenuPopover.classList.contains("hidden");
@@ -4814,6 +4896,7 @@ function syncFromInitSnapshot(init) {
   updateApprovalUI();
   renderPickerUI(init.picker);
   updateActiveTabBar(init.tabs || [], init.bridgeStatus?.lastFocusedWindowId || null);
+  syncAnnotationsUI(Number(init.annotationCount || 0));
   if (typeof init.initialSelection === "string" && init.initialSelection.trim()) {
     const activeHost = parseHost(state.activeTab?.url || "");
     if (!activeHost || getPolicyForHost(activeHost) !== "block") {
@@ -4959,6 +5042,10 @@ function handleLivePortMessage(msg) {
       hasLiveContentSelection = true;
       syncSelectionChipUI();
     }
+  } else if (msg.type === "sidepanel:annotationsChanged") {
+    const currentTid = getActiveAnnotatableTabId();
+    if (msg.tabId && currentTid && Number(msg.tabId) !== Number(currentTid)) return;
+    syncAnnotationsUI(Number(msg.count || 0));
   } else if (msg.type === "sidepanel:loadSessionFromInline") {
     if (BOUND_TAB_ID && msg.tabId && Number(msg.tabId) !== BOUND_TAB_ID) return;
     if (msg.sessionId) {

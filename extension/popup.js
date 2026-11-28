@@ -3,6 +3,7 @@ const bridgeStatusText = document.getElementById("bridge-status-text");
 const browserLabel = document.getElementById("browser-label");
 const groupCountEl = document.getElementById("group-count");
 const groupCountLabelEl = document.getElementById("group-count-label");
+const workspaceGroupDotEl = document.getElementById("workspace-group-dot");
 const attachedCountEl = document.getElementById("attached-count");
 const attachedCountLabelEl = document.getElementById("attached-count-label");
 const groupSummaryEl = document.getElementById("group-summary");
@@ -213,6 +214,9 @@ function renderStatus(state) {
   const scratchCount = Number(state.scratchTabCount || 0);
   if (groupCountEl) groupCountEl.textContent = String(groups.length);
   if (groupCountLabelEl) groupCountLabelEl.textContent = groups.length === 1 ? "group" : "groups";
+  if (workspaceGroupDotEl?.classList) {
+    workspaceGroupDotEl.classList.toggle("active", groups.length > 0);
+  }
   if (attachedCountEl) attachedCountEl.textContent = String(attachedCount);
   if (attachedCountLabelEl) {
     attachedCountLabelEl.textContent = attachedCount === 1 ? "controlled tab" : "controlled tabs";
@@ -234,9 +238,24 @@ function renderStatus(state) {
   }
 
   if (groupSummaryEl) {
-    if (groups.length > 0) {
-      const names = groups.map((g) => `"${g.title || "Antigravity"}" (${g.color || "cyan"})`).join(", ");
-      groupSummaryEl.textContent = `Active group${groups.length > 1 ? "s" : ""}: ${names}`;
+    if (groups.length === 1) {
+      const g = groups[0];
+      const title = g.title || "Antigravity";
+      const color = g.color || "green";
+      const tabPart =
+        typeof g.tabCount === "number" && g.tabCount > 0
+          ? ` · ${g.tabCount} ${g.tabCount === 1 ? "tab" : "tabs"}`
+          : "";
+      const labelPrefix =
+        g.isWorkspaceGroup || (title === "Antigravity" && color === "green")
+          ? "Workspace group"
+          : "Active group";
+      groupSummaryEl.textContent = `${labelPrefix}: "${title}" (${color})${tabPart}`;
+    } else if (groups.length > 1) {
+      const names = groups
+        .map((g) => `"${g.title || "Antigravity"}" (${g.color || "green"})`)
+        .join(", ");
+      groupSummaryEl.textContent = `Active groups: ${names}`;
     } else if (attachedCount > 0) {
       groupSummaryEl.textContent = `${attachedCount} claimed tab${attachedCount > 1 ? "s" : ""} controlled in-place.`;
     } else if (scratchCount > 0) {
@@ -247,7 +266,7 @@ function renderStatus(state) {
       groupSummaryEl.textContent = formatBridgeStatusNotice(state.lastNativeError);
     } else {
       groupSummaryEl.textContent =
-        "Ready. Agent tabs open quietly in a color-coded Tab Group without stealing focus.";
+        "Ready. Opening the Side Panel organizes work in a green Antigravity workspace group.";
     }
   }
 }

@@ -473,6 +473,10 @@
     } else if (name === "copy") {
       svg.appendChild(svgEl("rect", { x: "9", y: "9", width: "11", height: "11", rx: "2" }));
       addPath("M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1");
+    } else if (name === "target") {
+      svg.appendChild(svgEl("circle", { cx: "12", cy: "12", r: "6.5" }));
+      addPath("M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21");
+      svg.appendChild(svgEl("circle", { cx: "12", cy: "12", r: "1.6", fill: "currentColor", stroke: "none" }));
     }
 
     return svg;
@@ -626,6 +630,202 @@
     }
 
     return { card, headerActions, bodyMount };
+  }
+
+  const ANNOTATE_ACTIONS = new Set([
+    "spotlight",
+    "arrow",
+    "box",
+    "circle",
+    "underline",
+    "freehand",
+    "callout",
+    "tour",
+  ]);
+  const ANNOTATE_COLORS = new Set(["emerald", "amber", "terracotta", "slate"]);
+
+  function sanitizeAnnotationPoint(pt) {
+    if (Array.isArray(pt) && pt.length >= 2) {
+      const x = Number(pt[0]);
+      const y = Number(pt[1]);
+      if (Number.isFinite(x) && Number.isFinite(y)) return [x, y];
+      return null;
+    }
+    if (pt && typeof pt === "object") {
+      const x = Number(pt.x);
+      const y = Number(pt.y);
+      if (Number.isFinite(x) && Number.isFinite(y)) return { x, y };
+    }
+    return null;
+  }
+
+  function sanitizeAnnotationRegion(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const x = Number(raw.x);
+    const y = Number(raw.y);
+    const width = Number(raw.width ?? raw.w);
+    const height = Number(raw.height ?? raw.h);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
+      return null;
+    }
+    if (width <= 0 || height <= 0) return null;
+    const out = { x, y, width, height };
+    if (typeof raw.normalized === "boolean") out.normalized = raw.normalized;
+    return out;
+  }
+
+  function normalizeSpotlightSpec(raw, fallbackLabel = "", fallbackDetail = "") {
+    if (!raw) return null;
+    if (typeof raw === "string") {
+      const selector = raw.trim();
+      if (!selector) return null;
+      const out = {
+        action: "spotlight",
+        selector,
+        color: "emerald",
+        scroll_into_view: true,
+        clear_existing: true,
+      };
+      if (fallbackLabel) out.label = String(fallbackLabel).trim().slice(0, 120);
+      if (fallbackDetail) out.detail = String(fallbackDetail).trim().slice(0, 240);
+      return out;
+    }
+    if (typeof raw !== "object" || Array.isArray(raw)) return null;
+
+    const rawAction = typeof raw.action === "string" ? raw.action.trim().toLowerCase() : "";
+    const rawStyle = typeof raw.style === "string" ? raw.style.trim().toLowerCase() : "";
+    const action = ANNOTATE_ACTIONS.has(rawAction)
+      ? rawAction
+      : ANNOTATE_ACTIONS.has(rawStyle)
+        ? rawStyle
+        : "spotlight";
+
+    const out = {
+      action,
+      scroll_into_view: raw.scroll_into_view !== false,
+      clear_existing: raw.clear_existing !== false,
+    };
+
+    const rawColor = typeof raw.color === "string" ? raw.color.trim().toLowerCase() : "";
+    out.color = ANNOTATE_COLORS.has(rawColor) ? rawColor : "emerald";
+
+    let hasTarget = false;
+    if (typeof raw.selector === "string" && raw.selector.trim()) {
+      out.selector = raw.selector.trim();
+      hasTarget = true;
+    }
+    if (typeof raw.text === "string" && raw.text.trim()) {
+      out.text = raw.text.trim();
+      hasTarget = true;
+    }
+    if (
+      (typeof raw.element_index === "number" && Number.isFinite(raw.element_index)) ||
+      (typeof raw.element_index === "string" && raw.element_index.trim())
+    ) {
+      out.element_index = raw.element_index;
+      hasTarget = true;
+    }
+    const region = sanitizeAnnotationRegion(raw.region);
+    if (region) {
+      out.region = region;
+      hasTarget = true;
+    }
+    if (Number.isFinite(Number(raw.x)) && Number.isFinite(Number(raw.y))) {
+      out.x = Number(raw.x);
+      out.y = Number(raw.y);
+      hasTarget = true;
+    }
+    if (typeof raw.normalized === "boolean") out.normalized = raw.normalized;
+    if (raw.from !== undefined && raw.from !== null) out.from = raw.from;
+    if (raw.to !== undefined && raw.to !== null) {
+      out.to = raw.to;
+      hasTarget = true;
+    }
+    if (Number.isFinite(Number(raw.curvature))) {
+      out.curvature = Math.max(-1, Math.min(1, Number(raw.curvature)));
+    }
+    if (Array.isArray(raw.points) && raw.points.length >= 2) {
+      const pts = raw.points.map(sanitizeAnnotationPoint).filter(Boolean);
+      if (pts.length >= 2) {
+        out.points = pts;
+        hasTarget = true;
+      }
+    }
+    if (typeof raw.closed === "boolean") out.closed = raw.closed;
+    if (Number.isFinite(Number(raw.stroke_width))) {
+      out.stroke_width = Math.max(2, Math.min(8, Number(raw.stroke_width)));
+    }
+    if (Array.isArray(raw.steps) && raw.steps.length > 0) {
+      out.steps = raw.steps;
+      hasTarget = true;
+    }
+    if (Array.isArray(raw.items) && raw.items.length > 0) {
+      out.items = raw.items;
+      hasTarget = true;
+    }
+
+    if (!hasTarget) return null;
+
+    const label = typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : String(fallbackLabel || "").trim();
+    const detail = typeof raw.detail === "string" && raw.detail.trim() ? raw.detail.trim() : String(fallbackDetail || "").trim();
+    if (label) out.label = label.slice(0, 120);
+    if (detail) out.detail = detail.slice(0, 240);
+    if (typeof raw.badge === "string" && raw.badge.trim()) {
+      out.badge = raw.badge.trim().slice(0, 16);
+    } else if (typeof raw.badge === "number" && Number.isFinite(raw.badge)) {
+      out.badge = String(raw.badge).slice(0, 16);
+    }
+    if (typeof raw.id === "string" && raw.id.trim()) out.id = raw.id.trim().slice(0, 64);
+    if (typeof raw.dim === "boolean") out.dim = raw.dim;
+    if (Number.isFinite(Number(raw.ttl_ms)) && Number(raw.ttl_ms) >= 0) out.ttl_ms = Math.trunc(Number(raw.ttl_ms));
+    return out;
+  }
+
+  function createShowOnPageButton(spotlightSpec, opts, { className = "lui-tonal-btn lui-show-on-page-btn", registerTimer = null } = {}) {
+    let resetTimer = null;
+    const iconSlot = el("span", "lui-show-on-page-icon", iconSvg("target", 12));
+    const labelSpan = el("span", { text: "Show on page" });
+
+    const btn = el(
+      "button",
+      {
+        type: "button",
+        className,
+        title: "Highlight this on the active webpage",
+        "aria-label": spotlightSpec.label ? `Show ${spotlightSpec.label} on page` : "Show on page",
+        onClick: () => {
+          if (typeof opts?.onAnnotatePage !== "function") return;
+          if (resetTimer && typeof clearTimeout === "function") {
+            clearTimeout(resetTimer);
+            resetTimer = null;
+          }
+          Promise.resolve()
+            .then(() => opts.onAnnotatePage(spotlightSpec))
+            .catch((err) => ({ ok: false, error: err?.message || "Unavailable" }))
+            .then((res) => {
+              const failed = res && typeof res === "object" && res.ok === false;
+              btn.classList.toggle("is-shown", !failed);
+              btn.classList.toggle("is-error", Boolean(failed));
+              clearNode(iconSlot);
+              iconSlot.appendChild(iconSvg(failed ? "x" : "check", 12));
+              labelSpan.textContent = failed ? (res.blockedBySitePolicy ? "Blocked" : "Unavailable") : "Shown";
+              if (typeof setTimeout === "function") {
+                resetTimer = setTimeout(() => {
+                  resetTimer = null;
+                  btn.classList.remove("is-shown", "is-error");
+                  clearNode(iconSlot);
+                  iconSlot.appendChild(iconSvg("target", 12));
+                  labelSpan.textContent = "Show on page";
+                }, 1600);
+                if (typeof registerTimer === "function") registerTimer(resetTimer);
+              }
+            });
+        },
+      },
+      iconSlot,
+      labelSpan,
+    );
+    return btn;
   }
 
   // ==========================================================================
@@ -2826,8 +3026,13 @@
         const hint = typeof st.hint === "string" ? st.hint.trim() : "";
         const verifyPrompt = typeof st.verifyPrompt === "string" ? st.verifyPrompt.trim() : "";
         const widget = st.widget && typeof st.widget === "object" && !Array.isArray(st.widget) ? st.widget : null;
-        if (!title && !body && !code && !widget) return null;
-        return { title, body, code, codeLang, hint, verifyPrompt, widget };
+        const spotlight = normalizeSpotlightSpec(
+          st.spotlight || st.annotate,
+          title,
+          body ? body.slice(0, 140) : "",
+        );
+        if (!title && !body && !code && !widget && !spotlight) return null;
+        return { title, body, code, codeLang, hint, verifyPrompt, widget, spotlight };
       })
       .filter(Boolean);
   }
@@ -2847,6 +3052,7 @@
     const visited = new Set([0]);
     const hintsOpen = new Set();
     let copyResetTimer = null;
+    let showResetTimer = null;
 
     card.setAttribute("tabindex", "0");
     card.setAttribute(
@@ -2879,9 +3085,13 @@
     });
 
     function renderStep() {
-      if (copyResetTimer) {
+      if (copyResetTimer && typeof clearTimeout === "function") {
         clearTimeout(copyResetTimer);
         copyResetTimer = null;
+      }
+      if (showResetTimer && typeof clearTimeout === "function") {
+        clearTimeout(showResetTimer);
+        showResetTimer = null;
       }
       clearNode(stage);
 
@@ -3061,6 +3271,16 @@
       );
 
       const actionButtons = [];
+      if (step.spotlight && typeof opts.onAnnotatePage === "function") {
+        actionButtons.push(
+          createShowOnPageButton(step.spotlight, opts, {
+            className: "lui-tonal-btn lui-show-on-page-btn lui-guided-show-btn",
+            registerTimer: (t) => {
+              showResetTimer = t;
+            },
+          }),
+        );
+      }
       if (typeof opts.onFollowUp === "function") {
         const verifyBtn = el(
           "button",
@@ -3127,13 +3347,16 @@
       if (!n || typeof n !== "object") return;
       const id = typeof n.id === "string" && n.id.trim() ? n.id.trim() : `n${idx}`;
       if (nodeMap.has(id)) return;
+      const label = String(n.label || n.title || id).trim();
+      const detail = typeof n.detail === "string" ? n.detail.trim() : "";
       const item = {
         id,
-        label: String(n.label || n.title || id).trim(),
+        label,
         sublabel: typeof n.sublabel === "string" ? n.sublabel.trim() : "",
-        detail: typeof n.detail === "string" ? n.detail.trim() : "",
+        detail,
         group: Number.isFinite(Number(n.group)) ? Math.abs(Math.trunc(Number(n.group))) : idx,
         color: sanitizeColor(n.color, Number.isFinite(Number(n.group)) ? Number(n.group) : idx),
+        spotlight: normalizeSpotlightSpec(n.spotlight || n.annotate, label, detail),
       };
       nodes.push(item);
       nodeMap.set(id, item);
@@ -3337,16 +3560,34 @@
       if (edge.label) {
         const mx = (x1 + x2) / 2;
         const my = (y1 + y2) / 2;
+        const labelText = truncateSvgText(edge.label, 18);
+        const bgW = Math.max(24, Math.min(118, labelText.length * 5.6 + 10));
+        const bgH = 14;
         labelEl = svgEl(
-          "text",
+          "g",
           {
-            x: mx.toFixed(1),
-            y: (my - 3).toFixed(1),
-            "text-anchor": "middle",
-            class: "lui-diagram-edge-label",
-            opacity: "0.85",
+            class: "lui-diagram-edge-label-group",
+            opacity: "0.94",
           },
-          truncateSvgText(edge.label, 18),
+          svgEl("rect", {
+            x: (mx - bgW / 2).toFixed(1),
+            y: (my - bgH / 2 - 2).toFixed(1),
+            width: bgW.toFixed(1),
+            height: String(bgH),
+            rx: "4",
+            fill: "var(--lui-canvas-opaque)",
+            class: "lui-diagram-edge-label-bg",
+          }),
+          svgEl(
+            "text",
+            {
+              x: mx.toFixed(1),
+              y: (my + 1.5).toFixed(1),
+              "text-anchor": "middle",
+              class: "lui-diagram-edge-label",
+            },
+            labelText,
+          ),
         );
         svg.appendChild(labelEl);
       }
@@ -3464,7 +3705,7 @@
         pathEl.setAttribute("opacity", isDimmed ? "0.2" : isEdgeActive ? "0.95" : "0.48");
         pathEl.setAttribute("marker-end", `url(#${isEdgeActive ? markerActiveId : markerId})`);
         if (labelEl) {
-          labelEl.setAttribute("opacity", isDimmed ? "0.2" : "0.85");
+          labelEl.setAttribute("opacity", isDimmed ? "0.22" : "0.96");
         }
       }
 
@@ -3514,8 +3755,16 @@
       );
       inspectorEl.appendChild(infoStack);
 
+      const inspectorActions = [];
+      if (inspected.spotlight && typeof opts.onAnnotatePage === "function") {
+        inspectorActions.push(
+          createShowOnPageButton(inspected.spotlight, opts, {
+            className: "lui-ghost-btn lui-show-on-page-btn",
+          }),
+        );
+      }
       if (typeof opts.onFollowUp === "function") {
-        inspectorEl.appendChild(
+        inspectorActions.push(
           el(
             "button",
             {
@@ -3531,9 +3780,1039 @@
           ),
         );
       }
+      if (inspectorActions.length > 0) {
+        inspectorEl.appendChild(el("div", "lui-inspector-actions", inspectorActions));
+      }
     }
 
     updateDiagramView();
+    return card;
+  }
+
+  // ==========================================================================
+  // 11. Declarative Interactive Visual / Illustration SVG Scene Widget
+  // ==========================================================================
+
+  const VISUAL_ALLOWED_KINDS = new Set([
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "arrow",
+    "polyline",
+    "curve",
+    "text",
+    "zone",
+    "pin",
+  ]);
+
+  const VISUAL_SEMANTIC_COLORS = Object.assign(Object.create(null), {
+    emerald: { key: "emerald", stroke: "var(--lui-emerald)", soft: "var(--lui-emerald-soft)", strong: "var(--lui-emerald-strong)" },
+    green: { key: "emerald", stroke: "var(--lui-emerald)", soft: "var(--lui-emerald-soft)", strong: "var(--lui-emerald-strong)" },
+    terracotta: { key: "terracotta", stroke: "var(--lui-series-0)", soft: "var(--accent-warm-soft)", strong: "var(--accent-warm-strong)" },
+    teal: { key: "teal", stroke: "var(--lui-series-1)", soft: "var(--lui-teal-soft)", strong: "var(--lui-series-1)" },
+    blue: { key: "blue", stroke: "var(--lui-series-2)", soft: "var(--lui-blue-soft)", strong: "var(--lui-series-2)" },
+    amber: { key: "amber", stroke: "var(--lui-series-3)", soft: "var(--lui-amber-soft)", strong: "var(--lui-series-3)" },
+    violet: { key: "violet", stroke: "var(--lui-series-4)", soft: "var(--lui-violet-soft)", strong: "var(--lui-series-4)" },
+    muted: { key: "muted", stroke: "var(--lui-series-5)", soft: "var(--fill-subtle)", strong: "var(--text-secondary)" },
+    slate: { key: "muted", stroke: "var(--lui-series-5)", soft: "var(--fill-subtle)", strong: "var(--text-secondary)" },
+  });
+
+  const VISUAL_COLOR_CYCLE = ["terracotta", "emerald", "blue", "amber", "violet", "teal"];
+
+  function resolveVisualColor(rawColor, kind, idx = 0) {
+    if (typeof rawColor === "string") {
+      const key = rawColor.trim().toLowerCase();
+      if (hasOwn(VISUAL_SEMANTIC_COLORS, key)) {
+        return VISUAL_SEMANTIC_COLORS[key];
+      }
+    }
+    if (kind === "pin") return VISUAL_SEMANTIC_COLORS.emerald;
+    if (kind === "zone" || kind === "line" || kind === "arrow" || kind === "text") {
+      return VISUAL_SEMANTIC_COLORS.muted;
+    }
+    return VISUAL_SEMANTIC_COLORS[VISUAL_COLOR_CYCLE[Math.abs(Math.trunc(idx)) % VISUAL_COLOR_CYCLE.length]];
+  }
+
+  function safeFinite(val, fallback, min = -2000, max = 2000) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function parseVisualPoint(raw, maxW, maxH) {
+    if (Array.isArray(raw) && raw.length >= 2) {
+      const x = Number(raw[0]);
+      const y = Number(raw[1]);
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        return {
+          x: Math.min(maxW * 2, Math.max(-maxW, x)),
+          y: Math.min(maxH * 2, Math.max(-maxH, y)),
+        };
+      }
+      return null;
+    }
+    if (raw && typeof raw === "object") {
+      const x = Number(raw.x ?? raw.cx);
+      const y = Number(raw.y ?? raw.cy);
+      if (Number.isFinite(x) && Number.isFinite(y)) {
+        return {
+          x: Math.min(maxW * 2, Math.max(-maxW, x)),
+          y: Math.min(maxH * 2, Math.max(-maxH, y)),
+        };
+      }
+    }
+    return null;
+  }
+
+  function buildCatmullRomSvgPath(pts) {
+    if (pts.length < 2) return "";
+    if (pts.length === 2) {
+      return `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)} L${pts[1].x.toFixed(1)},${pts[1].y.toFixed(1)}`;
+    }
+    let d = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const cp1x = p1.x + (p2.x - p0.x) / 6;
+      const cp1y = p1.y + (p2.y - p0.y) / 6;
+      const cp2x = p2.x - (p3.x - p1.x) / 6;
+      const cp2y = p2.y - (p3.y - p1.y) / 6;
+      d += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
+    }
+    return d;
+  }
+
+  function buildEdgeLabelPill(mx, my, label, maxChars = 22) {
+    const clean = truncateSvgText(label, maxChars);
+    if (!clean) return null;
+    const w = Math.max(24, Math.min(138, clean.length * 5.7 + 12));
+    const h = 15;
+    return svgEl(
+      "g",
+      { class: "lui-visual-inline-tag" },
+      svgEl("rect", {
+        x: (mx - w / 2).toFixed(1),
+        y: (my - h / 2).toFixed(1),
+        width: w.toFixed(1),
+        height: String(h),
+        rx: "4",
+        fill: "var(--lui-canvas-opaque)",
+        class: "lui-visual-label-bg",
+      }),
+      svgEl(
+        "text",
+        {
+          x: mx.toFixed(1),
+          y: (my + 3.2).toFixed(1),
+          "text-anchor": "middle",
+          class: "lui-visual-edge-label",
+        },
+        clean,
+      ),
+    );
+  }
+
+  function renderVisual(spec, opts = {}) {
+    const { card, bodyMount } = createCardShell(spec, opts);
+
+    // Parse & clamp viewBox (default [420, 260], width 160..960, height 100..640)
+    let vbX = 0;
+    let vbY = 0;
+    let vbW = 420;
+    let vbH = 260;
+    if (Array.isArray(spec?.viewBox)) {
+      if (spec.viewBox.length >= 4) {
+        vbX = safeFinite(spec.viewBox[0], 0, -500, 500);
+        vbY = safeFinite(spec.viewBox[1], 0, -500, 500);
+        vbW = safeFinite(spec.viewBox[2], 420, 160, 960);
+        vbH = safeFinite(spec.viewBox[3], 260, 100, 640);
+      } else if (spec.viewBox.length >= 2) {
+        vbW = safeFinite(spec.viewBox[0], 420, 160, 960);
+        vbH = safeFinite(spec.viewBox[1], 260, 100, 640);
+      }
+    } else if (spec?.viewBox && typeof spec.viewBox === "object") {
+      vbW = safeFinite(spec.viewBox.width ?? spec.viewBox.w, 420, 160, 960);
+      vbH = safeFinite(spec.viewBox.height ?? spec.viewBox.h, 260, 100, 640);
+    }
+
+    // Normalize layers (max 12, deduped)
+    const layers = [];
+    const seenLayerIds = new Set();
+    if (Array.isArray(spec?.layers)) {
+      for (const l of spec.layers.slice(0, 12)) {
+        if (!l || typeof l !== "object") continue;
+        const id = typeof l.id === "string" && l.id.trim() ? l.id.trim() : "";
+        if (!id || seenLayerIds.has(id)) continue;
+        seenLayerIds.add(id);
+        layers.push({
+          id,
+          label: String(l.label || id).trim(),
+          visible: l.visible !== false,
+        });
+      }
+    }
+
+    // Normalize progressive stages (max 12)
+    const stages = [];
+    if (Array.isArray(spec?.stages)) {
+      spec.stages.slice(0, 12).forEach((st, idx) => {
+        if (!st || typeof st !== "object") return;
+        const label = String(st.label || st.title || `Stage ${idx + 1}`).trim();
+        const caption = typeof st.caption === "string" ? st.caption.trim() : typeof st.detail === "string" ? st.detail.trim() : "";
+        const showLayers = Array.isArray(st.showLayers)
+          ? st.showLayers.map((x) => String(x || "").trim()).filter(Boolean)
+          : null;
+        const highlightIds = Array.isArray(st.highlightIds)
+          ? st.highlightIds.map((x) => String(x || "").trim()).filter(Boolean)
+          : [];
+        stages.push({ label, caption, showLayers, highlightIds });
+      });
+    }
+
+    // Normalize elements (max 80, strictly allowlisted kinds)
+    const rawElements = Array.isArray(spec?.elements) ? spec.elements.slice(0, 80) : [];
+    const elements = [];
+    const elementById = new Map();
+    let pinCounter = 0;
+
+    rawElements.forEach((raw, idx) => {
+      if (!raw || typeof raw !== "object") return;
+      const kind = String(raw.kind || "").trim().toLowerCase();
+      if (!VISUAL_ALLOWED_KINDS.has(kind)) return;
+      const baseId = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `el-${idx}`;
+      const id = elementById.has(baseId) ? `${baseId}-${idx}` : baseId;
+      const label = typeof raw.label === "string" ? raw.label.trim() : typeof raw.title === "string" ? raw.title.trim() : "";
+      const sublabel = typeof raw.sublabel === "string" ? raw.sublabel.trim() : "";
+      const detail = typeof raw.detail === "string" ? raw.detail.trim() : typeof raw.description === "string" ? raw.description.trim() : "";
+      const layer = typeof raw.layer === "string" ? raw.layer.trim() : "";
+      const colorToken = resolveVisualColor(raw.color, kind, idx);
+      const spotlight = normalizeSpotlightSpec(raw.spotlight || raw.annotate, label || id, detail);
+      const pinNumber =
+        kind === "pin"
+          ? (() => {
+              pinCounter++;
+              if (raw.badge !== undefined && raw.badge !== null && String(raw.badge).trim()) {
+                return String(raw.badge).trim().slice(0, 4);
+              }
+              if (raw.number !== undefined && raw.number !== null && String(raw.number).trim()) {
+                return String(raw.number).trim().slice(0, 4);
+              }
+              return String(pinCounter);
+            })()
+          : "";
+
+      const def = {
+        id,
+        kind,
+        layer,
+        label,
+        sublabel,
+        detail,
+        colorToken,
+        spotlight,
+        pinNumber,
+        dashed: raw.dashed === true || raw.strokeStyle === "dashed",
+        filled: typeof raw.filled === "boolean" ? raw.filled : null,
+        strokeWidth: safeFinite(raw.strokeWidth ?? raw.stroke_width, kind === "arrow" || kind === "curve" || kind === "polyline" ? 1.8 : 1.4, 0.75, 6),
+        opacity: raw.opacity !== undefined ? safeFinite(raw.opacity, 1, 0.08, 1) : null,
+        raw,
+        interactive:
+          kind === "zone" || kind === "text"
+            ? Boolean(detail || spotlight || raw.interactive === true)
+            : Boolean(label || detail || spotlight || kind === "pin"),
+      };
+      elements.push(def);
+      elementById.set(id, def);
+    });
+
+    if (elements.length === 0) {
+      bodyMount.appendChild(el("div", { className: "lui-empty-note", text: "No visual elements provided." }));
+      return card;
+    }
+
+    // State
+    const declaredLayerIds = new Set(layers.map((l) => l.id));
+    for (const st of stages) {
+      if (Array.isArray(st.showLayers)) {
+        for (const lid of st.showLayers) declaredLayerIds.add(lid);
+      }
+    }
+    const visibleLayers = new Set(layers.filter((l) => l.visible).map((l) => l.id));
+    let activeStageIdx = stages.length > 0 ? 0 : -1;
+    if (activeStageIdx >= 0 && Array.isArray(stages[0].showLayers)) {
+      visibleLayers.clear();
+      for (const lid of stages[0].showLayers) visibleLayers.add(lid);
+    }
+
+    function isElementLayerVisible(def) {
+      return !def?.layer || !declaredLayerIds.has(def.layer) || visibleLayers.has(def.layer);
+    }
+
+    const rawInitialSel = typeof spec?.selectedId === "string" && spec.selectedId.trim() ? spec.selectedId.trim() : null;
+    let selectedId = rawInitialSel && elementById.has(rawInitialSel) ? rawInitialSel : null;
+    let hoveredId = null;
+
+    // 1. Borderless layer toggles bar (if layers[] defined)
+    const layerBtnRefs = new Map();
+    if (layers.length > 0) {
+      const layerBar = el("div", { className: "lui-visual-layers", role: "group", "aria-label": "Scene layers" });
+      for (const layer of layers) {
+        const isOn = visibleLayers.has(layer.id);
+        const btn = el(
+          "button",
+          {
+            type: "button",
+            className: `lui-visual-layer-btn${isOn ? " is-active" : ""}`,
+            "aria-pressed": String(isOn),
+            dataset: { layerId: layer.id },
+            onClick: () => {
+              if (visibleLayers.has(layer.id)) visibleLayers.delete(layer.id);
+              else visibleLayers.add(layer.id);
+              if (selectedId) {
+                const selDef = elementById.get(selectedId);
+                if (selDef && !isElementLayerVisible(selDef)) {
+                  selectedId = null;
+                }
+              }
+              updateVisualView();
+            },
+          },
+          el("span", "lui-visual-layer-dot"),
+          el("span", { text: layer.label }),
+        );
+        layerBtnRefs.set(layer.id, btn);
+        layerBar.appendChild(btn);
+      }
+      bodyMount.appendChild(layerBar);
+    }
+
+    // 2. Build SVG ONCE for in-place DOM updates preserving keyboard focus & CSS transitions
+    const svgWrap = el("div", "lui-visual-canvas");
+    const svg = svgEl("svg", {
+      class: "lui-visual-svg",
+      viewBox: `${vbX} ${vbY} ${vbW} ${vbH}`,
+      role: "img",
+      "aria-label": typeof spec?.title === "string" && spec.title.trim() ? spec.title.trim() : "Interactive visual illustration",
+    });
+
+    const markerPrefix = `lui-vis-arr-${Math.random().toString(36).slice(2, 8)}`;
+    const defsEl = svgEl("defs");
+    const markerIdsByColor = Object.create(null);
+    const makeVisualMarker = (id, fill) =>
+      svgEl(
+        "marker",
+        { id, viewBox: "0 0 10 10", refX: "8.2", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" },
+        svgEl("path", { d: "M1.2 1.6 L8.6 5 L1.2 8.4 Z", fill }),
+      );
+    for (const key of ["emerald", "terracotta", "teal", "blue", "amber", "violet", "muted"]) {
+      const mId = `${markerPrefix}-${key}`;
+      markerIdsByColor[key] = mId;
+      defsEl.appendChild(makeVisualMarker(mId, VISUAL_SEMANTIC_COLORS[key].stroke));
+    }
+    svg.appendChild(defsEl);
+    svgWrap.appendChild(svg);
+    bodyMount.appendChild(svgWrap);
+
+    const elementRefs = [];
+    const interactiveRefs = [];
+
+    for (const def of elements) {
+      const raw = def.raw;
+      const c = def.colorToken;
+      const gAttrs = {
+        class: `lui-visual-el lui-visual-kind-${def.kind}${def.interactive ? " is-interactive" : ""}`,
+        "data-el-id": def.id,
+        "data-kind": def.kind,
+      };
+      if (def.layer) gAttrs["data-layer"] = def.layer;
+      if (def.interactive) {
+        gAttrs.role = "button";
+        gAttrs.tabindex = "0";
+        gAttrs["aria-pressed"] = "false";
+        gAttrs["aria-label"] = def.label
+          ? def.sublabel
+            ? `${def.label}: ${def.sublabel}`
+            : def.label
+          : def.kind === "pin"
+            ? `Hotspot ${def.pinNumber}`
+            : def.id;
+      }
+
+      const g = svgEl("g", gAttrs);
+      if (def.opacity !== null) {
+        g.setAttribute("opacity", String(def.opacity));
+      }
+
+      if (def.kind === "zone") {
+        const x = safeFinite(raw.x, 16, -vbW, vbW * 2);
+        const y = safeFinite(raw.y, 16, -vbH, vbH * 2);
+        const w = safeFinite(raw.width ?? raw.w, 140, 20, vbW * 2);
+        const h = safeFinite(raw.height ?? raw.h, 90, 20, vbH * 2);
+        const rx = safeFinite(raw.rx ?? raw.r, 12, 0, 40);
+        g.appendChild(
+          svgEl("rect", {
+            x: x.toFixed(1),
+            y: y.toFixed(1),
+            width: w.toFixed(1),
+            height: h.toFixed(1),
+            rx: rx.toFixed(1),
+            fill: c.soft,
+            stroke: c.stroke,
+            "stroke-opacity": "0.34",
+            "stroke-width": "1.1",
+            "stroke-dasharray": def.dashed ? "4 3" : "3 3",
+            class: "lui-visual-zone-rect",
+          }),
+        );
+        if (def.label) {
+          const maxChars = Math.max(8, Math.floor((w - 18) / 5.6));
+          g.appendChild(
+            svgEl(
+              "text",
+              {
+                x: (x + 10).toFixed(1),
+                y: (y + 16).toFixed(1),
+                class: "lui-visual-zone-label",
+                fill: c.strong,
+              },
+              truncateSvgText(def.label, maxChars),
+            ),
+          );
+        }
+      } else if (def.kind === "rect") {
+        const x = safeFinite(raw.x, 24, -vbW, vbW * 2);
+        const y = safeFinite(raw.y, 24, -vbH, vbH * 2);
+        const w = safeFinite(raw.width ?? raw.w, 96, 12, vbW * 2);
+        const h = safeFinite(raw.height ?? raw.h, 44, 12, vbH * 2);
+        const rx = safeFinite(raw.rx ?? raw.r, 10, 0, 32);
+        const useTintedFill = def.filled === true;
+        g.appendChild(
+          svgEl("rect", {
+            x: x.toFixed(1),
+            y: y.toFixed(1),
+            width: w.toFixed(1),
+            height: h.toFixed(1),
+            rx: rx.toFixed(1),
+            fill: useTintedFill ? c.soft : "var(--surface-card)",
+            stroke: c.stroke,
+            "stroke-opacity": useTintedFill ? "0.52" : "0.32",
+            "stroke-width": def.strokeWidth.toFixed(1),
+            "stroke-dasharray": def.dashed ? "4 3" : undefined,
+            class: "lui-visual-shape-rect",
+          }),
+        );
+        if (!useTintedFill && w >= 42 && h >= 22) {
+          g.appendChild(
+            svgEl("rect", {
+              x: (x + 6).toFixed(1),
+              y: (y + 7).toFixed(1),
+              width: "3",
+              height: Math.max(8, h - 14).toFixed(1),
+              rx: "1.5",
+              fill: c.stroke,
+            }),
+          );
+        }
+        if (def.label) {
+          const maxChars = Math.max(6, Math.floor((w - 18) / 6));
+          const cx = x + w / 2 + (!useTintedFill && w >= 42 ? 3 : 0);
+          g.appendChild(
+            svgEl(
+              "text",
+              {
+                x: cx.toFixed(1),
+                y: (y + (def.sublabel ? h / 2 - 2 : h / 2 + 3.8)).toFixed(1),
+                "text-anchor": "middle",
+                class: "lui-visual-node-label",
+              },
+              truncateSvgText(def.label, maxChars),
+            ),
+          );
+          if (def.sublabel && h >= 34) {
+            g.appendChild(
+              svgEl(
+                "text",
+                {
+                  x: cx.toFixed(1),
+                  y: (y + h / 2 + 11.5).toFixed(1),
+                  "text-anchor": "middle",
+                  class: "lui-visual-node-sub",
+                },
+                truncateSvgText(def.sublabel, maxChars + 2),
+              ),
+            );
+          }
+        }
+      } else if (def.kind === "circle") {
+        const cx = safeFinite(raw.cx ?? raw.x, vbW / 2, -vbW, vbW * 2);
+        const cy = safeFinite(raw.cy ?? raw.y, vbH / 2, -vbH, vbH * 2);
+        const r = safeFinite(raw.r ?? raw.radius, 24, 3, Math.max(vbW, vbH));
+        g.appendChild(
+          svgEl("circle", {
+            cx: cx.toFixed(1),
+            cy: cy.toFixed(1),
+            r: r.toFixed(1),
+            fill: def.filled === false ? "none" : c.soft,
+            stroke: c.stroke,
+            "stroke-width": def.strokeWidth.toFixed(1),
+            "stroke-dasharray": def.dashed ? "4 3" : undefined,
+            class: "lui-visual-shape-circle",
+          }),
+        );
+        if (def.label) {
+          if (r >= 19) {
+            const maxChars = Math.max(5, Math.floor((r * 1.7) / 5.8));
+            g.appendChild(
+              svgEl(
+                "text",
+                {
+                  x: cx.toFixed(1),
+                  y: (cy + (def.sublabel ? -1.5 : 3.5)).toFixed(1),
+                  "text-anchor": "middle",
+                  class: "lui-visual-node-label",
+                },
+                truncateSvgText(def.label, maxChars),
+              ),
+            );
+            if (def.sublabel && r >= 24) {
+              g.appendChild(
+                svgEl(
+                  "text",
+                  {
+                    x: cx.toFixed(1),
+                    y: (cy + 10.5).toFixed(1),
+                    "text-anchor": "middle",
+                    class: "lui-visual-node-sub",
+                  },
+                  truncateSvgText(def.sublabel, maxChars + 2),
+                ),
+              );
+            }
+          } else {
+            g.appendChild(
+              svgEl(
+                "text",
+                {
+                  x: cx.toFixed(1),
+                  y: (cy + r + 13).toFixed(1),
+                  "text-anchor": "middle",
+                  class: "lui-visual-node-sub",
+                },
+                truncateSvgText(def.label, 18),
+              ),
+            );
+          }
+        }
+      } else if (def.kind === "ellipse") {
+        const cx = safeFinite(raw.cx ?? raw.x, vbW / 2, -vbW, vbW * 2);
+        const cy = safeFinite(raw.cy ?? raw.y, vbH / 2, -vbH, vbH * 2);
+        const rx = safeFinite(raw.rx, 42, 4, vbW);
+        const ry = safeFinite(raw.ry, 24, 4, vbH);
+        g.appendChild(
+          svgEl("ellipse", {
+            cx: cx.toFixed(1),
+            cy: cy.toFixed(1),
+            rx: rx.toFixed(1),
+            ry: ry.toFixed(1),
+            fill: def.filled === false ? "none" : c.soft,
+            stroke: c.stroke,
+            "stroke-width": def.strokeWidth.toFixed(1),
+            "stroke-dasharray": def.dashed ? "4 3" : undefined,
+            class: "lui-visual-shape-ellipse",
+          }),
+        );
+        if (def.label) {
+          const maxChars = Math.max(6, Math.floor((rx * 1.7) / 5.8));
+          const inside = ry >= 16;
+          g.appendChild(
+            svgEl(
+              "text",
+              {
+                x: cx.toFixed(1),
+                y: (inside ? cy + (def.sublabel ? -1.5 : 3.5) : cy + ry + 13).toFixed(1),
+                "text-anchor": "middle",
+                class: inside ? "lui-visual-node-label" : "lui-visual-node-sub",
+              },
+              truncateSvgText(def.label, maxChars),
+            ),
+          );
+          if (inside && def.sublabel && ry >= 22) {
+            g.appendChild(
+              svgEl(
+                "text",
+                {
+                  x: cx.toFixed(1),
+                  y: (cy + 10.5).toFixed(1),
+                  "text-anchor": "middle",
+                  class: "lui-visual-node-sub",
+                },
+                truncateSvgText(def.sublabel, maxChars + 2),
+              ),
+            );
+          }
+        }
+      } else if (def.kind === "line" || def.kind === "arrow") {
+        const fromPt = parseVisualPoint(raw.from, vbW, vbH);
+        const toPt = parseVisualPoint(raw.to, vbW, vbH);
+        const x1 = safeFinite(raw.x1 ?? fromPt?.x, 30, -vbW, vbW * 2);
+        const y1 = safeFinite(raw.y1 ?? fromPt?.y, vbH / 2, -vbH, vbH * 2);
+        const x2 = safeFinite(raw.x2 ?? toPt?.x, vbW - 30, -vbW, vbW * 2);
+        const y2 = safeFinite(raw.y2 ?? toPt?.y, vbH / 2, -vbH, vbH * 2);
+        const hasCtrl = Number.isFinite(Number(raw.cx)) && Number.isFinite(Number(raw.cy));
+        const curveOffset = Number.isFinite(Number(raw.curve)) ? safeFinite(raw.curve, 0, -240, 240) : 0;
+
+        let d;
+        let mx = (x1 + x2) / 2;
+        let my = (y1 + y2) / 2;
+
+        if (hasCtrl || curveOffset !== 0) {
+          let ctrlX;
+          let ctrlY;
+          if (hasCtrl) {
+            ctrlX = safeFinite(raw.cx, mx, -vbW, vbW * 2);
+            ctrlY = safeFinite(raw.cy, my, -vbH, vbH * 2);
+          } else {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const dist = Math.hypot(dx, dy) || 1;
+            ctrlX = mx + (-dy / dist) * curveOffset;
+            ctrlY = my + (dx / dist) * curveOffset;
+          }
+          d = `M${x1.toFixed(1)},${y1.toFixed(1)} Q${ctrlX.toFixed(1)},${ctrlY.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`;
+          mx = 0.25 * x1 + 0.5 * ctrlX + 0.25 * x2;
+          my = 0.25 * y1 + 0.5 * ctrlY + 0.25 * y2;
+        } else {
+          d = `M${x1.toFixed(1)},${y1.toFixed(1)} L${x2.toFixed(1)},${y2.toFixed(1)}`;
+        }
+
+        if (def.interactive) {
+          g.appendChild(
+            svgEl("path", {
+              d,
+              fill: "none",
+              stroke: "transparent",
+              "stroke-width": "12",
+            }),
+          );
+        }
+        const strokeAttrs = {
+          d,
+          fill: "none",
+          stroke: c.stroke,
+          "stroke-width": def.strokeWidth.toFixed(1),
+          "stroke-linecap": "round",
+          "stroke-dasharray": def.dashed ? "4 3" : undefined,
+          class: def.kind === "arrow" ? "lui-visual-arrow" : "lui-visual-line",
+        };
+        if (def.kind === "arrow") {
+          const mId = markerIdsByColor[c.key] || markerIdsByColor.muted;
+          strokeAttrs["marker-end"] = `url(#${mId})`;
+          if (raw.bidirectional === true) strokeAttrs["marker-start"] = `url(#${mId})`;
+        }
+        g.appendChild(svgEl("path", strokeAttrs));
+
+        if (def.label) {
+          const pill = buildEdgeLabelPill(mx, my, def.label, 20);
+          if (pill) g.appendChild(pill);
+        }
+      } else if (def.kind === "polyline") {
+        const pts = Array.isArray(raw.points)
+          ? raw.points.map((p) => parseVisualPoint(p, vbW, vbH)).filter(Boolean)
+          : [];
+        if (pts.length < 2) continue;
+        const ptsAttr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+        const closed = raw.closed === true;
+        g.appendChild(
+          svgEl(closed ? "polygon" : "polyline", {
+            points: ptsAttr,
+            fill: closed && def.filled !== false ? c.soft : "none",
+            stroke: c.stroke,
+            "stroke-width": def.strokeWidth.toFixed(1),
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+            "stroke-dasharray": def.dashed ? "4 3" : undefined,
+            class: "lui-visual-polyline",
+          }),
+        );
+        if (def.label) {
+          const mid = pts[Math.floor(pts.length / 2)];
+          const pill = buildEdgeLabelPill(mid.x, mid.y - 10, def.label, 20);
+          if (pill) g.appendChild(pill);
+        }
+      } else if (def.kind === "curve") {
+        const pts = Array.isArray(raw.points)
+          ? raw.points.map((p) => parseVisualPoint(p, vbW, vbH)).filter(Boolean)
+          : [];
+        let d = "";
+        let labelPt = null;
+
+        if (pts.length >= 2) {
+          d = buildCatmullRomSvgPath(pts);
+          labelPt = pts[Math.floor(pts.length / 2)];
+        } else {
+          const fromPt = parseVisualPoint(raw.from, vbW, vbH);
+          const toPt = parseVisualPoint(raw.to, vbW, vbH);
+          const x1 = safeFinite(raw.x1 ?? fromPt?.x, NaN, -vbW, vbW * 2);
+          const y1 = safeFinite(raw.y1 ?? fromPt?.y, NaN, -vbH, vbH * 2);
+          const x2 = safeFinite(raw.x2 ?? toPt?.x, NaN, -vbW, vbW * 2);
+          const y2 = safeFinite(raw.y2 ?? toPt?.y, NaN, -vbH, vbH * 2);
+          if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) {
+            continue;
+          }
+          if (
+            Number.isFinite(Number(raw.cx1)) &&
+            Number.isFinite(Number(raw.cy1)) &&
+            Number.isFinite(Number(raw.cx2)) &&
+            Number.isFinite(Number(raw.cy2))
+          ) {
+            const cx1 = safeFinite(raw.cx1, x1, -vbW, vbW * 2);
+            const cy1 = safeFinite(raw.cy1, y1, -vbH, vbH * 2);
+            const cx2 = safeFinite(raw.cx2, x2, -vbW, vbW * 2);
+            const cy2 = safeFinite(raw.cy2, y2, -vbH, vbH * 2);
+            d = `M${x1.toFixed(1)},${y1.toFixed(1)} C${cx1.toFixed(1)},${cy1.toFixed(1)} ${cx2.toFixed(1)},${cy2.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`;
+            labelPt = {
+              x: 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2,
+              y: 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2,
+            };
+          } else {
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2;
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const dist = Math.hypot(dx, dy) || 1;
+            const bend = safeFinite(raw.curvature, 0.24, -1, 1) * Math.min(90, dist * 0.45);
+            const cx = Number.isFinite(Number(raw.cx)) ? safeFinite(raw.cx, mx, -vbW, vbW * 2) : mx + (-dy / dist) * bend;
+            const cy = Number.isFinite(Number(raw.cy)) ? safeFinite(raw.cy, my, -vbH, vbH * 2) : my + (dx / dist) * bend;
+            d = `M${x1.toFixed(1)},${y1.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`;
+            labelPt = {
+              x: 0.25 * x1 + 0.5 * cx + 0.25 * x2,
+              y: 0.25 * y1 + 0.5 * cy + 0.25 * y2,
+            };
+          }
+        }
+
+        if (!d) continue;
+        if (def.interactive) {
+          g.appendChild(svgEl("path", { d, fill: "none", stroke: "transparent", "stroke-width": "12" }));
+        }
+        const curveAttrs = {
+          d,
+          fill: def.filled === true ? c.soft : "none",
+          stroke: c.stroke,
+          "stroke-width": def.strokeWidth.toFixed(1),
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+          "stroke-dasharray": def.dashed ? "4 3" : undefined,
+          class: "lui-visual-curve",
+        };
+        if (raw.arrow === true) {
+          curveAttrs["marker-end"] = `url(#${markerIdsByColor[c.key] || markerIdsByColor.muted})`;
+        }
+        g.appendChild(svgEl("path", curveAttrs));
+        if (def.label && labelPt) {
+          const pill = buildEdgeLabelPill(labelPt.x, labelPt.y, def.label, 20);
+          if (pill) g.appendChild(pill);
+        }
+      } else if (def.kind === "text") {
+        const textBody = typeof raw.text === "string" && raw.text.trim() ? raw.text.trim() : def.label;
+        if (!textBody) continue;
+        const x = safeFinite(raw.x, vbW / 2, -vbW, vbW * 2);
+        const y = safeFinite(raw.y, vbH / 2, -vbH, vbH * 2);
+        const rawAlign = String(raw.align || raw.anchor || "middle").trim().toLowerCase();
+        const anchor = rawAlign === "left" || rawAlign === "start" ? "start" : rawAlign === "right" || rawAlign === "end" ? "end" : "middle";
+        const fontSize = safeFinite(raw.size ?? raw.fontSize, 11.5, 8.5, 22);
+        const hasExplicitColor = typeof raw.color === "string" && hasOwn(VISUAL_SEMANTIC_COLORS, raw.color.trim().toLowerCase());
+        g.appendChild(
+          svgEl(
+            "text",
+            {
+              x: x.toFixed(1),
+              y: y.toFixed(1),
+              "text-anchor": anchor,
+              "font-size": `${fontSize.toFixed(1)}px`,
+              fill: hasExplicitColor ? c.strong : "var(--text-primary)",
+              class: `lui-visual-text${raw.weight === "semibold" || raw.weight === "bold" ? " is-strong" : ""}`,
+            },
+            truncateSvgText(textBody, 48),
+          ),
+        );
+        if (def.sublabel) {
+          g.appendChild(
+            svgEl(
+              "text",
+              {
+                x: x.toFixed(1),
+                y: (y + fontSize + 2.5).toFixed(1),
+                "text-anchor": anchor,
+                class: "lui-visual-node-sub",
+              },
+              truncateSvgText(def.sublabel, 48),
+            ),
+          );
+        }
+      } else if (def.kind === "pin") {
+        const x = safeFinite(raw.x ?? raw.cx, vbW / 2, -vbW, vbW * 2);
+        const y = safeFinite(raw.y ?? raw.cy, vbH / 2, -vbH, vbH * 2);
+        g.appendChild(
+          svgEl("circle", {
+            cx: x.toFixed(1),
+            cy: y.toFixed(1),
+            r: "14.5",
+            fill: c.soft,
+            class: "lui-visual-pin-halo",
+          }),
+        );
+        g.appendChild(
+          svgEl("circle", {
+            cx: x.toFixed(1),
+            cy: y.toFixed(1),
+            r: "9.5",
+            fill: c.stroke,
+            class: "lui-visual-pin-dot",
+          }),
+        );
+        g.appendChild(
+          svgEl(
+            "text",
+            {
+              x: x.toFixed(1),
+              y: (y + 3.4).toFixed(1),
+              "text-anchor": "middle",
+              class: "lui-visual-pin-num",
+            },
+            def.pinNumber,
+          ),
+        );
+        if (raw.showLabel === true && def.label) {
+          const pill = buildEdgeLabelPill(x, y - 19, def.label, 18);
+          if (pill) g.appendChild(pill);
+        }
+      }
+
+      const ref = { def, g };
+      elementRefs.push(ref);
+
+      if (def.interactive) {
+        interactiveRefs.push(ref);
+
+        g.addEventListener("mouseenter", () => {
+          hoveredId = def.id;
+          updateVisualView();
+        });
+        g.addEventListener("mouseleave", () => {
+          if (hoveredId === def.id) {
+            hoveredId = null;
+            updateVisualView();
+          }
+        });
+        g.addEventListener("click", () => {
+          selectedId = selectedId === def.id ? null : def.id;
+          updateVisualView();
+        });
+        g.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            selectedId = selectedId === def.id ? null : def.id;
+            updateVisualView();
+          } else if (ev.key === "ArrowRight" || ev.key === "ArrowDown" || ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
+            ev.preventDefault();
+            const visibleInteractive = interactiveRefs.filter((r) => isElementLayerVisible(r.def));
+            if (visibleInteractive.length === 0) return;
+            const curVisIdx = visibleInteractive.findIndex((r) => r.def.id === def.id);
+            const delta = ev.key === "ArrowRight" || ev.key === "ArrowDown" ? 1 : -1;
+            const nextRef = visibleInteractive[(Math.max(0, curVisIdx) + delta + visibleInteractive.length) % visibleInteractive.length];
+            selectedId = nextRef.def.id;
+            updateVisualView();
+            nextRef.g.focus?.();
+          }
+        });
+      }
+
+      svg.appendChild(g);
+    }
+
+    // 3. Progressive stage stepper bar (if stages[] defined)
+    const stageBtnRefs = [];
+    let stageCaptionEl = null;
+    if (stages.length > 0) {
+      const stageWrap = el("div", "lui-visual-stages-wrap");
+      const stageRow = el("div", { className: "lui-visual-stages", role: "group", "aria-label": "Visual stages" });
+      stages.forEach((st, sIdx) => {
+        const btn = el(
+          "button",
+          {
+            type: "button",
+            className: `lui-visual-stage-btn${sIdx === activeStageIdx ? " is-active" : ""}`,
+            "aria-pressed": String(sIdx === activeStageIdx),
+            dataset: { stageIdx: String(sIdx) },
+            onClick: () => {
+              activeStageIdx = sIdx;
+              if (Array.isArray(st.showLayers)) {
+                visibleLayers.clear();
+                for (const lid of st.showLayers) visibleLayers.add(lid);
+              }
+              if (selectedId) {
+                const selDef = elementById.get(selectedId);
+                const hiddenByLayer = Boolean(selDef && !isElementLayerVisible(selDef));
+                const outsideStageHl =
+                  st.highlightIds.length > 0 && !st.highlightIds.includes(selectedId);
+                if (hiddenByLayer || outsideStageHl) {
+                  selectedId = null;
+                }
+              }
+              updateVisualView();
+            },
+          },
+          el("span", { className: "lui-visual-stage-num", text: String(sIdx + 1) }),
+          el("span", { text: st.label }),
+        );
+        stageBtnRefs.push(btn);
+        stageRow.appendChild(btn);
+      });
+      stageWrap.appendChild(stageRow);
+      stageCaptionEl = el("div", "lui-visual-stage-caption lui-hidden");
+      stageWrap.appendChild(stageCaptionEl);
+      bodyMount.appendChild(stageWrap);
+    }
+
+    // 4. Borderless editorial inspector below canvas
+    const inspectorEl = el("div", "lui-visual-inspector");
+    bodyMount.appendChild(inspectorEl);
+
+    function updateVisualView() {
+      const activeStage = activeStageIdx >= 0 ? stages[activeStageIdx] : null;
+      const stageHlSet =
+        activeStage && activeStage.highlightIds.length > 0 ? new Set(activeStage.highlightIds) : null;
+      const focusId = hoveredId || selectedId;
+
+      // Sync layer buttons
+      for (const [lid, btn] of layerBtnRefs.entries()) {
+        const on = visibleLayers.has(lid);
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-pressed", String(on));
+      }
+
+      // Sync stage buttons & caption
+      stageBtnRefs.forEach((btn, sIdx) => {
+        const isCur = sIdx === activeStageIdx;
+        btn.classList.toggle("is-active", isCur);
+        btn.setAttribute("aria-pressed", String(isCur));
+      });
+      if (stageCaptionEl) {
+        if (activeStage && activeStage.caption) {
+          stageCaptionEl.textContent = activeStage.caption;
+          stageCaptionEl.classList.remove("lui-hidden");
+        } else {
+          stageCaptionEl.textContent = "";
+          stageCaptionEl.classList.add("lui-hidden");
+        }
+      }
+
+      // Update SVG <g> classes/attributes IN PLACE (never rebuild SVG!)
+      for (const { def, g } of elementRefs) {
+        const isLayerVisible = isElementLayerVisible(def);
+        const isFocus = def.id === focusId;
+        const isSelected = def.id === selectedId;
+        const isStageHl = Boolean(stageHlSet && stageHlSet.has(def.id));
+        const isDimmed = isLayerVisible && (focusId ? !isFocus : Boolean(stageHlSet && !isStageHl));
+
+        const cls = [
+          "lui-visual-el",
+          `lui-visual-kind-${def.kind}`,
+          def.interactive ? "is-interactive" : "",
+          !isLayerVisible ? "is-layer-hidden" : "",
+          isFocus ? "is-active" : "",
+          isSelected ? "is-selected" : "",
+          isStageHl ? "is-stage-highlight" : "",
+          isDimmed ? "is-dimmed" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+
+        g.setAttribute("class", cls);
+        if (!isLayerVisible) {
+          g.setAttribute("aria-hidden", "true");
+          if (def.interactive) g.setAttribute("tabindex", "-1");
+        } else {
+          g.removeAttribute("aria-hidden");
+          if (def.interactive) {
+            g.setAttribute("tabindex", "0");
+            g.setAttribute("aria-pressed", String(isSelected));
+          }
+        }
+      }
+
+      // Update editorial inspector
+      clearNode(inspectorEl);
+      const inspected = focusId ? elementById.get(focusId) : null;
+      const inspectedVisible = Boolean(inspected && isElementLayerVisible(inspected));
+
+      if (!inspectedVisible) {
+        inspectorEl.appendChild(
+          el("div", {
+            className: "lui-diagram-inspector-empty",
+            text: interactiveRefs.length > 0
+              ? "Click or hover a highlighted element or pin to inspect details."
+              : "Visual overview.",
+          }),
+        );
+        return;
+      }
+
+      const displayTitle = inspected.label || (inspected.pinNumber ? `Point ${inspected.pinNumber}` : inspected.id);
+      const titleRowChildren = [
+        el("span", { className: "lui-var-dot", style: { background: inspected.colorToken.stroke } }),
+      ];
+      if (inspected.pinNumber) {
+        titleRowChildren.push(el("span", { className: "lui-visual-inspector-badge", text: `#${inspected.pinNumber}` }));
+      }
+      titleRowChildren.push(el("span", { text: displayTitle }));
+      if (inspected.sublabel) {
+        titleRowChildren.push(el("span", { className: "lui-diagram-inspector-sub", text: inspected.sublabel }));
+      }
+
+      const infoStack = el(
+        "div",
+        "lui-diagram-inspector-copy",
+        el("div", "lui-diagram-inspector-title", titleRowChildren),
+        inspected.detail ? el("div", { className: "lui-diagram-inspector-detail", text: inspected.detail }) : null,
+      );
+      inspectorEl.appendChild(infoStack);
+
+      const inspectorActions = [];
+      if (inspected.spotlight && typeof opts.onAnnotatePage === "function") {
+        inspectorActions.push(
+          createShowOnPageButton(inspected.spotlight, opts, {
+            className: "lui-ghost-btn lui-show-on-page-btn",
+          }),
+        );
+      }
+      if (typeof opts.onFollowUp === "function") {
+        inspectorActions.push(
+          el(
+            "button",
+            {
+              type: "button",
+              className: "lui-ghost-btn lui-diagram-ask-btn",
+              onClick: () =>
+                opts.onFollowUp(
+                  `Explain "${displayTitle}" in "${spec?.title || "this visual"}" in more detail.`,
+                ),
+            },
+            `Ask about ${truncateSvgText(displayTitle, 18)}`,
+            iconSvg("arrowUpRight", 12),
+          ),
+        );
+      }
+      if (inspectorActions.length > 0) {
+        inspectorEl.appendChild(el("div", "lui-inspector-actions", inspectorActions));
+      }
+    }
+
+    updateVisualView();
     return card;
   }
 
@@ -3777,6 +5056,11 @@
       case "diagram":
       case "flow":
         return renderDiagram(spec, opts);
+      case "visual":
+      case "illustration":
+      case "canvas":
+      case "scene":
+        return renderVisual(spec, opts);
       case "metrics":
         return renderMetrics(spec, opts);
       case "tabs":

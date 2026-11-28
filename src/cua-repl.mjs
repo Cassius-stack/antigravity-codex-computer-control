@@ -23,6 +23,65 @@ function normalizeReplElementTarget(raw) {
   return s;
 }
 
+function normalizeReplAnnotateEndpoint(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const out = { ...raw };
+  if (out.elementIndex !== undefined && out.element_index === undefined) {
+    out.element_index = normalizeReplElementTarget(out.elementIndex);
+    delete out.elementIndex;
+  } else if (out.element_index !== undefined) {
+    out.element_index = normalizeReplElementTarget(out.element_index);
+  }
+  return out;
+}
+
+function normalizeReplAnnotateSpec(raw = {}) {
+  if (!raw || typeof raw !== "object") return {};
+  const out = { ...raw };
+  if (out.elementIndex !== undefined && out.element_index === undefined) {
+    out.element_index = normalizeReplElementTarget(out.elementIndex);
+    delete out.elementIndex;
+  } else if (out.element_index !== undefined) {
+    out.element_index = normalizeReplElementTarget(out.element_index);
+  }
+  if (out.target && typeof out.target === "object" && !Array.isArray(out.target)) {
+    out.target = normalizeReplAnnotateEndpoint(out.target);
+  }
+  if (out.from !== undefined) out.from = normalizeReplAnnotateEndpoint(out.from);
+  if (out.to !== undefined) out.to = normalizeReplAnnotateEndpoint(out.to);
+  if (out.scrollIntoView !== undefined && out.scroll_into_view === undefined) {
+    out.scroll_into_view = Boolean(out.scrollIntoView);
+    delete out.scrollIntoView;
+  }
+  if (out.clearExisting !== undefined && out.clear_existing === undefined) {
+    out.clear_existing = Boolean(out.clearExisting);
+    delete out.clearExisting;
+  }
+  if (out.strokeWidth !== undefined && out.stroke_width === undefined) {
+    out.stroke_width = Number(out.strokeWidth);
+    delete out.strokeWidth;
+  }
+  if (out.startIndex !== undefined && out.start_index === undefined) {
+    out.start_index = Number(out.startIndex);
+    delete out.startIndex;
+  }
+  if (out.advanceOnClick !== undefined && out.advance_on_click === undefined) {
+    out.advance_on_click = Boolean(out.advanceOnClick);
+    delete out.advanceOnClick;
+  }
+  if (out.ttlMs !== undefined && out.ttl_ms === undefined) {
+    out.ttl_ms = Number(out.ttlMs);
+    delete out.ttlMs;
+  }
+  if (Array.isArray(out.items)) {
+    out.items = out.items.map((item) => normalizeReplAnnotateSpec(item));
+  }
+  if (Array.isArray(out.steps)) {
+    out.steps = out.steps.map((step) => normalizeReplAnnotateSpec(step));
+  }
+  return out;
+}
+
 function buildTabFunctionEvalExpr(fn, hasArg, arg) {
   const fnSource = fn.toString();
   if (!hasArg || arg === undefined) {
@@ -41,6 +100,7 @@ const CUA_REPL_QUICKSTART_TEXT = [
   "[cua_repl API quickstart]",
   "- macOS Desktop: const app = await cua.getApp('Safari'); await app.click(el); await app.typeText(el, 'hi'); await app.pressKey('cmd+l');",
   "- Browser Tabs: const tab = await cua.getTab() / createBrowserTab(browserId, url); await tab.getByRole('button', { name: 'Submit' }).click();",
+  "- Visual Coaching: await tab.annotate({ action: 'spotlight', element_index: 1, label: 'Start here' }); await tab.clearAnnotations();",
   "- Utilities: await tab.domSnapshot(); await nodeRepl.withSuspendedTimeout(fn); nodeRepl.cwd(); await cua.turnEnded();",
 ].join("\n");
 
@@ -848,9 +908,11 @@ export class CUAReplRuntime {
       },
 
       async getScreenshot(options = {}) {
+        const includeAnnotations = Boolean(options.includeAnnotations ?? options.include_annotations);
         const shot = await ctrl.getScreenshot({
           markOnly: true,
-          includeCursor: Boolean(options.includeCursor),
+          includeCursor: Boolean(options.includeCursor ?? options.include_cursor),
+          ...(includeAnnotations ? { includeAnnotations: true } : {}),
         });
         if (options.emit !== false) {
           self.activeCollector?.push({
@@ -863,9 +925,11 @@ export class CUAReplRuntime {
       },
 
       async getAXStateAndScreenshot(options = {}) {
+        const includeAnnotations = Boolean(options.includeAnnotations ?? options.include_annotations);
         const res = await ctrl.getAXStateAndScreenshot({
-          disableDiffing: Boolean(options.disableDiffing),
-          includeCursor: Boolean(options.includeCursor),
+          disableDiffing: Boolean(options.disableDiffing ?? options.disable_diff),
+          includeCursor: Boolean(options.includeCursor ?? options.include_cursor),
+          ...(includeAnnotations ? { includeAnnotations: true } : {}),
         });
         if (options.emit !== false) {
           self.emitText(res.stateText);
@@ -876,6 +940,36 @@ export class CUAReplRuntime {
           });
         }
         return { state: res.stateText, screenshot: res.screenshot.bytes };
+      },
+
+      annotate: async (spec = {}) => {
+        const normalized = normalizeReplAnnotateSpec(spec);
+        if (
+          normalized.action === "clear" &&
+          (!Array.isArray(normalized.items) || normalized.items.length === 0) &&
+          typeof ctrl.clearAnnotations === "function"
+        ) {
+          return ctrl.clearAnnotations(normalized.id != null ? { id: String(normalized.id) } : {});
+        }
+        if (typeof ctrl.annotate !== "function") {
+          throw new Error(`Tab '${ctrl.id}' does not support annotate()`);
+        }
+        return ctrl.annotate(normalized);
+      },
+      clearAnnotations: async (opts = {}) => {
+        const normOpts =
+          typeof opts === "string"
+            ? { id: opts }
+            : opts && typeof opts === "object"
+              ? opts
+              : {};
+        if (typeof ctrl.clearAnnotations === "function") {
+          return ctrl.clearAnnotations(normOpts);
+        }
+        if (typeof ctrl.annotate === "function") {
+          return ctrl.annotate({ action: "clear", ...normOpts });
+        }
+        throw new Error(`Tab '${ctrl.id}' does not support clearAnnotations()`);
       },
 
       click: (target, opts) => ctrl.click(target, opts),

@@ -8,11 +8,14 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   BUILD_AX_SNAPSHOT_EXPR,
+  buildAnnotatePageExpr,
   buildAppendUploadChunkExpr,
   buildBrowserCursorOverlayExpr,
+  buildClearAnnotationsExpr,
   buildCommitDataTransferUploadExpr,
   buildDomSnapshotExpr,
   buildGetActiveElementAnchorExpr,
+  buildGetAnnotationStateExpr,
   buildGetBrowserCursorStateExpr,
   buildInitUploadStagingExpr,
   buildLocatorPipelineExpr,
@@ -24,6 +27,7 @@ import {
   buildSecondaryActionExpr,
   buildSelectTextExpr,
   buildSetActiveTabIndicatorExpr,
+  buildSetAnnotationsTemporarilyHiddenExpr,
   buildSetBrowserCursorTemporarilyHiddenExpr,
   buildSetValueExpr,
   buildWaitPredicateExpr,
@@ -1806,6 +1810,8 @@ export class CDPTabController {
     format = "jpeg",
     quality = 68,
     includeCursor = false,
+    includeAnnotations = false,
+    include_annotations = undefined,
     maxDim = 1100,
     maxBytes = 120 * 1024,
     timeoutMs = 6000,
@@ -1818,8 +1824,10 @@ export class CDPTabController {
     const fmt = format === "png" ? "png" : "jpeg";
     const capTimeoutMs = Math.max(500, Math.min(15000, Number(timeoutMs) || 6000));
     const q = Math.max(25, Math.min(100, Number(quality) || 68));
+    const showAnnotations = Boolean(includeAnnotations || include_annotations);
     let didHideOverlay = false;
     let didPrepCursor = false;
+    let didHideAnnotations = false;
     let clip = null;
 
     if (!this.activeDialog) {
@@ -1832,6 +1840,16 @@ export class CDPTabController {
           buildPrepareBrowserCursorForScreenshotExpr(true, { awaitFrame: true }),
         ).catch(() => null);
         didPrepCursor = Boolean(prepRes?.didPrep);
+      }
+
+      if (!showAnnotations) {
+        const hideAnnRes = await this.evaluate(buildSetAnnotationsTemporarilyHiddenExpr(true)).catch(() => null);
+        didHideAnnotations = Boolean(hideAnnRes?.wasPresent);
+      } else {
+        await this.ensureCompositorAwake();
+        await this.evaluate(
+          `(() => { const h = document.getElementById("__ag-annotation-host"); const r = h?.shadowRoot?.querySelector?.(".ag-ann-root"); if (r) r.classList.add("ag-ann-settled"); if (h) { h.style.display = ""; void h.offsetWidth; } return true; })()`,
+        ).catch(() => null);
       }
 
       if (!fullResolution && Number(maxDim) > 0) {
@@ -1920,6 +1938,9 @@ export class CDPTabController {
       } else if (didPrepCursor) {
         await this.evaluate(buildPrepareBrowserCursorForScreenshotExpr(false)).catch(() => {});
       }
+      if (didHideAnnotations) {
+        await this.evaluate(buildSetAnnotationsTemporarilyHiddenExpr(false)).catch(() => {});
+      }
     }
 
     if (shot?.data) {
@@ -1929,6 +1950,7 @@ export class CDPTabController {
         base64: shot.data,
         bytes: new Uint8Array(bytes),
         cursorComposited: Boolean(includeCursor),
+        annotationsComposited: showAnnotations,
       };
     }
 
@@ -1963,6 +1985,7 @@ export class CDPTabController {
             base64: rawB64,
             bytes: new Uint8Array(bytes),
             cursorComposited: false,
+            annotationsComposited: showAnnotations,
             mechanism: "captureVisibleTab_fallback",
           };
         }
@@ -1990,6 +2013,7 @@ export class CDPTabController {
     const shot = await this.getScreenshot({
       markOnly: false,
       includeCursor: Boolean(options.includeCursor),
+      includeAnnotations: Boolean(options.includeAnnotations ?? options.include_annotations),
       allowDegrade: Boolean(options.allowDegrade),
     });
     return {
@@ -1998,6 +2022,122 @@ export class CDPTabController {
       screenshot: shot,
       ...(ax.cursor ? { cursor: ax.cursor } : {}),
       meta: ax.meta,
+    };
+  }
+
+  async _resolveOopifTargetField(rawTarget) {
+    if (rawTarget == null) return rawTarget;
+    if (typeof rawTarget === "string") {
+      if (parseFrameTargetRef(rawTarget)) {
+        const prep = await this._prepareTarget(rawTarget);
+        if (prep?.rect) {
+          return { region: { x: prep.rect.x, y: prep.rect.y, width: prep.rect.width, height: prep.rect.height, normalized: false } };
+        }
+        return { x: prep.x, y: prep.y, normalized: false };
+      }
+      return rawTarget;
+    }
+    if (typeof rawTarget === "object" && !Array.isArray(rawTarget)) {
+      const copy = { ...rawTarget };
+      const idxRef = copy.element_index ?? copy.elementIndex;
+      if (typeof idxRef === "string" && parseFrameTargetRef(idxRef)) {
+        const prep = await this._prepareTarget(idxRef);
+        delete copy.element_index;
+        delete copy.elementIndex;
+        if (prep?.rect) {
+          copy.region = { x: prep.rect.x, y: prep.rect.y, width: prep.rect.width, height: prep.rect.height, normalized: false };
+        } else {
+          copy.x = prep.x;
+          copy.y = prep.y;
+          copy.normalized = false;
+        }
+      }
+      if (typeof copy.target === "string" && parseFrameTargetRef(copy.target)) {
+        const resolved = await this._resolveOopifTargetField(copy.target);
+        delete copy.target;
+        Object.assign(copy, resolved);
+      } else if (copy.target && typeof copy.target === "object") {
+        copy.target = await this._resolveOopifTargetField(copy.target);
+      }
+      if (copy.from !== undefined && copy.from !== null) {
+        copy.from = await this._resolveOopifTargetField(copy.from);
+      }
+      if (copy.to !== undefined && copy.to !== null) {
+        copy.to = await this._resolveOopifTargetField(copy.to);
+      }
+      if (copy.arrow && typeof copy.arrow === "object" && copy.arrow.from !== undefined) {
+        copy.arrow = { ...copy.arrow, from: await this._resolveOopifTargetField(copy.arrow.from) };
+      }
+      return copy;
+    }
+    return rawTarget;
+  }
+
+  async _resolveOopifTargetsInAnnotationSpec(spec = {}) {
+    if (!spec || typeof spec !== "object") return {};
+    const resolved = await this._resolveOopifTargetField(spec);
+    if (Array.isArray(resolved.items)) {
+      const nextItems = [];
+      for (const it of resolved.items) {
+        nextItems.push(await this._resolveOopifTargetField(it));
+      }
+      resolved.items = nextItems;
+    }
+    if (Array.isArray(resolved.steps)) {
+      const nextSteps = [];
+      for (const st of resolved.steps) {
+        nextSteps.push(await this._resolveOopifTargetField(st));
+      }
+      resolved.steps = nextSteps;
+    }
+    return resolved;
+  }
+
+  /**
+   * Render non-blocking visual coaching annotations (spotlight, curved Bezier arrow, box, organic circle,
+   * underline, freehand Catmull-Rom path, callout pin, or multi-step tour) inside the tab's ShadowRoot overlay.
+   */
+  async annotate(spec = {}) {
+    if (this._unsafeNavigationError) {
+      throw new Error(this._unsafeNavigationError);
+    }
+    const normalizedSpec = spec && typeof spec === "object" ? spec : {};
+    const act = String(normalizedSpec.action || normalizedSpec.kind || normalizedSpec.type || "").trim().toLowerCase();
+    if (act === "clear") {
+      return this.clearAnnotations({ id: normalizedSpec.id });
+    }
+    const resolvedSpec = await this._resolveOopifTargetsInAnnotationSpec(normalizedSpec);
+    await this.ensureCompositorAwake();
+    const res = await this.evaluate(buildAnnotatePageExpr(resolvedSpec));
+    return {
+      ...(res && typeof res === "object" ? res : { ok: false, count: 0, ids: [], activeTour: null, warnings: [] }),
+      tabId: this.canonicalId,
+    };
+  }
+
+  async clearAnnotations(opts = {}) {
+    const res = await this.evaluate(buildClearAnnotationsExpr(opts)).catch(() => ({
+      ok: true,
+      count: 0,
+      ids: [],
+      activeTour: null,
+    }));
+    return {
+      ...(res && typeof res === "object" ? res : { ok: true, count: 0, ids: [], activeTour: null }),
+      tabId: this.canonicalId,
+    };
+  }
+
+  async getAnnotationState() {
+    const res = await this.evaluate(buildGetAnnotationStateExpr()).catch(() => ({
+      present: false,
+      count: 0,
+      ids: [],
+      activeTour: null,
+    }));
+    return {
+      ...(res && typeof res === "object" ? res : { present: false, count: 0, ids: [], activeTour: null }),
+      tabId: this.canonicalId,
     };
   }
 
@@ -4380,7 +4520,12 @@ export class BrowserFallbackTabController {
     };
   }
 
-  async getScreenshot({ markOnly = true, includeCursor = false } = {}) {
+  async getScreenshot({
+    markOnly = true,
+    includeCursor = false,
+    includeAnnotations = false,
+    include_annotations = undefined,
+  } = {}) {
     if (markOnly) {
       this.diffTracker.markScreenshotOnly(`tab:${this.id}`);
     }
@@ -4390,8 +4535,10 @@ export class BrowserFallbackTabController {
         `Background tab screenshots on AppleEvents tab ${this.id} require macBridge window capture or a CDP tab (open_browser_tab).`,
       );
     }
+    const showAnnotations = Boolean(includeAnnotations || include_annotations);
     let didHideOverlay = false;
     let didPrepCursor = false;
+    let didHideAnnotations = false;
     if (!includeCursor) {
       const hideRes = await this.evaluate(buildSetBrowserCursorTemporarilyHiddenExpr(true)).catch(() => null);
       didHideOverlay = Boolean(hideRes?.wasPresent);
@@ -4400,6 +4547,10 @@ export class BrowserFallbackTabController {
         buildPrepareBrowserCursorForScreenshotExpr(true, { awaitFrame: false }),
       ).catch(() => null);
       didPrepCursor = Boolean(prepRes?.didPrep);
+    }
+    if (!showAnnotations) {
+      const hideAnnRes = await this.evaluate(buildSetAnnotationsTemporarilyHiddenExpr(true)).catch(() => null);
+      didHideAnnotations = Boolean(hideAnnRes?.wasPresent);
     }
     try {
       const wins = await macBridge.listWindows({ app: this.bundleId || this.appName, includeMinimized: true });
@@ -4423,12 +4574,16 @@ export class BrowserFallbackTabController {
         base64,
         bytes: new Uint8Array(bytes),
         cursorComposited: Boolean(includeCursor),
+        annotationsComposited: showAnnotations,
       };
     } finally {
       if (didHideOverlay) {
         await this.evaluate(buildSetBrowserCursorTemporarilyHiddenExpr(false)).catch(() => {});
       } else if (didPrepCursor) {
         await this.evaluate(buildPrepareBrowserCursorForScreenshotExpr(false)).catch(() => {});
+      }
+      if (didHideAnnotations) {
+        await this.evaluate(buildSetAnnotationsTemporarilyHiddenExpr(false)).catch(() => {});
       }
     }
   }
@@ -4438,6 +4593,7 @@ export class BrowserFallbackTabController {
     const shot = await this.getScreenshot({
       markOnly: false,
       includeCursor: Boolean(options.includeCursor),
+      includeAnnotations: Boolean(options.includeAnnotations ?? options.include_annotations),
     });
     return {
       stateText: ax.stateText,
@@ -4445,6 +4601,48 @@ export class BrowserFallbackTabController {
       screenshot: shot,
       ...(ax.cursor ? { cursor: ax.cursor } : {}),
       meta: ax.meta,
+    };
+  }
+
+  async annotate(spec = {}) {
+    if (this._unsafeNavigationError) {
+      throw new Error(this._unsafeNavigationError);
+    }
+    const normalizedSpec = spec && typeof spec === "object" ? spec : {};
+    const act = String(normalizedSpec.action || normalizedSpec.kind || normalizedSpec.type || "").trim().toLowerCase();
+    if (act === "clear") {
+      return this.clearAnnotations({ id: normalizedSpec.id });
+    }
+    const res = await this.evaluate(buildAnnotatePageExpr(normalizedSpec));
+    return {
+      ...(res && typeof res === "object" ? res : { ok: false, count: 0, ids: [], activeTour: null, warnings: [] }),
+      tabId: this.id,
+    };
+  }
+
+  async clearAnnotations(opts = {}) {
+    const res = await this.evaluate(buildClearAnnotationsExpr(opts)).catch(() => ({
+      ok: true,
+      count: 0,
+      ids: [],
+      activeTour: null,
+    }));
+    return {
+      ...(res && typeof res === "object" ? res : { ok: true, count: 0, ids: [], activeTour: null }),
+      tabId: this.id,
+    };
+  }
+
+  async getAnnotationState() {
+    const res = await this.evaluate(buildGetAnnotationStateExpr()).catch(() => ({
+      present: false,
+      count: 0,
+      ids: [],
+      activeTour: null,
+    }));
+    return {
+      ...(res && typeof res === "object" ? res : { present: false, count: 0, ids: [], activeTour: null }),
+      tabId: this.id,
     };
   }
 
@@ -6518,6 +6716,16 @@ export class BrowserManager {
       ),
     );
     return { ok: true };
+  }
+
+  async annotateTab(tabRef, spec = {}, opts = {}) {
+    const tab = await this.getTab(tabRef, opts);
+    return tab.annotate(spec);
+  }
+
+  async clearTabAnnotations(tabRef, opts = {}) {
+    const tab = await this.getTab(tabRef, opts);
+    return tab.clearAnnotations(opts);
   }
 
   closeAll() {

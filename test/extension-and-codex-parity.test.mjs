@@ -69,9 +69,12 @@ function launchNativeHostWithRealExtension({
   sockDir,
   brand = "brave",
   initialTabs = [],
+  initialTabGroups = [],
   initialLocalStorage = {},
+  initialSessionStorage = {},
   onDebuggerCommand = null,
   onDebuggerAttach = null,
+  onExecuteScript = null,
   extraHostEnv = {},
 }) {
   const hostScript = path.join(PROJECT_ROOT, "bin", "antigravity-native-host.mjs");
@@ -111,10 +114,21 @@ function launchNativeHostWithRealExtension({
   const historyItems = [
     { id: "h-1", title: "Release Notes", url: "https://antigravity.example.test/releases", lastVisitTime: Date.now() },
   ];
-  const sessionStorageMap = {};
+  const sessionStorageMap = { ...initialSessionStorage };
   const localStorageMap = { ...initialLocalStorage };
   const createdAlarms = new Map();
   let sidePanelBehavior = null;
+
+  for (const g of initialTabGroups) {
+    tabGroups.set(g.id, {
+      id: g.id,
+      windowId: g.windowId ?? 1,
+      title: g.title ?? "",
+      color: g.color ?? "green",
+      collapsed: Boolean(g.collapsed),
+    });
+    if (g.id >= nextGroupId) nextGroupId = g.id + 1;
+  }
 
   for (const t of initialTabs) {
     tabs.set(t.id, {
@@ -202,6 +216,7 @@ function launchNativeHostWithRealExtension({
 
   const tabsOnCreated = makeEvent();
   const tabsOnReplaced = makeEvent();
+  const tabGroupsOnRemoved = makeEvent();
   const sidePanelOptionsByTab = new Map();
   const sidePanelOpenCalls = [];
   const tabMessagesSent = [];
@@ -290,6 +305,10 @@ function launchNativeHostWithRealExtension({
         });
         const t = tabs.get(target?.tabId);
         if (!t) throw new Error(`No tab ${target?.tabId}`);
+        if (typeof onExecuteScript === "function") {
+          const custom = await onExecuteScript({ target, func, files, args, world, tab: t });
+          if (custom !== undefined) return custom;
+        }
         return [
           {
             result: {
@@ -330,6 +349,7 @@ function launchNativeHostWithRealExtension({
         if (props.collapsed !== undefined) g.collapsed = props.collapsed;
         return { ...g };
       },
+      onRemoved: tabGroupsOnRemoved,
     },
     tabs: {
       query: async (q = {}) => {
@@ -377,9 +397,18 @@ function launchNativeHostWithRealExtension({
         for (const id of list) {
           const existed = tabs.get(id);
           if (existed) {
+            const oldGroupId = existed.groupId;
             tabs.delete(id);
             attachedTargets.delete(`tab:${id}`);
             tabsOnRemoved.emit(id, { windowId: existed.windowId, isWindowClosing: false });
+            if (oldGroupId >= 0 && tabGroups.has(oldGroupId)) {
+              const remaining = [...tabs.values()].some((x) => x.groupId === oldGroupId);
+              if (!remaining) {
+                const removedGroup = tabGroups.get(oldGroupId);
+                tabGroups.delete(oldGroupId);
+                tabGroupsOnRemoved.emit({ ...removedGroup });
+              }
+            }
           }
         }
       },
@@ -398,15 +427,30 @@ function launchNativeHostWithRealExtension({
         }
         for (const id of list) {
           const t = tabs.get(id);
-          if (t) t.groupId = gid;
+          if (t) {
+            if (t.pinned) throw new Error("Cannot group pinned tab");
+            t.groupId = gid;
+          }
         }
         return gid;
       },
       ungroup: async (tabIds) => {
         const list = Array.isArray(tabIds) ? tabIds : [tabIds];
+        const affectedGroups = new Set();
         for (const id of list) {
           const t = tabs.get(id);
-          if (t) t.groupId = -1;
+          if (t) {
+            if (t.groupId >= 0) affectedGroups.add(t.groupId);
+            t.groupId = -1;
+            tabsOnUpdated.emit(id, { groupId: -1 }, { ...t });
+          }
+        }
+        for (const gid of affectedGroups) {
+          if (tabGroups.has(gid) && ![...tabs.values()].some((x) => x.groupId === gid)) {
+            const removedGroup = tabGroups.get(gid);
+            tabGroups.delete(gid);
+            tabGroupsOnRemoved.emit({ ...removedGroup });
+          }
         }
       },
       captureVisibleTab: async () =>
@@ -584,8 +628,10 @@ function launchNativeHostWithRealExtension({
     tabsOnUpdated,
     tabsOnRemoved,
     tabsOnActivated,
+    tabGroupsOnRemoved,
     runtimeOnInstalled,
     runtimeOnStartup,
+    getSessionStorage: () => JSON.parse(JSON.stringify(sessionStorageMap)),
     getLocalStorage: () => JSON.parse(JSON.stringify(localStorageMap)),
     chromeMock,
     getSidePanelBehavior: () => sidePanelBehavior,
@@ -2740,9 +2786,13 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
     assert.ok(recHost.shadowRoot.querySelector(".ag-recorder-edge"));
     assert.ok(recHost.shadowRoot.querySelector(".ag-recorder-sweep"));
     const recStyle = recHost.shadowRoot.querySelector("style").textContent;
-    assert.match(recStyle, /padding:\s*2\.5px/);
-    assert.match(recStyle, /mask-composite:\s*exclude/);
+    assert.match(recStyle, /#10b981/);
+    assert.match(recStyle, /#34d399/);
+    assert.match(recStyle, /mask-composite:\s*add/);
+    assert.match(recStyle, /-webkit-mask-composite:\s*source-over/);
+    assert.match(recStyle, /filter:\s*blur\(28px\)/);
     assert.match(recStyle, /prefers-reduced-motion:\s*reduce/);
+    assert.doesNotMatch(recStyle, /padding:\s*2\.5px|mask-composite:\s*exclude|border:\s*2px\s+solid|#38bdf8|#6366f1/i, "Recorder shimmer must use velvety emerald diffusive optics with zero hard lines");
     assert.equal(
       recHost.shadowRoot.children
         .filter((c) => c.tagName !== "STYLE")
@@ -9775,6 +9825,843 @@ test("v7 Liquid UI 2.0 & Side Panel Lifecycle: !isStreaming-Only JSON Repair, gu
   assert.match(spJs, /error-bubble-actionable[\s\S]*?error-retry-btn/, "loadChromeSessionIntoView must render actionable Retry recovery UI");
   assert.match(selPopupJs, /inlineThreadSessionId/, "selection-popup.js must track per-tab inlineThreadSessionId");
   assert.match(selPopupJs, /Run in Side Panel/, "selection-popup.js must expose Run in Side Panel escalation");
+});
+
+test("v8 Orderly Green Workspace Tab-Group Lifecycle, Direct sidepanel:annotateTab RPC (Site Access Block) & AUTO_SAFE_COMPUTER_USE_TOOLS", async (t) => {
+  // 1. Native Host AUTO_SAFE_COMPUTER_USE_TOOLS & AUTO_SAFE_BATCH_STEP_KINDS allowlist + 18-tool system prompt
+  const hostSrc = fs.readFileSync(path.join(PROJECT_ROOT, "bin", "antigravity-native-host.mjs"), "utf8");
+  const autoSafeToolsMatch = /const\s+AUTO_SAFE_COMPUTER_USE_TOOLS\s*=\s*new\s+Set\(\[([\s\S]*?)\]\)/.exec(hostSrc);
+  assert.ok(autoSafeToolsMatch, "Expected AUTO_SAFE_COMPUTER_USE_TOOLS set in antigravity-native-host.mjs");
+  assert.match(autoSafeToolsMatch[1], /"browser_annotate"/, "browser_annotate must be in AUTO_SAFE_COMPUTER_USE_TOOLS");
+
+  const autoSafeBatchMatch = /const\s+AUTO_SAFE_BATCH_STEP_KINDS\s*=\s*new\s+Set\(\[([\s\S]*?)\]\)/.exec(hostSrc);
+  assert.ok(autoSafeBatchMatch, "Expected AUTO_SAFE_BATCH_STEP_KINDS set in antigravity-native-host.mjs");
+  assert.match(autoSafeBatchMatch[1], /"browser_annotate"/, "browser_annotate must be in AUTO_SAFE_BATCH_STEP_KINDS");
+  assert.match(hostSrc, /18 tools:[\s\S]*browser_annotate/, "DEFAULT_CHROME_SYSTEM_PROMPT must document 18 tools including browser_annotate");
+
+  // 2. Boot Real Extension + Real Native Host with custom user group, pinned tab, regular tabs & blocked bank tab
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-v8-workspace-"));
+  const sockDir = path.join(tmpDir, "socks");
+  fs.mkdirSync(sockDir, { recursive: true });
+  const chromeSessionsFile = path.join(tmpDir, "chrome-sessions.json");
+
+  // Strict Trusted-Types page VM used when background.js runs runPageAnnotationEngineInTab / clearPageAnnotationsInTab
+  const pageByTab = new Map();
+  const getOrCreateStrictPageVm = (tabId) => {
+    if (pageByTab.has(tabId)) return pageByTab.get(tabId);
+    const byId = new Map();
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const sentPageMsgs = [];
+    let svgCount = 0;
+    const makeEl = (tag, ns = null) => {
+      const attrs = new Map();
+      const cls = new Set();
+      const listeners = new Map();
+      let txt = "";
+      const node = {
+        nodeType: 1,
+        namespaceURI: ns,
+        tagName: String(tag).toUpperCase(),
+        id: "",
+        parentElement: null,
+        parentNode: null,
+        children: [],
+        childNodes: [],
+        shadowRoot: null,
+        isConnected: true,
+        style: { cssText: "", display: "", opacity: "", transform: "", left: "", top: "", width: "", height: "" },
+        _rect: { left: 120, top: 100, width: 180, height: 42, right: 300, bottom: 142 },
+        classList: {
+          add: (...c) => c.forEach((k) => cls.add(k)),
+          remove: (...c) => c.forEach((k) => cls.delete(k)),
+          toggle: (k, f) => {
+            const on = f === undefined ? !cls.has(k) : Boolean(f);
+            if (on) cls.add(k);
+            else cls.delete(k);
+            return on;
+          },
+          contains: (k) => cls.has(k),
+        },
+        set className(v) {
+          cls.clear();
+          String(v || "").split(/\s+/).filter(Boolean).forEach((k) => cls.add(k));
+        },
+        get className() {
+          return [...cls].join(" ");
+        },
+        set textContent(v) {
+          txt = String(v ?? "");
+          if (txt === "") {
+            node.children = [];
+            node.childNodes = [];
+          }
+        },
+        get textContent() {
+          if (txt) return txt;
+          return node.children.map((c) => c.textContent || "").join("");
+        },
+        set innerHTML(_v) {
+          throw new Error("Trusted Types CSP violation: innerHTML forbidden");
+        },
+        set outerHTML(_v) {
+          throw new Error("Trusted Types CSP violation: outerHTML forbidden");
+        },
+        insertAdjacentHTML() {
+          throw new Error("Trusted Types CSP violation: insertAdjacentHTML forbidden");
+        },
+        setAttribute(k, v) {
+          const s = String(v);
+          attrs.set(k, s);
+          if (k === "id") {
+            node.id = s;
+            byId.set(s, node);
+          } else if (k === "class") {
+            node.className = s;
+          }
+        },
+        getAttribute: (k) => attrs.get(k) ?? null,
+        hasAttribute: (k) => attrs.has(k),
+        removeAttribute: (k) => attrs.delete(k),
+        appendChild(ch) {
+          if (ch && typeof ch === "object") {
+            ch.parentElement = node;
+            ch.parentNode = node;
+            ch.isConnected = true;
+            node.children.push(ch);
+            node.childNodes.push(ch);
+            if (ch.id) byId.set(ch.id, ch);
+          }
+          return ch;
+        },
+        replaceChildren(...items) {
+          node.children = [];
+          node.childNodes = [];
+          for (const it of items) node.appendChild(it);
+        },
+        remove() {
+          node.isConnected = false;
+          if (node.id && byId.get(node.id) === node) byId.delete(node.id);
+          if (node.parentElement) {
+            node.parentElement.children = node.parentElement.children.filter((c) => c !== node);
+            node.parentElement.childNodes = node.parentElement.childNodes.filter((c) => c !== node);
+          }
+        },
+        attachShadow() {
+          const sr = makeEl("shadow-root");
+          sr.nodeType = 11;
+          node.shadowRoot = sr;
+          return sr;
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) {
+          listeners.get(type)?.delete(fn);
+        },
+        dispatchEvent(ev) {
+          for (const fn of [...(listeners.get(ev.type) || [])]) fn(ev);
+          return true;
+        },
+        click() {
+          node.dispatchEvent({ type: "click", target: node, preventDefault() {}, stopPropagation() {} });
+        },
+        getBoundingClientRect: () => ({ ...node._rect }),
+        scrollIntoView() {},
+        closest(sel) {
+          let cur = node;
+          while (cur) {
+            if (cur.matches?.(sel)) return cur;
+            cur = cur.parentElement;
+          }
+          return null;
+        },
+        matches(sel) {
+          for (const part of String(sel).split(",").map((s) => s.trim())) {
+            if (!part) continue;
+            if (part.startsWith("#") && node.id === part.slice(1)) return true;
+            if (part.startsWith(".") && cls.has(part.slice(1))) return true;
+            const attrM = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(part);
+            if (attrM) {
+              if (attrM[2] === undefined ? attrs.has(attrM[1]) : attrs.get(attrM[1]) === attrM[2]) return true;
+            }
+            if (node.tagName.toLowerCase() === part.toLowerCase()) return true;
+          }
+          return false;
+        },
+        querySelector(sel) {
+          return node.querySelectorAll(sel)[0] || null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = (root) => {
+            for (const c of root.children || []) {
+              if (c.matches?.(sel)) out.push(c);
+              walk(c);
+            }
+          };
+          walk(node);
+          return out;
+        },
+      };
+      return node;
+    };
+    const root = makeEl("html");
+    const body = makeEl("body");
+    const ctaBtn = makeEl("button");
+    ctaBtn.setAttribute("id", "launch-cta");
+    ctaBtn.textContent = "Launch Canary";
+    body.appendChild(ctaBtn);
+    root.appendChild(body);
+    const doc = {
+      nodeType: 9,
+      documentElement: root,
+      body,
+      createElement: (t) => makeEl(t),
+      createElementNS: (ns, t) => {
+        if (ns === "http://www.w3.org/2000/svg") svgCount++;
+        return makeEl(t, ns);
+      },
+      getElementById: (id) => byId.get(id) ?? null,
+      querySelector: (s) => root.querySelector(s),
+      querySelectorAll: (s) => root.querySelectorAll(s),
+      addEventListener: (t, fn) => {
+        if (!docListeners.has(t)) docListeners.set(t, new Set());
+        docListeners.get(t).add(fn);
+      },
+      removeEventListener: (t, fn) => docListeners.get(t)?.delete(fn),
+      dispatchEvent: (ev) => {
+        for (const fn of [...(docListeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+    };
+    const ctx = vm.createContext({
+      window: null,
+      document: doc,
+      chrome: {
+        runtime: {
+          sendMessage(m) {
+            sentPageMsgs.push(m);
+            return Promise.resolve({ ok: true });
+          },
+        },
+      },
+      innerWidth: 1280,
+      innerHeight: 800,
+      scrollX: 0,
+      scrollY: 0,
+      performance: { now: () => 1000 },
+      getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
+      CustomEvent: class CustomEvent {
+        constructor(type, opts = {}) {
+          this.type = type;
+          this.detail = opts.detail;
+        }
+      },
+      MutationObserver: class MutationObserver {
+        observe() {}
+        disconnect() {}
+      },
+      addEventListener: (t, fn) => {
+        if (!winListeners.has(t)) winListeners.set(t, new Set());
+        winListeners.get(t).add(fn);
+      },
+      removeEventListener: (t, fn) => winListeners.get(t)?.delete(fn),
+      dispatchEvent: (ev) => {
+        for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+      requestAnimationFrame: (fn) => { fn(1016); return 1; },
+      cancelAnimationFrame: () => {},
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      CSS: { escape: (s) => s },
+      Node: { ELEMENT_NODE: 1 },
+    });
+    ctx.window = ctx;
+    doc.defaultView = ctx;
+    const entry = { ctx, byId, sentPageMsgs, getSvgCount: () => svgCount };
+    pageByTab.set(tabId, entry);
+    return entry;
+  };
+
+  const bridgeEnv = launchNativeHostWithRealExtension({
+    sockDir,
+    brand: "chrome",
+    extraHostEnv: {
+      AG_CHROME_SESSIONS_FILE: chromeSessionsFile,
+    },
+    initialTabGroups: [
+      { id: 901, windowId: 1, title: "User Research", color: "blue", collapsed: false },
+    ],
+    initialTabs: [
+      { id: 20, windowId: 1, active: true, title: "Docs Home", url: "https://docs.example.test/start" },
+      { id: 21, windowId: 1, active: false, pinned: true, title: "Pinned Mail", url: "https://mail.example.test/" },
+      { id: 22, windowId: 1, active: false, groupId: 901, title: "Custom Group Tab", url: "https://research.example.test/" },
+      { id: 23, windowId: 1, active: false, title: "Second User Tab", url: "https://docs.example.test/api" },
+      { id: 24, windowId: 1, active: false, title: "Bank Portal", url: "https://bank.example.test/vault" },
+    ],
+    onExecuteScript: async ({ target, func, args }) => {
+      const fnStr = typeof func === "function" ? func.toString() : "";
+      if (fnStr.includes("__ag-annotation-host")) {
+        const page = getOrCreateStrictPageVm(target.tabId);
+        const res = vm.runInContext(`(${fnStr})(...${JSON.stringify(args || [])})`, page.ctx);
+        return [{ result: res }];
+      }
+      return undefined;
+    },
+  });
+
+  t.after(async () => {
+    await bridgeEnv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const sockPath = await bridgeEnv.waitForSocket();
+  const mcpSock = new ExtensionSocketClient(sockPath);
+  await mcpSock.connect();
+  t.after(() => mcpSock.close());
+
+  const waitUntil = async (pred, timeoutMs = 2600) => {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (pred()) return;
+      await new Promise((r) => setTimeout(r, 35));
+    }
+    throw new Error("Timed out waiting for condition");
+  };
+
+  // 2a. Side Panel opens on regular tab #20 -> immediately creates ONE green "Antigravity" group!
+  const spEvents20 = [];
+  const spPort20 = bridgeEnv.connectSidePanelPort(20);
+  spPort20.onMessage((m) => spEvents20.push(m));
+  await waitUntil(() => bridgeEnv.tabs.get(20).groupId >= 0);
+  const wsGroupId = bridgeEnv.tabs.get(20).groupId;
+  const wsGroup = bridgeEnv.tabGroups.get(wsGroupId);
+  assert.equal(wsGroup.title, "Antigravity");
+  assert.equal(wsGroup.color, "green");
+
+  // 2b. Skips pinned tab #21 gracefully (never throws, never groups pinned tab)
+  const spPort21 = bridgeEnv.connectSidePanelPort(21);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(bridgeEnv.tabs.get(21).groupId, -1, "Pinned tab must never be grouped");
+  spPort21.disconnect();
+
+  // 2c. NEVER hijacks tab #22 already in user's custom "User Research" group (id=901)
+  const spPort22 = bridgeEnv.connectSidePanelPort(22);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(bridgeEnv.tabs.get(22).groupId, 901, "Custom user group tab must NEVER be hijacked into Antigravity group");
+  assert.equal(bridgeEnv.tabGroups.get(901).title, "User Research");
+  spPort22.disconnect();
+
+  // 2d. Agent createTab lands in the EXACT same green "Antigravity" group (zero duplicate groups);
+  //     also create an idle scratch tab alongside a marked deliverable tab to verify selective cleanup!
+  const createdDeliverable = await mcpSock.request("createTab", {
+    url: "https://docs.example.test/deliverable",
+    windowId: 1,
+  });
+  const agentTabId = createdDeliverable.tabId ?? createdDeliverable.tab?.id;
+  assert.ok(agentTabId, `Expected created tabId, got ${JSON.stringify(createdDeliverable)}`);
+  await mcpSock.request("markTab", { tabId: agentTabId, status: "deliverable" });
+
+  const createdScratch = await mcpSock.request("createTab", {
+    url: "https://docs.example.test/scratch",
+    windowId: 1,
+  });
+  const scratchTabId = createdScratch.tabId ?? createdScratch.tab?.id;
+  assert.ok(scratchTabId);
+  assert.equal(bridgeEnv.tabs.get(agentTabId).groupId, wsGroupId, "Agent deliverable tab must reuse window's ONE green Antigravity group");
+  assert.equal(bridgeEnv.tabs.get(scratchTabId).groupId, wsGroupId, "Agent scratch tab must reuse window's ONE green Antigravity group");
+  const agGroupsNow = [...bridgeEnv.tabGroups.values()].filter((g) => g.title === "Antigravity");
+  assert.equal(agGroupsNow.length, 1, "Must keep exactly ONE green Antigravity group per window");
+
+  // 2e. Close Side Panel while agent deliverable tab exists -> after >1050ms debounce, idle scratch tab closes safely,
+  //     group STAYS ALIVE for deliverable, and user anchor tab #20 stays 100% open!
+  spPort20.disconnect();
+  await new Promise((r) => setTimeout(r, 1150));
+  assert.equal(bridgeEnv.tabs.has(scratchTabId), false, "Idle agent scratch tab must close safely on Side Panel close");
+  assert.ok(bridgeEnv.tabGroups.has(wsGroupId), "Group must stay alive while agent deliverable tab exists");
+  assert.ok(bridgeEnv.tabs.has(agentTabId), "Agent deliverable tab must NEVER be closed");
+  assert.ok(bridgeEnv.tabs.has(20), "User anchor tab #20 must NEVER be closed");
+
+  // 2f. Close the last agent deliverable tab after Side Panel is already closed -> auto-dissolves anchor-only group cleanly without closing user tab #20!
+  await bridgeEnv.chromeMock.tabs.remove(agentTabId);
+  await waitUntil(() => !bridgeEnv.tabGroups.has(wsGroupId), 2000);
+  assert.ok(bridgeEnv.tabs.has(20), "User anchor tab #20 must remain 100% open after group auto-dissolves");
+  assert.equal(bridgeEnv.tabs.get(20).groupId, -1, "User anchor tab #20 must be cleanly ungrouped");
+
+  // 2g. Side Panel opens on tab #20 -> closes with ZERO agent tabs -> debounced dissolve cleanly removes anchor-only group without closing tab #20!
+  const spPort20b = bridgeEnv.connectSidePanelPort(20);
+  await waitUntil(() => bridgeEnv.tabs.get(20).groupId >= 0);
+  const wsGroupId2 = bridgeEnv.tabs.get(20).groupId;
+  assert.equal(bridgeEnv.tabGroups.get(wsGroupId2).color, "green");
+  spPort20b.disconnect();
+  await waitUntil(() => !bridgeEnv.tabGroups.has(wsGroupId2), 2200);
+  assert.ok(bridgeEnv.tabs.has(20), "Anchor-only dissolve must never close user tab #20");
+  assert.equal(bridgeEnv.tabs.get(20).groupId, -1);
+
+  // 2h. Respect manual user ungroup: user drags tab #23 out -> reopening Side Panel NEVER re-groups tab #23!
+  const spPort23 = bridgeEnv.connectSidePanelPort(23);
+  await waitUntil(() => bridgeEnv.tabs.get(23).groupId >= 0);
+  const wsGroupId3 = bridgeEnv.tabs.get(23).groupId;
+  // Simulate user manually dragging tab #23 out of the group
+  bridgeEnv.tabs.get(23).groupId = -1;
+  bridgeEnv.tabsOnUpdated.emit(23, { groupId: -1 }, { ...bridgeEnv.tabs.get(23) });
+  bridgeEnv.tabGroups.delete(wsGroupId3);
+  bridgeEnv.tabGroupsOnRemoved.emit({ id: wsGroupId3, windowId: 1, title: "Antigravity", color: "green" });
+  spPort23.disconnect();
+  await new Promise((r) => setTimeout(r, 120));
+  const spPort23Again = bridgeEnv.connectSidePanelPort(23);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(bridgeEnv.tabs.get(23).groupId, -1, "Manual user ungroup must be respected and never fought on Side Panel reopen");
+  spPort23Again.disconnect();
+
+  // 3. Direct Side Panel <-> Webpage Annotation RPC + Site Access block enforcement
+  const spEventsAnn = [];
+  const spPortAnn = bridgeEnv.connectSidePanelPort(20);
+  spPortAnn.onMessage((m) => spEventsAnn.push(m));
+  await waitUntil(() => bridgeEnv.tabs.get(20).groupId >= 0);
+
+  // Set bank.example.test to "block" -> sidepanel:annotateTab MUST be strictly blocked (-32021) with zero script injection
+  await bridgeEnv.sendRuntimeMessage({
+    type: "sidepanel:setSitePermission",
+    host: "bank.example.test",
+    policy: "block",
+  });
+  const execCountBeforeBlock = bridgeEnv.executedScripts.length;
+  const blockedAnn = await bridgeEnv.sendRuntimeMessage({
+    type: "sidepanel:annotateTab",
+    tabId: 24,
+    spec: { action: "spotlight", selector: "#vault-btn", label: "Blocked" },
+  });
+  assert.equal(blockedAnn.ok, false);
+  assert.equal(blockedAnn.blockedBySitePolicy, true);
+  assert.equal(blockedAnn.code, -32021);
+  assert.equal(bridgeEnv.executedScripts.length, execCountBeforeBlock, "Blocked site must NEVER execute annotation script");
+
+  // Annotate allowed tab #20 -> executes strict Trusted-Types DOM/SVG engine and broadcasts sidepanel:annotationsChanged
+  const okAnn = await bridgeEnv.sendRuntimeMessage({
+    type: "sidepanel:annotateTab",
+    tabId: 20,
+    spec: {
+      clear_existing: true,
+      items: [
+        { id: "sp-cta", action: "spotlight", selector: "#launch-cta", dim: true, label: "Launch CTA", badge: "1" },
+        { id: "arr-cta", action: "arrow", from: [40, 60], to: { selector: "#launch-cta", side: "left" }, label: "Start" },
+      ],
+    },
+  });
+  assert.equal(okAnn.ok, true);
+  assert.equal(okAnn.count, 2);
+  const page20 = pageByTab.get(20);
+  const host20 = page20.byId.get("__ag-annotation-host");
+  assert.ok(host20, "sidepanel:annotateTab must mount #__ag-annotation-host in tab #20");
+  assert.equal(host20.getAttribute("data-ag-cua-ignore"), "true");
+  assert.ok(page20.getSvgCount() >= 4, "Extension annotation engine must build pure SVG via createElementNS");
+  assert.ok(
+    spEventsAnn.some((e) => e.type === "sidepanel:annotationsChanged" && e.tabId === 20 && e.count === 2),
+    "sidepanel:annotateTab must broadcast sidepanel:annotationsChanged with count=2",
+  );
+
+  // Clear annotations from Side Panel -> unmounts host & broadcasts count=0
+  const clearAnn = await bridgeEnv.sendRuntimeMessage({
+    type: "sidepanel:clearAnnotations",
+    tabId: 20,
+  });
+  assert.equal(clearAnn.ok, true);
+  assert.equal(clearAnn.count, 0);
+  assert.equal(page20.byId.get("__ag-annotation-host"), undefined);
+  assert.ok(
+    spEventsAnn.some((e) => e.type === "sidepanel:annotationsChanged" && e.tabId === 20 && e.count === 0),
+    "sidepanel:clearAnnotations must broadcast sidepanel:annotationsChanged with count=0",
+  );
+  spPortAnn.disconnect();
+
+  // 4. Cold-Start Service Worker Restart: adopts existing green "Antigravity" group in window without creating duplicate
+  const sockDirRestart = path.join(tmpDir, "socks-restart");
+  fs.mkdirSync(sockDirRestart, { recursive: true });
+  const restartEnv = launchNativeHostWithRealExtension({
+    sockDir: sockDirRestart,
+    brand: "chrome",
+    extraHostEnv: { AG_CHROME_SESSIONS_FILE: chromeSessionsFile },
+    initialTabGroups: [
+      { id: 777, windowId: 1, title: "Antigravity", color: "green", collapsed: false },
+    ],
+    initialTabs: [
+      { id: 30, windowId: 1, active: false, groupId: 777, title: "Prior Tab", url: "https://docs.example.test/prior" },
+      { id: 31, windowId: 1, active: true, groupId: -1, title: "Fresh Tab", url: "https://docs.example.test/fresh" },
+    ],
+  });
+  t.after(async () => {
+    await restartEnv.close();
+  });
+  await restartEnv.waitForSocket();
+  const restartPort = restartEnv.connectSidePanelPort(31);
+  await waitUntil(() => restartEnv.tabs.get(31).groupId === 777, 1500);
+  const agGroupsAfterRestart = [...restartEnv.tabGroups.values()].filter((g) => g.title === "Antigravity");
+  assert.equal(agGroupsAfterRestart.length, 1, "Cold-start SW restart must adopt existing green Antigravity group (zero duplicates)");
+  assert.equal(restartEnv.tabs.get(31).groupId, 777);
+  restartPort.disconnect();
+});
+
+test("v8 Liquid UI visual Interactive SVG Scene, Spatial Bridge (Show on page), Diagram Edge-Label Backdrop & Quiet Side Panel Clear Control", async () => {
+  const luiJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.js"), "utf8");
+  const luiCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.css"), "utf8");
+  const spJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.js"), "utf8");
+  const spHtml = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.html"), "utf8");
+  const spCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.css"), "utf8");
+  const popupCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "popup.css"), "utf8");
+  const popupJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "popup.js"), "utf8");
+
+  // 1. Strict MV3 CSP & Borderless CSS checks
+  const codeOnly = luiJs.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+  assert.equal(/\beval\s*\(/.test(codeOnly), false, "liquid-ui.js must contain ZERO eval()");
+  assert.equal(/\bnew\s+Function\b/.test(codeOnly), false, "liquid-ui.js must contain ZERO new Function");
+  assert.equal(
+    /\.(?:innerHTML|outerHTML)\s*=|insertAdjacentHTML\s*\(/.test(codeOnly),
+    false,
+    "liquid-ui.js must contain ZERO .innerHTML/.outerHTML/insertAdjacentHTML",
+  );
+  for (const [name, css] of [
+    ["liquid-ui.css", luiCss],
+    ["sidepanel.css", spCss],
+    ["popup.css", popupCss],
+  ]) {
+    assert.equal(/\bborder:\s*[1-9]\d*(?:\.\d+)?px\s+solid/i.test(css), false, `${name} must retain ZERO 1px+ solid box borders`);
+    assert.equal(/0\s+0\s+0\s+(?:0?\.\d+|[1-9](?:\.\d+)?)px/.test(css), false, `${name} must retain ZERO 0 0 0 Npx outline rings`);
+  }
+  // Opaque Light/Dark SVG edge-label backdrop token
+  assert.match(luiCss, /--lui-canvas-opaque:\s*#F5F2EB/i, "liquid-ui.css must define opaque Light --lui-canvas-opaque");
+  assert.match(luiCss, /--lui-canvas-opaque:\s*#23242A/i, "liquid-ui.css must define opaque Dark --lui-canvas-opaque");
+
+  // 2. Strict Trusted-Types DOM VM for extension/liquid-ui.js
+  let svgNsCreates = 0;
+  const makeNode = (tag, ns = null) => {
+    const attrs = new Map();
+    const cls = new Set();
+    const listeners = new Map();
+    let txt = "";
+    const el = {
+      nodeType: 1,
+      namespaceURI: ns,
+      tagName: String(tag).toUpperCase(),
+      style: {},
+      dataset: {},
+      disabled: false,
+      children: [],
+      childNodes: [],
+      parentNode: null,
+      get firstChild() {
+        return el.childNodes[0] || null;
+      },
+      classList: {
+        add: (...a) => a.forEach((c) => cls.add(c)),
+        remove: (...a) => a.forEach((c) => cls.delete(c)),
+        toggle: (c, f) => {
+          const on = f === undefined ? !cls.has(c) : Boolean(f);
+          if (on) cls.add(c);
+          else cls.delete(c);
+          return on;
+        },
+        contains: (c) => cls.has(c),
+      },
+      set className(v) {
+        cls.clear();
+        String(v || "").split(/\s+/).filter(Boolean).forEach((c) => cls.add(c));
+      },
+      get className() {
+        return [...cls].join(" ");
+      },
+      set textContent(v) {
+        txt = String(v ?? "");
+        if (txt === "") {
+          el.children = [];
+          el.childNodes = [];
+        }
+      },
+      get textContent() {
+        if (txt) return txt;
+        return el.childNodes.map((c) => (typeof c === "string" ? c : c.textContent || "")).join("");
+      },
+      set innerHTML(_v) {
+        throw new Error("Trusted Types violation: innerHTML forbidden in liquid-ui.js");
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === "class") el.className = String(v);
+      },
+      getAttribute: (k) => attrs.get(k) ?? null,
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild(c) {
+        if (c && typeof c === "object") {
+          c.parentNode = el;
+          el.childNodes.push(c);
+          if (c.nodeType === 1) el.children.push(c);
+        }
+        return c;
+      },
+      removeChild(c) {
+        el.childNodes = el.childNodes.filter((x) => x !== c);
+        el.children = el.children.filter((x) => x !== c);
+        return c;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatchEvent(evOrType) {
+        const ev = typeof evOrType === "string" ? { type: evOrType, target: el, preventDefault() {}, stopPropagation() {} } : evOrType;
+        if (!ev.preventDefault) ev.preventDefault = () => {};
+        if (!ev.stopPropagation) ev.stopPropagation = () => {};
+        for (const fn of listeners.get(ev.type) || []) fn(ev);
+      },
+      click() {
+        el.dispatchEvent("click");
+      },
+      focus() {
+        el._focused = true;
+      },
+      matches(sel) {
+        for (const part of String(sel).split(",").map((s) => s.trim())) {
+          if (!part) continue;
+          const attrM = /^([^.\[]*)\[([^=\]]+)="([^"]*)"\]$/.exec(part);
+          if (attrM) {
+            const baseOk = !attrM[1] || el.matches(attrM[1]);
+            if (baseOk && el.getAttribute(attrM[2]) === attrM[3]) return true;
+            continue;
+          }
+          if (part.startsWith(".")) {
+            const tokens = part.slice(1).split(".");
+            if (tokens.every((t) => cls.has(t))) return true;
+          } else if (part.includes(".")) {
+            const [tagPart, ...clsParts] = part.split(".");
+            if (el.tagName.toLowerCase() === tagPart.toLowerCase() && clsParts.every((t) => cls.has(t))) return true;
+          } else if (el.tagName.toLowerCase() === part.toLowerCase()) {
+            return true;
+          }
+        }
+        return false;
+      },
+      querySelector(sel) {
+        return el.querySelectorAll(sel)[0] || null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (root) => {
+          for (const ch of root.children || []) {
+            if (ch.matches?.(sel)) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(el);
+        return out;
+      },
+    };
+    return el;
+  };
+  const luiCtx = vm.createContext({
+    window: null,
+    document: {
+      createElement: (t) => makeNode(t),
+      createElementNS: (ns, t) => {
+        if (ns === "http://www.w3.org/2000/svg") svgNsCreates++;
+        return makeNode(t, ns);
+      },
+      createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    JSON,
+    Map,
+    Set,
+    RegExp,
+    Promise,
+  });
+  luiCtx.window = luiCtx;
+  vm.runInContext(luiJs, luiCtx, { filename: "extension/liquid-ui.js" });
+  const api = luiCtx.window.AntigravityLiquidUI;
+
+  // 3. Test declarative interactive `visual` SVG scene + aliases + in-place focus-preserving updates
+  const annotatedSpecs = [];
+  const followUps = [];
+  const visualCard = api.renderWidget(
+    {
+      type: "visual",
+      title: "Zero-Downtime Traffic Shift",
+      subtitle: "Explore routing zones, layers, and canary stages",
+      viewBox: [420, 260],
+      layers: [
+        { id: "infra", label: "Infrastructure", visible: true },
+        { id: "telemetry", label: "Telemetry", visible: true },
+      ],
+      stages: [
+        { label: "Baseline", caption: "100% traffic on stable revision", showLayers: ["infra"], highlightIds: ["stable-box", "pin-stable"] },
+        { label: "Canary 5%", caption: "5% canary split with live p95 probe", showLayers: ["infra", "telemetry"], highlightIds: ["canary-box", "pin-canary"] },
+      ],
+      elements: [
+        { id: "edge-zone", kind: "zone", layer: "infra", x: 16, y: 20, width: 388, height: 210, label: "Edge Mesh", color: "emerald" },
+        { id: "stable-box", kind: "rect", layer: "infra", x: 40, y: 72, width: 120, height: 48, label: "Stable v2.4", sublabel: "95% traffic", detail: "Primary production pool.", color: "teal" },
+        {
+          id: "canary-box",
+          kind: "rect",
+          layer: "infra",
+          x: 248,
+          y: 72,
+          width: 130,
+          height: 48,
+          label: "Canary v2.5",
+          sublabel: "5% traffic",
+          detail: "New release candidate under live verification.",
+          color: "emerald",
+          spotlight: { selector: "#canary-panel", label: "Canary v2.5", badge: 2 },
+        },
+        { id: "flow-arrow", kind: "arrow", layer: "infra", from: [160, 96], to: [248, 96], label: "5% split", color: "emerald" },
+        { id: "probe-ring", kind: "circle", layer: "telemetry", cx: 312, cy: 175, r: 22, label: "SLO", detail: "p95 < 45ms", color: "amber" },
+        { id: "latency-curve", kind: "curve", layer: "telemetry", points: [[60, 185], [140, 165], [220, 178], [285, 175]], label: "p95 trend", color: "blue" },
+        { id: "pin-stable", kind: "pin", layer: "infra", x: 48, y: 72, label: "Baseline Pool", detail: "Warm rollback target", color: "teal" },
+        {
+          id: "pin-canary",
+          kind: "pin",
+          layer: "infra",
+          x: 372,
+          y: 72,
+          label: "Canary Gate",
+          detail: "Auto-halts if 5xx exceeds 0.1%",
+          color: "emerald",
+          spotlight: { selector: "#canary-gate", label: "Canary Gate", badge: 1 },
+        },
+        { id: "undeclared-note", kind: "text", layer: "extra-undeclared", x: 210, y: 244, text: "Auto-rollback armed" },
+      ],
+    },
+    {
+      onFollowUp: (p) => followUps.push(p),
+      onAnnotatePage: async (spec) => {
+        annotatedSpecs.push(spec);
+        return { ok: true, count: 1 };
+      },
+    },
+  );
+  assert.ok(svgNsCreates >= 12, "visual widget must render pure SVG via createElementNS");
+  const svgBefore = visualCard.querySelector("svg.lui-visual-svg");
+  assert.ok(svgBefore);
+
+  // Undeclared layer element must remain visible (Round-1 critic fix)
+  const undeclaredEl = visualCard.querySelector('[data-el-id="undeclared-note"]');
+  assert.equal(undeclaredEl.classList.contains("is-layer-hidden"), false, "Element with undeclared layer must remain visible");
+
+  // Stage 1 hides telemetry initially; clicking Stage 2 reveals telemetry & updates caption IN PLACE on the same <svg>
+  const stageBtns = visualCard.querySelectorAll(".lui-visual-stage-btn");
+  assert.equal(stageBtns.length, 2);
+  assert.ok(visualCard.querySelector('[data-el-id="probe-ring"]').classList.contains("is-layer-hidden"));
+  stageBtns[1].click();
+  assert.equal(visualCard.querySelector("svg.lui-visual-svg"), svgBefore, "Stage switch must update SVG IN PLACE");
+  assert.equal(visualCard.querySelector('[data-el-id="probe-ring"]').classList.contains("is-layer-hidden"), false);
+  assert.match(visualCard.querySelector(".lui-visual-stage-caption").textContent, /5% canary split/);
+
+  // Toggle telemetry layer off -> hides probe-ring IN PLACE without rebuilding SVG
+  const telemetryLayerBtn = visualCard.querySelectorAll(".lui-visual-layer-btn")[1];
+  telemetryLayerBtn.click();
+  assert.equal(visualCard.querySelector("svg.lui-visual-svg"), svgBefore, "Layer toggle must preserve SVG DOM node identity");
+  assert.equal(visualCard.querySelector('[data-el-id="probe-ring"]').classList.contains("is-layer-hidden"), true);
+  telemetryLayerBtn.click(); // re-enable
+
+  // Click hotspot pin-canary -> populates inspector + fires Show on page (preserving numeric badge -> "1") & Ask about
+  const pinCanary = visualCard.querySelector('[data-el-id="pin-canary"]');
+  pinCanary.click();
+  assert.match(visualCard.querySelector(".lui-visual-inspector").textContent, /Canary Gate/);
+  const showBtn = visualCard.querySelector(".lui-show-on-page-btn");
+  assert.ok(showBtn, "Visual hotspot with spotlight must render Show on page button");
+  showBtn.click();
+  await Promise.resolve();
+  assert.equal(annotatedSpecs.length, 1);
+  assert.equal(annotatedSpecs[0].selector, "#canary-gate");
+  assert.equal(annotatedSpecs[0].badge, "1", "Numeric spotlight badge must be preserved as string '1'");
+  visualCard.querySelector(".lui-diagram-ask-btn").click();
+  assert.equal(followUps.length, 1);
+
+  // Verify visual aliases ("illustration", "canvas", "scene") all render
+  for (const alias of ["illustration", "canvas", "scene"]) {
+    const aliasCard = api.renderWidget({
+      type: alias,
+      title: `Alias ${alias}`,
+      elements: [{ kind: "circle", cx: 100, cy: 100, r: 20, label: "Node" }],
+    });
+    assert.ok(aliasCard.querySelector("svg.lui-visual-svg"), `Alias '${alias}' must render visual SVG`);
+  }
+
+  // 4. Verify guided_steps "Show on page" -> onAnnotatePage callback + rejected error feedback
+  const guidedAnnotated = [];
+  const guidedCard = api.renderWidget(
+    {
+      type: "guided_steps",
+      title: "Page Walkthrough",
+      steps: [
+        {
+          title: "Open Deploy Controls",
+          body: "Review canary threshold before rolling out.",
+          spotlight: { selector: "#deploy-controls", label: "Deploy Controls", badge: 1 },
+        },
+        {
+          title: "Verify Rejection Feedback",
+          body: "Simulate blocked site.",
+          spotlight: { selector: "#blocked-node", label: "Blocked" },
+        },
+      ],
+    },
+    {
+      onAnnotatePage: async (spec) => {
+        guidedAnnotated.push(spec);
+        if (spec.selector === "#blocked-node") throw new Error("Blocked");
+        return { ok: true, count: 1 };
+      },
+    },
+  );
+  const guidedShowBtn = guidedCard.querySelector(".lui-show-on-page-btn");
+  assert.ok(guidedShowBtn, "guided_steps with step.spotlight must render Show on page button");
+  guidedShowBtn.click();
+  await Promise.resolve();
+  assert.equal(guidedAnnotated.length, 1);
+  assert.equal(guidedAnnotated[0].selector, "#deploy-controls");
+
+  // Step 2 rejected onAnnotatePage must cleanly show error feedback without unhandled rejection
+  guidedCard.querySelector(".lui-guided-next-btn").click();
+  const guidedShowBtn2 = guidedCard.querySelector(".lui-show-on-page-btn");
+  guidedShowBtn2.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(guidedShowBtn2.textContent, /Unavailable/, "Rejected onAnnotatePage must gracefully show Unavailable");
+
+  // 5. Verify diagram edge-label opaque backdrop rect + node spotlight "Show on page"
+  const diagCard = api.renderWidget(
+    {
+      type: "diagram",
+      title: "Pipeline",
+      nodes: [
+        { id: "a", label: "Ingress", detail: "Accepts requests", spotlight: { selector: "#ingress", label: "Ingress" } },
+        { id: "b", label: "Worker", detail: "Runs tasks" },
+      ],
+      edges: [{ from: "a", to: "b", label: "gRPC" }],
+    },
+    { onAnnotatePage: async () => ({ ok: true, count: 1 }) },
+  );
+  const edgeBg = diagCard.querySelector(".lui-diagram-edge-label-bg");
+  assert.ok(edgeBg, "diagram must render .lui-diagram-edge-label-bg rounded backdrop rect behind edge labels");
+  assert.equal(edgeBg.getAttribute("fill"), "var(--lui-canvas-opaque)");
+  diagCard.querySelector('[data-node-id="a"]').dispatchEvent("click");
+  assert.ok(diagCard.querySelector(".lui-show-on-page-btn"), "diagram selected node with spotlight must render Show on page");
+
+  // 6. Verify Side Panel quiet clear control + Popup green workspace group wiring
+  assert.match(spHtml, /id="clear-annotations-btn"/, "sidepanel.html must include quiet #clear-annotations-btn inside #context-shelf");
+  assert.match(spJs, /sidepanel:annotationsChanged[\s\S]*?syncAnnotationsUI/, "sidepanel.js must sync #clear-annotations-btn on sidepanel:annotationsChanged");
+  assert.match(spJs, /sidepanel:clearAnnotations/, "sidepanel.js must call sidepanel:clearAnnotations on click");
+  assert.match(spJs, /onAnnotatePage:\s*handleLiquidUiAnnotatePage/, "sidepanel.js must pass onAnnotatePage to Liquid UI renderWidget");
+  assert.match(popupJs, /workspace-group-dot/, "popup.js must sync green #workspace-group-dot");
+  assert.match(popupJs, /Workspace group/, "popup.js must render green Antigravity Workspace group summary");
 });
 
 

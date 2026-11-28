@@ -9,7 +9,7 @@ import vm from "node:vm";
 import { EventEmitter } from "node:events";
 import { AXDiffTracker } from "../src/diff.mjs";
 import { CDPTabController } from "../src/cdp-client.mjs";
-import { ExtensionSocketClient, ExtensionCDPConnection } from "../src/extension-bridge.mjs";
+import { ExtensionSocketClient, ExtensionCDPConnection, DEFAULT_WORKSPACE_GROUP_COLOR } from "../src/extension-bridge.mjs";
 import { MacBridge } from "../src/mac-bridge.mjs";
 import { createComputerUseServer } from "../src/server.mjs";
 import {
@@ -1025,7 +1025,7 @@ test("MCP Server End-to-End: cursor_control, browser_tab_action (hover/move/drag
     await mcp.shutdown();
   });
 
-  // 1. Initialize & verify all 17 MCP tools including cursor_control and browser_manage
+  // 1. Initialize & verify all 18 MCP tools including cursor_control, browser_manage, and browser_annotate
   const initRes = await rpc("initialize", { protocolVersion: "2024-11-05" });
   assert.equal(initRes.result.serverInfo.name, "computer-use");
 
@@ -1033,7 +1033,8 @@ test("MCP Server End-to-End: cursor_control, browser_tab_action (hover/move/drag
   const toolNames = listRes.result.tools.map((tool) => tool.name);
   assert.ok(toolNames.includes("cursor_control"), "cursor_control tool must be registered");
   assert.ok(toolNames.includes("browser_manage"), "browser_manage tool must be registered");
-  assert.equal(toolNames.length, 17);
+  assert.ok(toolNames.includes("browser_annotate"), "browser_annotate tool #18 must be registered");
+  assert.equal(toolNames.length, 18);
 
   // 2. Browser hover + click + set_value + drag + scroll with virtual cursor tracking
   const hoverCall = await rpc("tools/call", {
@@ -1728,18 +1729,20 @@ test("Codex Browser ShadowRoot Appearance & Physics: AgentCursor Bezier SVG, Fog
   assert.equal(svgPath.getAttribute("stroke"), "#FFFFFF");
   assert.equal(svgPath.getAttribute("stroke-width"), "2.78", "2.78 * 0.72 = ~2.00pt sleek white border");
   const styleEl = sr.querySelector("style");
-  assert.match(styleEl.textContent, /rgba\(11,\s*158,\s*255/, "FogCursorStyle .ag-glow must render authentic sky-blue luminous mist");
+  assert.match(styleEl.textContent, /rgba\(16,\s*185,\s*129/, "FogCursorStyle .ag-glow must render refined emerald luminous mist");
   assert.match(styleEl.textContent, /width:\s*27px;\s*height:\s*27px/, "FogCursorStyle .ag-glow must use 13.5pt radius (27px diameter)");
   assert.match(styleEl.textContent, /width:\s*38px;\s*height:\s*38px[\s\S]*?border:\s*1\.6px solid/, "Click ripple .ag-ripple must use daintier 38px / 1.6px border");
   assert.ok(sr.querySelector(".ag-glow"), "Must render Codex FogCursorStyle ambient glow layer");
   assert.equal(sr.querySelector(".ag-badge"), null, "Zero .ag-badge pill elements may exist in ShadowRoot");
   assert.equal(sr.querySelector(".ag-takeover-btn"), null, "Zero .ag-takeover-btn pill elements may exist in ShadowRoot");
+  assert.equal(sr.querySelector(".ag-session-chrome")?.getAttribute("data-ag-optics"), "emerald-diffusive");
   assert.ok(sr.querySelector(".ag-viewport-shimmer"), "Expected pill-free .ag-viewport-shimmer in ShadowRoot");
   assert.ok(sr.querySelector(".ag-viewport-shimmer-sweep"), "Expected GPU-composited .ag-viewport-shimmer-sweep layer");
   assert.ok(sr.querySelector(".ag-viewport-aura"), "Expected .ag-viewport-aura inset glow layer");
   assert.match(styleEl.textContent, /@keyframes\s+agEdgeShimmer/, "Expected GPU @keyframes agEdgeShimmer animation");
   assert.match(styleEl.textContent, /\*\s*\{\s*pointer-events:\s*none\s*!important;\s*user-select:\s*none\s*!important;/, "100% of ShadowRoot elements must enforce pointer-events: none");
   assert.match(styleEl.textContent, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, "Expected prefers-reduced-motion static fallback");
+  assert.doesNotMatch(styleEl.textContent, /padding:\s*2\.5px|border:\s*2px\s+solid|#38bdf8|#0ea5e9|#818cf8/i, "Emerald diffusive glow must contain zero hard cutouts, 2px borders, or legacy cyan-blue perimeter hexes");
   assert.doesNotMatch(styleEl.textContent, /:not\(\.ag-takeover-btn\)|\.ag-takeover-btn|pointer-events:\s*auto/, "ShadowRoot must contain zero Take Over pill CSS or pointer-events: auto");
   assert.equal(sandbox.window.__agCuaCursorCtrl.overlayVersion, 2);
 
@@ -2092,7 +2095,7 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
     await mcp.shutdown();
   });
 
-  // 1. Item 2(d): SERVER_INSTRUCTIONS byte budget, 17-tool annotations, zero badge props, single key prop, ext-tab-42 docs, 9-kind batch_execute enum
+  // 1. Item 2(d): SERVER_INSTRUCTIONS byte budget, 18-tool annotations (including browser_annotate), zero suppressed cursor badge props, single key prop, ext-tab-42 docs, 10-kind batch_execute enum
   const initRes = await rpc("initialize", { protocolVersion: "2024-11-05" });
   const instructions = initRes.result?.instructions || "";
   assert.ok(instructions.length > 100);
@@ -2103,28 +2106,34 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
 
   const listRes = await rpc("tools/list", {});
   const tools = listRes.result?.tools || [];
-  assert.equal(tools.length, 17);
+  assert.equal(tools.length, 18);
   for (const tool of tools) {
     assert.ok(tool.annotations, `Tool '${tool.name}' missing annotations`);
     for (const flag of ["readOnlyHint", "destructiveHint", "idempotentHint"]) {
       assert.equal(typeof tool.annotations[flag], "boolean", `Tool '${tool.name}' annotation '${flag}' must be boolean`);
     }
-    if (["get_state", "list_apps", "list_windows", "get_window_state", "browser_list", "browser_tab_state"].includes(tool.name)) {
-      assert.equal(tool.annotations.readOnlyHint, true, `Read tool '${tool.name}' must have readOnlyHint=true`);
+    if (["get_state", "list_apps", "list_windows", "get_window_state", "browser_list", "browser_tab_state", "browser_annotate"].includes(tool.name)) {
+      assert.equal(tool.annotations.readOnlyHint, true, `Read/overlay tool '${tool.name}' must have readOnlyHint=true`);
     }
-    assert.equal(
-      "badge" in (tool.inputSchema?.properties || {}),
-      false,
-      `Tool '${tool.name}' must not expose suppressed 'badge' property in inputSchema`,
-    );
+    if (tool.name === "browser_annotate") {
+      assert.equal("badge" in (tool.inputSchema?.properties || {}), true, "browser_annotate must expose editorial callout 'badge' property");
+    } else {
+      assert.equal(
+        "badge" in (tool.inputSchema?.properties || {}),
+        false,
+        `Tool '${tool.name}' must not expose suppressed 'badge' property in inputSchema`,
+      );
+    }
   }
 
   const bta = tools.find((tool) => tool.name === "browser_tab_action");
   const bts = tools.find((tool) => tool.name === "browser_tab_state");
+  const ba = tools.find((tool) => tool.name === "browser_annotate");
   const bm = tools.find((tool) => tool.name === "browser_manage");
+  assert.ok(ba, "browser_annotate tool #18 must be registered");
   assert.equal("key" in (bta?.inputSchema?.properties || {}), true, "browser_tab_action must keep single 'key' property");
   assert.equal("keys" in (bta?.inputSchema?.properties || {}), false, "browser_tab_action must not expose duplicate 'keys' property");
-  for (const tabTool of [bta, bts, bm]) {
+  for (const tabTool of [bta, bts, ba, bm]) {
     assert.ok(
       JSON.stringify(tabTool).includes("ext-tab-42"),
       `Tool '${tabTool?.name}' must document 'ext-tab-42' tab_id example`,
@@ -2142,6 +2151,7 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
       "browser_open_tab",
       "browser_tab_state",
       "browser_tab_action",
+      "browser_annotate",
       "browser_manage",
       "cursor_control",
     ],
@@ -2325,18 +2335,23 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
   assert.ok(upgradedSr.querySelector(".ag-viewport-aura"), "Expected .ag-viewport-aura in v2 ShadowRoot");
   assert.equal(upgradedSr.querySelector(".ag-session-chrome").style.display, "block");
   const upgradedCss = upgradedSr.querySelector("style").textContent;
+  assert.equal(upgradedSr.querySelector(".ag-session-chrome").getAttribute("data-ag-optics"), "emerald-diffusive");
   assert.match(upgradedCss, /\*\s*\{\s*pointer-events:\s*none\s*!important;\s*user-select:\s*none\s*!important;/);
   assert.match(upgradedCss, /@keyframes\s+agEdgeShimmer/);
+  assert.match(upgradedCss, /@keyframes\s+agAuraBreathe/);
   assert.match(upgradedCss, /overflow:\s*hidden;/);
-  assert.match(upgradedCss, /-webkit-mask:\s*linear-gradient\(#000 0 0\) content-box,\s*linear-gradient\(#000 0 0\);/);
-  assert.match(upgradedCss, /(?:^|[\s;])mask:\s*linear-gradient\(#000 0 0\) content-box,\s*linear-gradient\(#000 0 0\);/);
-  assert.match(upgradedCss, /-webkit-mask-composite:\s*xor;/);
-  assert.match(upgradedCss, /mask-composite:\s*exclude;/);
-  assert.match(upgradedCss, /#38bdf8/);
-  assert.match(upgradedCss, /#818cf8/);
-  assert.match(upgradedCss, /#bae6fd/);
-  assert.match(upgradedCss, /#0ea5e9/);
+  assert.match(upgradedCss, /-webkit-mask-composite:\s*source-over;/);
+  assert.match(upgradedCss, /mask-composite:\s*add;/);
+  assert.match(upgradedCss, /filter:\s*blur\(28px\)/);
+  assert.match(upgradedCss, /#10b981/);
+  assert.match(upgradedCss, /#34d399/);
+  assert.match(upgradedCss, /#059669/);
+  assert.match(upgradedCss, /#6ee7b7/);
   assert.match(upgradedCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.doesNotMatch(upgradedCss, /padding:\s*2\.5px/, "Emerald diffusive glow must have ZERO hard 2.5px cutout");
+  assert.doesNotMatch(upgradedCss, /border:\s*2px\s+solid/i, "Emerald diffusive glow must have ZERO border: 2px solid even in reduced-motion");
+  assert.doesNotMatch(upgradedCss, /mask-composite:\s*exclude|-webkit-mask-composite:\s*xor/i, "Emerald diffusive glow must not use hard XOR/exclude border cutout");
+  assert.doesNotMatch(upgradedCss, /#38bdf8|#818cf8|#bae6fd|#0ea5e9/i, "Emerald diffusive glow must contain ZERO legacy cyan-blue perimeter hexes");
   assert.doesNotMatch(upgradedCss, /pointer-events:\s*auto|\.ag-takeover-btn/);
 
   // Screenshot prep hides .ag-session-chrome perimeter shimmer and restores cleanly afterward
@@ -3050,5 +3065,218 @@ test("MCP Server End-to-End (v7): uploadFiles cleanup/verification/cascade, pers
   assert.ok(maxConcurrentDomains >= 4, `Expected concurrent CDP domain enables via Promise.all, maxConcurrent=${maxConcurrentDomains}`);
   assert.equal(extConn.resolveTabId("ext-tab-10"), 30);
   extConn.close();
+  sockClient.close();
+});
+
+test("MCP Server End-to-End (v8): browser_annotate Tool #18, batch_execute browser_annotate, Screenshot Auto-Hide vs include_annotations=true, and ExtensionSocketClient Green Group/Annotation Sync", async (t) => {
+  assert.equal(DEFAULT_WORKSPACE_GROUP_COLOR, "green");
+
+  const clientToServer = new PassThrough();
+  const serverToClient = new PassThrough();
+  const { mcp, browserManager } = createComputerUseServer({
+    input: clientToServer,
+    output: serverToClient,
+  });
+
+  const annState = {
+    activeCount: 0,
+    ids: [],
+    tempHidden: false,
+    lastSpec: null,
+  };
+
+  const fakeConn = {
+    targetSessions: new Map([["target-ann-1", "session-ann-1"]]),
+    async ensureTargetSession() {
+      return "session-ann-1";
+    },
+    async send(method, params = {}) {
+      if (method === "Target.getTargetInfo") {
+        return {
+          targetInfo: { targetId: "target-ann-1", title: "Coaching Demo", url: "https://docs.example.test/guide" },
+        };
+      }
+      if (method === "Page.captureScreenshot") {
+        // Distinct JPEG marker byte when annotations are visible vs auto-hidden
+        const markerByte = annState.activeCount > 0 && !annState.tempHidden ? 0xfd : 0xe0;
+        return { data: Buffer.from([0xff, 0xd8, 0xff, markerByte, 0x00, 0x10, 0xff, 0xd9]).toString("base64") };
+      }
+      if (method === "Runtime.evaluate") {
+        const expr = String(params.expression || "");
+        if (expr === "document.readyState") return { result: { value: "complete" } };
+        if (expr.includes("__ag-annotation-host") && expr.includes("wasPresent")) {
+          if (expr.includes("const hide = true")) annState.tempHidden = true;
+          if (expr.includes("const hide = false")) annState.tempHidden = false;
+          return { result: { value: { ok: true, wasPresent: annState.activeCount > 0 } } };
+        }
+        if (expr.includes("__ag-annotation-host") && expr.includes("const rawSpec =")) {
+          const m = /const rawSpec = (\{[\s\S]*?\});\n/.exec(expr);
+          const spec = m ? JSON.parse(m[1]) : {};
+          annState.lastSpec = spec;
+          if (spec.action === "clear") {
+            annState.activeCount = 0;
+            annState.ids = [];
+          } else if (Array.isArray(spec.items) && spec.items.length > 0) {
+            annState.activeCount = spec.items.length;
+            annState.ids = spec.items.map((it, idx) => it.id || `ann-${idx + 1}`);
+          } else {
+            annState.activeCount = 1;
+            annState.ids = [spec.id || "ann-1"];
+          }
+          return {
+            result: {
+              value: {
+                ok: true,
+                count: annState.activeCount,
+                ids: [...annState.ids],
+                activeTour: spec.action === "tour" ? { index: 0, total: (spec.steps || []).length } : null,
+                warnings: [],
+              },
+            },
+          };
+        }
+        if (expr.includes("__ag-annotation-host") && expr.includes("const { id } =")) {
+          annState.activeCount = 0;
+          annState.ids = [];
+          return { result: { value: { ok: true, count: 0, ids: [], activeTour: null, warnings: [] } } };
+        }
+        if (expr.includes('Object.defineProperty(window, "__agCuaMap"')) {
+          return {
+            result: {
+              value: {
+                title: "Coaching Demo",
+                url: "https://docs.example.test/guide",
+                viewport: { width: 1280, height: 800 },
+                scroll: { x: 0, y: 0 },
+                lines: ['  [1] button "Start Deploy" @(200,180 140x40)'],
+                elementCount: 1,
+              },
+            },
+          };
+        }
+        return { result: { value: { ok: true } } };
+      }
+      return {};
+    },
+    close() {},
+  };
+
+  browserManager.connections.set("ws://mock-ann/browser", fakeConn);
+  const tabCtrl = browserManager.getOrRegisterTabController(
+    "target-ann-1",
+    "iab",
+    "http://127.0.0.1:0",
+    "ws://mock-ann/browser",
+  );
+  browserManager.discoverCDPEndpoints = async () => [
+    {
+      id: "iab",
+      name: "Mock CDP Browser",
+      family: "chromium",
+      type: "iab",
+      httpEndpoint: "http://127.0.0.1:0",
+      wsUrl: "ws://mock-ann/browser",
+      pages: [{ id: "target-ann-1", title: "Coaching Demo", url: "https://docs.example.test/guide" }],
+    },
+  ];
+
+  mcp.start();
+  const responses = new Map();
+  let buf = "";
+  serverToClient.on("data", (chunk) => {
+    buf += chunk.toString("utf8");
+    let nl;
+    while ((nl = buf.indexOf("\n")) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.id != null && responses.has(msg.id)) {
+        responses.get(msg.id)(msg);
+        responses.delete(msg.id);
+      }
+    }
+  });
+  let seq = 1;
+  const rpc = (method, params = {}) =>
+    new Promise((resolve) => {
+      const id = seq++;
+      responses.set(id, resolve);
+      clientToServer.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    });
+
+  t.after(async () => {
+    await mcp.shutdown();
+  });
+
+  await rpc("initialize", { protocolVersion: "2025-03-26" });
+
+  // 1. Call browser_annotate with batch items[] + include_screenshot: true (must include annotations in screenshot!)
+  const annRes = await rpc("tools/call", {
+    name: "browser_annotate",
+    arguments: {
+      tab_id: tabCtrl.id,
+      clear_existing: true,
+      include_screenshot: true,
+      items: [
+        { id: "sp-1", action: "spotlight", element_index: 1, dim: true, label: "Deploy CTA", badge: "1" },
+        { id: "ar-1", action: "arrow", from: [80, 120], to: [200, 180], label: "Click here" },
+      ],
+    },
+  });
+  assert.ok(!annRes.result.isError, JSON.stringify(annRes.result));
+  const annImg = annRes.result.content.find((c) => c.type === "image");
+  assert.ok(annImg?.data, "browser_annotate with include_screenshot: true must return screenshot");
+  assert.equal(Buffer.from(annImg.data, "base64")[3], 0xfd, "browser_annotate screenshot must keep annotations visible (includeAnnotations: true)");
+
+  // 2. Default browser_tab_state screenshot auto-hides annotations; include_annotations: true keeps them visible!
+  const defaultShot = await rpc("tools/call", {
+    name: "browser_tab_state",
+    arguments: { tab_id: tabCtrl.id, screenshot_only: true },
+  });
+  const optInShot = await rpc("tools/call", {
+    name: "browser_tab_state",
+    arguments: { tab_id: tabCtrl.id, screenshot_only: true, include_annotations: true },
+  });
+  assert.equal(Buffer.from(defaultShot.result.content[1].data, "base64")[3], 0xe0, "Default screenshot must auto-hide annotations");
+  assert.equal(Buffer.from(optInShot.result.content[1].data, "base64")[3], 0xfd, "include_annotations=true must keep annotations visible");
+
+  // 3. batch_execute supports kind: "browser_annotate" (tour + clear sequentially)
+  const batchAnnRes = await rpc("tools/call", {
+    name: "batch_execute",
+    arguments: {
+      parallel: false,
+      steps: [
+        {
+          kind: "browser_annotate",
+          tab_id: tabCtrl.id,
+          action: "tour",
+          steps: [{ element_index: 1, label: "Start", detail: "Press to launch" }],
+        },
+        { kind: "browser_annotate", tab_id: tabCtrl.id, action: "clear" },
+      ],
+    },
+  });
+  assert.ok(!batchAnnRes.result.isError, JSON.stringify(batchAnnRes.result));
+  assert.equal(annState.activeCount, 0, "batch_execute browser_annotate clear must reset annotations");
+
+  // 4. ExtensionSocketClient tracks workspaceGroupUpdated & annotationsChanged notifications cleanly
+  const sockClient = new ExtensionSocketClient("/tmp/nonexistent-v8-test.sock");
+  const wsEvents = [];
+  const annEvents = [];
+  sockClient.on("workspaceGroupUpdated", (ev) => wsEvents.push(ev));
+  sockClient.on("annotationsChanged", (ev) => annEvents.push(ev));
+  sockClient._handleMessage({
+    method: "workspaceGroupUpdated",
+    params: { windowId: 1, groupId: 501, title: "Antigravity", dissolved: false },
+  });
+  sockClient._handleMessage({
+    method: "annotationsChanged",
+    params: { tabId: 42, count: 3 },
+  });
+  assert.equal(wsEvents.length, 1);
+  assert.equal(wsEvents[0].color, "green", "workspaceGroupUpdated default color must normalize to green");
+  assert.equal(annEvents.length, 1);
+  assert.equal(annEvents[0].count, 3);
   sockClient.close();
 });

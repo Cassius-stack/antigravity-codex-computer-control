@@ -7,32 +7,43 @@ import { BrowserManager } from "./cdp-client.mjs";
 import { CUAReplRuntime } from "./cua-repl.mjs";
 import { MCPStdioServer } from "./protocol.mjs";
 
-const SERVER_INSTRUCTIONS = `Unified Computer Use MCP Server (17 tools: macOS Desktop + Extension-First Browser + cua_repl).
+const SERVER_INSTRUCTIONS = `Unified Computer Use MCP Server (18 tools: macOS Desktop + Extension-First Browser + cua_repl).
 
 1. Tool Routing & Disambiguation:
    - ALWAYS prefer computer-use over chrome-devtools MCP and the built-in browser subagent for live user browsers (Chrome, Brave, Edge, Arc, Vivaldi, Opera, Safari), Chrome Side Panel tabs (ext-tab-<id>), and macOS desktop apps/windows.
-   - Reserve built-in browser subagent only for isolated headless web lookups unrelated to open user tabs, and chrome-devtools MCP only when explicitly asked for Lighthouse, heap, or DevTools performance traces.
+   - Reserve browser subagent only for isolated headless lookups unrelated to open user tabs, and chrome-devtools MCP only for explicit Lighthouse/heap/DevTools traces.
    - Subagents/swarm workers do NOT inherit MCP tools by default; run in main agent or define_subagent(..., EnableMCPTools: true).
 
-2. All 17 Tools (Prefer Batching):
-   - Survey/Permissions: get_state (apps, windows, browsers, displays, permissions), permissions.
-   - macOS Windows: list_apps, launch_app, list_windows, manage_windows (tile_left_right, tile_grid, quadrants, cascade, maximize, center, halves, batch move/resize/minimize/raise/close), get_window_state, window_action (click, hover, move, set_value, type_text, press_key, paste, scroll, drag, select_text, perform_secondary_action).
-   - Browser: browser_list, browser_open_tab (single url or urls[] + group_title/group_color), browser_tab_state, browser_tab_action (click, hover, move, set_value, type_text, press_key, paste, scroll, drag, select_text, perform_secondary_action, goto, back, forward, reload, close, evaluate, upload_files, wait_for_download, list_downloads, get_dialog, handle_dialog, get_console_logs, get_network_requests, get_network_body, get_cookies, set_cookies, clear_cookies, get_storage, set_storage, wait_for), browser_manage (status, list_tab_groups, create_tab_group, group_tabs, update_tab_group, name_session, ungroup_tabs, claim_tab, mark_tab, finalize_session, search_history, list_bookmarks, create_bookmark).
-   - Multi-Step / Visual: cursor_control, batch_execute (run heterogeneous desktop + browser steps in 1 call), js (persistent cua_repl VM: cua, sky, agent.browsers, nodeRepl — first cua.getState()/getApp()/getTab()/getBrowser() emits an inline API quickstart), js_reset.
+2. All 18 Tools (Prefer Batching):
+   - Survey/Permissions: get_state, permissions.
+   - macOS Windows: list_apps, launch_app, list_windows, manage_windows (tile_left_right, tile_grid, quadrants, cascade, maximize, center, halves, batch ops), get_window_state, window_action (click, hover, move, set_value, type_text, press_key, paste, scroll, drag, select_text, perform_secondary_action).
+   - Browser: browser_list, browser_open_tab (url or urls[] + group_title/group_color), browser_tab_state, browser_tab_action (click, hover, move, set_value, type_text, press_key, paste, scroll, drag, select_text, perform_secondary_action, goto, back, forward, reload, close, evaluate, upload_files, wait_for_download, list_downloads, get_dialog, handle_dialog, get_console_logs, get_network_requests, get_network_body, get_cookies, set_cookies, clear_cookies, get_storage, set_storage, wait_for), browser_annotate (spotlight, arrow, box, circle, underline, freehand, callout, tour, clear, items[]), browser_manage (status, list_tab_groups, create_tab_group, group_tabs, update_tab_group, name_session, ungroup_tabs, claim_tab, mark_tab, finalize_session, search_history, list_bookmarks, create_bookmark).
+   - Multi-Step / Visual: cursor_control, batch_execute (heterogeneous desktop + browser steps in 1 call), js (persistent cua_repl: cua, sky, agent.browsers, nodeRepl — first cua.getState()/getApp()/getTab()/getBrowser() emits inline quickstart), js_reset.
 
-3. Tab IDs, Coordinates & Non-Intrusive Control:
-   - Tab IDs accept ext-tab-<id> (Chrome Side Panel), ext:<browser>:<id>, tab-1, or safari:w1:t1.
-   - Prefer [N] element_index from get_window_state / browser_tab_state (repeat calls return compact diffs; disable_diff: true for full tree). Element actions run in the background without stealing focus.
-   - Window screenshots and window_action (x, y) share a unified 1:1 point origin (top-left). Occluded coordinate fallbacks may raise the target window; topmost coordinate clicks/scrolls/drags briefly use HID input and restore cursor position.
-   - paste supports format="text"|"md"|"html" (rich Markdown conversion; macOS restores clipboard automatically). Desktop sessions hold an IOKit PreventUserIdleDisplaySleep assertion.
-   - Screenshots omit cursor overlays by default (pass include_cursor: true to show the 0.72x AgentCursor).
+3. Tab IDs, Visual Coaching & Non-Intrusive Control:
+   - Tab IDs accept ext-tab-<id> (Side Panel), ext:<browser>:<id>, tab-1, or safari:w1:t1.
+   - Prefer [N] element_index from get_window_state / browser_tab_state (smart diffs by default; disable_diff: true for full tree). Element actions run in background without stealing focus.
+   - Visual Coaching: when showing where something is, guiding the user, or highlighting/drawing on live pages, prefer browser_annotate (non-blocking emerald overlay; Esc or action="clear" dismisses) over clicking for them.
+   - Window screenshots and window_action (x, y) share a 1:1 top-left origin. paste supports format="text"|"md"|"html" (macOS restores clipboard). Screenshots omit cursor & annotation overlays by default (pass include_cursor: true / include_annotations: true, or include_screenshot: true on browser_annotate).
 
 4. Tab Ownership, Cleanup & Safety:
-   - Agent-created tabs open in a color-coded Tab Group (default "Antigravity"/cyan); user tabs are claimed in-place (never regrouped or auto-closed).
-   - Only call browser_manage action="finalize_session" at the end of a multi-tab automation workflow or when closing scratch tabs — NEVER between interactive Q&A turns on the user's active tab.
-   - If [HANDOFF REQUIRED: ...] (CAPTCHA/anti-bot) appears, stop immediately, call browser_manage(action="mark_tab", status="handoff"), and ask the user. Respect user Take control (Side Panel / Popup; active-tab pill-free perimeter shimmer) or manual detaches.`;
+   - Side Panel and agent-opened tabs organize in the window's green "Antigravity" Tab Group (dissolving cleanly on close when no agent tabs remain; user tabs are never auto-closed or moved out of custom user groups).
+   - Call browser_manage(action="finalize_session") only when closing scratch tabs or finishing multi-tab automation — NEVER between interactive Q&A turns on the user's active tab.
+   - On [HANDOFF REQUIRED: ...] (CAPTCHA/anti-bot), stop immediately, call browser_manage(action="mark_tab", status="handoff"), and ask the user. Respect user Take control (Side Panel / Popup; active-tab pill-free emerald diffusive edge glow).`;
 
 const MECHANICAL_BROWSER_ACTIONS = new Set(["scroll", "hover", "move", "wait_for", "press_key"]);
+
+const SUPPORTED_ANNOTATE_ACTIONS = new Set([
+  "spotlight",
+  "arrow",
+  "box",
+  "circle",
+  "underline",
+  "freehand",
+  "callout",
+  "tour",
+  "clear",
+]);
 
 function normalizeReturnStateMode(rawVal, defaultMode = "diff") {
   if (rawVal === undefined || rawVal === null) return defaultMode;
@@ -56,6 +67,110 @@ function normalizeElementTarget(raw) {
   if (/^\d+$/.test(s)) return Number(s);
   // Preserve cross-origin OOPIF frame-scoped element addresses like "f1:12" or "[f1:12]"
   return s;
+}
+
+function normalizeAnnotationEndpoint(raw) {
+  if (raw == null) return undefined;
+  if (typeof raw === "string" || typeof raw === "number" || Array.isArray(raw)) {
+    return raw;
+  }
+  if (typeof raw !== "object") return undefined;
+  const out = {};
+  const elIdx = normalizeElementTarget(raw.element_index ?? raw.elementIndex);
+  if (elIdx !== undefined) out.element_index = elIdx;
+  if (raw.selector != null) out.selector = String(raw.selector);
+  if (raw.text != null) out.text = String(raw.text);
+  if (raw.region && typeof raw.region === "object") out.region = raw.region;
+  if (raw.x != null) out.x = Number(raw.x);
+  if (raw.y != null) out.y = Number(raw.y);
+  if (raw.side != null) out.side = String(raw.side);
+  if (raw.normalized !== undefined) out.normalized = Boolean(raw.normalized);
+  return out;
+}
+
+function normalizeAnnotationTourStep(raw) {
+  if (!raw || typeof raw !== "object") return raw;
+  const out = { ...raw };
+  const elIdx = normalizeElementTarget(raw.element_index ?? raw.elementIndex);
+  if (elIdx !== undefined) {
+    out.element_index = elIdx;
+    delete out.elementIndex;
+  }
+  if (raw.target && typeof raw.target === "object" && !Array.isArray(raw.target)) {
+    out.target = normalizeAnnotationEndpoint(raw.target);
+  }
+  if (raw.arrow && typeof raw.arrow === "object") {
+    out.arrow = {
+      ...raw.arrow,
+      ...(raw.arrow.from !== undefined ? { from: normalizeAnnotationEndpoint(raw.arrow.from) } : {}),
+      ...(raw.arrow.to !== undefined ? { to: normalizeAnnotationEndpoint(raw.arrow.to) } : {}),
+    };
+  }
+  if (raw.scroll_into_view !== undefined || raw.scrollIntoView !== undefined) {
+    out.scroll_into_view = Boolean(raw.scroll_into_view ?? raw.scrollIntoView);
+    delete out.scrollIntoView;
+  }
+  return out;
+}
+
+function normalizeAnnotateSpec(raw = {}, isSubItem = false) {
+  if (!raw || typeof raw !== "object") return {};
+  const out = {};
+  const rawAction = raw.action ?? (isSubItem ? raw.kind ?? raw.type : undefined);
+  if (rawAction != null && String(rawAction).trim() !== "") {
+    const act = String(rawAction).trim().toLowerCase();
+    if (!SUPPORTED_ANNOTATE_ACTIONS.has(act)) {
+      throw new TypeError(
+        `Unsupported browser_annotate action '${act}'. Supported: ${Array.from(SUPPORTED_ANNOTATE_ACTIONS).join(", ")}`,
+      );
+    }
+    out.action = act;
+  }
+  if (Array.isArray(raw.items)) {
+    out.items = raw.items.map((item) => normalizeAnnotateSpec(item, true));
+  }
+  if (raw.target !== undefined) out.target = normalizeAnnotationEndpoint(raw.target);
+  const elIdx = normalizeElementTarget(raw.element_index ?? raw.elementIndex);
+  if (elIdx !== undefined) out.element_index = elIdx;
+  if (raw.selector != null) out.selector = String(raw.selector);
+  if (raw.text != null) out.text = String(raw.text);
+  if (raw.region && typeof raw.region === "object") out.region = raw.region;
+  if (raw.x != null) out.x = Number(raw.x);
+  if (raw.y != null) out.y = Number(raw.y);
+  if (raw.normalized !== undefined) out.normalized = Boolean(raw.normalized);
+  if (raw.from !== undefined) out.from = normalizeAnnotationEndpoint(raw.from);
+  if (raw.to !== undefined) out.to = normalizeAnnotationEndpoint(raw.to);
+  if (raw.curvature != null) out.curvature = Number(raw.curvature);
+  if (Array.isArray(raw.points)) out.points = raw.points;
+  if (raw.closed !== undefined) out.closed = Boolean(raw.closed);
+  if (raw.stroke_width != null || raw.strokeWidth != null) {
+    out.stroke_width = Number(raw.stroke_width ?? raw.strokeWidth);
+  }
+  if (raw.label != null) out.label = String(raw.label);
+  if (raw.detail != null) out.detail = String(raw.detail);
+  if (raw.badge != null) out.badge = typeof raw.badge === "number" ? raw.badge : String(raw.badge);
+  if (raw.color != null) out.color = String(raw.color).trim().toLowerCase();
+  if (raw.dim !== undefined) out.dim = Boolean(raw.dim);
+  if (raw.scroll_into_view !== undefined || raw.scrollIntoView !== undefined) {
+    out.scroll_into_view = Boolean(raw.scroll_into_view ?? raw.scrollIntoView);
+  }
+  if (Array.isArray(raw.steps)) {
+    out.steps = raw.steps.map(normalizeAnnotationTourStep);
+  }
+  if (raw.start_index != null || raw.startIndex != null) {
+    out.start_index = Number(raw.start_index ?? raw.startIndex);
+  }
+  if (raw.advance_on_click !== undefined || raw.advanceOnClick !== undefined) {
+    out.advance_on_click = Boolean(raw.advance_on_click ?? raw.advanceOnClick);
+  }
+  if (raw.id != null) out.id = String(raw.id);
+  if (raw.clear_existing !== undefined || raw.clearExisting !== undefined) {
+    out.clear_existing = Boolean(raw.clear_existing ?? raw.clearExisting);
+  }
+  if (raw.ttl_ms != null || raw.ttlMs != null) {
+    out.ttl_ms = Number(raw.ttl_ms ?? raw.ttlMs);
+  }
+  return out;
 }
 
 function formatCanonicalTabId(ctrl) {
@@ -352,11 +467,16 @@ export function createComputerUseServer({
     return list.length === 1 ? launched[0] : { apps: launched };
   }
 
-  async function appendOptionalBrowserScreenshot(content, ctrl, { markOnly, includeCursor }) {
+  async function appendOptionalBrowserScreenshot(
+    content,
+    ctrl,
+    { markOnly, includeCursor, includeAnnotations = false },
+  ) {
     try {
       const shot = await ctrl.getScreenshot({
         markOnly,
         includeCursor,
+        ...(includeAnnotations ? { includeAnnotations: true } : {}),
         allowDegrade: true,
       });
       if (shot?.base64) {
@@ -482,8 +602,13 @@ export function createComputerUseServer({
     const ctrl = await resolveTabFromArgs(args);
     const displayId = formatCanonicalTabId(ctrl);
     const includeCursor = Boolean(args.include_cursor ?? args.includeCursor);
+    const includeAnnotations = Boolean(args.include_annotations ?? args.includeAnnotations);
     if (args.screenshot_only ?? args.screenshotOnly) {
-      const shot = await ctrl.getScreenshot({ markOnly: true, includeCursor });
+      const shot = await ctrl.getScreenshot({
+        markOnly: true,
+        includeCursor,
+        ...(includeAnnotations ? { includeAnnotations: true } : {}),
+      });
       return {
         content: [
           { type: "text", text: `Captured screenshot for ${displayId}` },
@@ -508,7 +633,11 @@ export function createComputerUseServer({
     });
     const content = [{ type: "text", text: ax.stateText }];
     if (args.include_screenshot ?? args.includeScreenshot) {
-      await appendOptionalBrowserScreenshot(content, ctrl, { markOnly: false, includeCursor });
+      await appendOptionalBrowserScreenshot(content, ctrl, {
+        markOnly: false,
+        includeCursor,
+        includeAnnotations,
+      });
     }
     return { content };
   }
@@ -950,6 +1079,7 @@ export function createComputerUseServer({
         ? Math.max(1, Math.floor(Number(maxElementsRaw)))
         : undefined;
     const includeScreenshot = Boolean(args.include_screenshot ?? args.includeScreenshot);
+    const includeAnnotations = Boolean(args.include_annotations ?? args.includeAnnotations);
     if (returnStateMode !== "none") {
       const ax = await ctrl.getAXState({
         disableDiffing: returnStateMode === "full" || Boolean(args.disable_diff ?? args.disableDiff),
@@ -962,6 +1092,55 @@ export function createComputerUseServer({
       await appendOptionalBrowserScreenshot(content, ctrl, {
         markOnly: returnStateMode === "none",
         includeCursor,
+        includeAnnotations,
+      });
+    }
+
+    return { content };
+  }
+
+  async function runBrowserAnnotate(args = {}) {
+    const ctrl = await resolveTabFromArgs(args);
+    const displayId = formatCanonicalTabId(ctrl);
+    const spec = normalizeAnnotateSpec(args, false);
+
+    if (!spec.action && (!Array.isArray(spec.items) || spec.items.length === 0)) {
+      throw new TypeError("browser_annotate requires 'action' or a non-empty 'items' array");
+    }
+
+    let res;
+    if (spec.action === "clear" && (!Array.isArray(spec.items) || spec.items.length === 0)) {
+      if (typeof ctrl.clearAnnotations === "function") {
+        res = await ctrl.clearAnnotations(spec.id != null ? { id: spec.id } : {});
+      } else if (typeof ctrl.annotate === "function") {
+        res = await ctrl.annotate(spec);
+      } else {
+        throw new Error(`Tab '${displayId}' does not support browser_annotate`);
+      }
+    } else {
+      if (typeof ctrl.annotate !== "function") {
+        throw new Error(`Tab '${displayId}' does not support browser_annotate`);
+      }
+      res = await ctrl.annotate(spec);
+    }
+
+    const payload = {
+      tabId: displayId,
+      ...(res && typeof res === "object" ? res : { ok: true, result: res }),
+    };
+    const content = [{ type: "text", text: JSON.stringify(payload, null, 2) }];
+
+    const includeScreenshot = Boolean(args.include_screenshot ?? args.includeScreenshot);
+    if (includeScreenshot) {
+      const includeCursor = Boolean(args.include_cursor ?? args.includeCursor);
+      const includeAnnotations =
+        args.include_annotations !== undefined || args.includeAnnotations !== undefined
+          ? Boolean(args.include_annotations ?? args.includeAnnotations)
+          : true;
+      await appendOptionalBrowserScreenshot(content, ctrl, {
+        markOnly: true,
+        includeCursor,
+        includeAnnotations,
       });
     }
 
@@ -1146,6 +1325,8 @@ export function createComputerUseServer({
         return runBrowserTabState(step);
       case "browser_tab_action":
         return runBrowserTabAction(step);
+      case "browser_annotate":
+        return runBrowserAnnotate(step);
       case "browser_manage": {
         const out = await runBrowserManage(step);
         return { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] };
@@ -1156,7 +1337,7 @@ export function createComputerUseServer({
       }
       default:
         throw new TypeError(
-          `Step #${index + 1} has unsupported kind '${step.kind}'. Supported kinds: window_action, get_window_state, manage_windows, launch_app, browser_open_tab, browser_tab_state, browser_tab_action, browser_manage, cursor_control`,
+          `Step #${index + 1} has unsupported kind '${step.kind}'. Supported kinds: window_action, get_window_state, manage_windows, launch_app, browser_open_tab, browser_tab_state, browser_tab_action, browser_annotate, browser_manage, cursor_control`,
         );
     }
   }
@@ -1526,7 +1707,7 @@ export function createComputerUseServer({
           group_color: {
             type: "string",
             enum: ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"],
-            description: "Tab Group color (default 'cyan').",
+            description: "Tab Group color (default 'green').",
           },
           ungroup: {
             type: "boolean",
@@ -1560,6 +1741,7 @@ export function createComputerUseServer({
           browser_id: { type: "string", description: "Optional browser filter when matching by tab_url." },
           include_screenshot: { type: "boolean", description: "Include live CDP JPEG screenshot (default false)." },
           include_cursor: { type: "boolean", description: "Include in-tab virtual cursor & highlight overlay in screenshot (default false)." },
+          include_annotations: { type: "boolean", description: "Preserve live browser_annotate drawings in screenshot (default false)." },
           screenshot_only: { type: "boolean", description: "Return only screenshot (resets AX diff baseline)." },
           disable_diff: { type: "boolean", description: "Return full DOM/AX tree instead of diff." },
           return_state: {
@@ -1716,9 +1898,199 @@ export function createComputerUseServer({
           },
           include_screenshot: { type: "boolean", description: "Include updated live screenshot (default false)." },
           include_cursor: { type: "boolean", description: "Include virtual cursor overlay in screenshot (default false)." },
+          include_annotations: { type: "boolean", description: "Preserve live browser_annotate drawings in screenshot (default false)." },
         },
       },
       handler: runBrowserTabAction,
+    },
+
+    {
+      name: "browser_annotate",
+      description:
+        "Render non-blocking visual coaching annotations directly on a live browser tab (spotlight, curved Bezier arrow, box, circle, underline, freehand path, callout pin, interactive tour, batch items[], or clear) without mutating page state or blocking user clicks. Prefer this whenever showing where something is, guiding the user, or highlighting/drawing on a page.",
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
+      inputSchema: {
+        type: "object",
+        properties: {
+          tab_id: { type: "string", description: "Tab ID (e.g. 'ext-tab-42', 'ext:chrome:42', 'tab-1', 'safari:w1:t1')." },
+          tab_url: { type: "string", description: "Match an open controllable tab by URL instead of tab_id." },
+          browser_id: { type: "string", description: "Optional browser filter when matching by tab_url." },
+          action: {
+            type: "string",
+            enum: ["spotlight", "arrow", "box", "circle", "underline", "freehand", "callout", "tour", "clear"],
+            description: "Annotation primitive to render (optional when 'items' is provided).",
+          },
+          items: {
+            type: "array",
+            description:
+              "Batch multiple annotation primitives in one call; each item accepts 'action' (or 'kind'/'type') plus target/style fields.",
+            items: {
+              type: "object",
+              properties: {
+                action: {
+                  type: "string",
+                  enum: ["spotlight", "arrow", "box", "circle", "underline", "freehand", "callout", "tour", "clear"],
+                },
+                id: { type: "string" },
+                element_index: { anyOf: [{ type: "number" }, { type: "string" }] },
+                selector: { type: "string" },
+                text: { type: "string" },
+                label: { type: "string" },
+                detail: { type: "string" },
+                badge: { anyOf: [{ type: "string" }, { type: "number" }] },
+                color: { type: "string", enum: ["emerald", "amber", "terracotta", "slate"] },
+              },
+              additionalProperties: true,
+            },
+          },
+          element_index: {
+            anyOf: [{ type: "number" }, { type: "string" }],
+            description: "Target element index [N] or cross-origin OOPIF target 'f1:12' from browser_tab_state.",
+          },
+          selector: { type: "string", description: "CSS selector, 'text=...', or 'role=...' target." },
+          text: { type: "string", description: "Plain text substring fallback target on the page." },
+          region: {
+            type: "object",
+            description: "Explicit viewport (or normalized 0..1) rectangle target.",
+            properties: {
+              x: { type: "number" },
+              y: { type: "number" },
+              width: { type: "number" },
+              height: { type: "number" },
+              normalized: { type: "boolean" },
+            },
+          },
+          x: { type: "number", description: "Viewport (or normalized 0..1) X coordinate." },
+          y: { type: "number", description: "Viewport (or normalized 0..1) Y coordinate." },
+          normalized: {
+            type: "boolean",
+            description: "Interpret coordinates/points/region as normalized 0..1 viewport ratios (auto-detected when all values are in [0,1]).",
+          },
+          from: {
+            description: "For action='arrow': start anchor (element/selector/region/point object, [x, y], or selector string; auto-placed if omitted).",
+            anyOf: [
+              {
+                type: "object",
+                properties: {
+                  element_index: { anyOf: [{ type: "number" }, { type: "string" }] },
+                  selector: { type: "string" },
+                  text: { type: "string" },
+                  region: { type: "object", additionalProperties: true },
+                  x: { type: "number" },
+                  y: { type: "number" },
+                  side: { type: "string", enum: ["top", "right", "bottom", "left", "center", "auto"] },
+                  normalized: { type: "boolean" },
+                },
+                additionalProperties: true,
+              },
+              { type: "array", items: { type: "number" } },
+              { type: "string" },
+            ],
+          },
+          to: {
+            description: "For action='arrow': end anchor (element/selector/region/point object, [x, y], or selector string; falls back to target).",
+            anyOf: [
+              {
+                type: "object",
+                properties: {
+                  element_index: { anyOf: [{ type: "number" }, { type: "string" }] },
+                  selector: { type: "string" },
+                  text: { type: "string" },
+                  region: { type: "object", additionalProperties: true },
+                  x: { type: "number" },
+                  y: { type: "number" },
+                  side: { type: "string", enum: ["top", "right", "bottom", "left", "center", "auto"] },
+                  normalized: { type: "boolean" },
+                },
+                additionalProperties: true,
+              },
+              { type: "array", items: { type: "number" } },
+              { type: "string" },
+            ],
+          },
+          curvature: { type: "number", description: "For action='arrow': Bezier curvature (-1 to 1, default 0.26)." },
+          points: {
+            type: "array",
+            description: "For action='freehand': ordered viewport or normalized 0..1 points ([x, y] or { x, y }, min 2).",
+            items: {
+              anyOf: [
+                { type: "array", items: { type: "number" } },
+                {
+                  type: "object",
+                  properties: { x: { type: "number" }, y: { type: "number" } },
+                },
+              ],
+            },
+          },
+          closed: { type: "boolean", description: "For action='freehand': close path into a loop (default false)." },
+          stroke_width: { type: "number", description: "For action='freehand': stroke width in px (2-8, default 3)." },
+          label: { type: "string", description: "Short editorial callout title or arrow label." },
+          detail: { type: "string", description: "Optional concise coaching explanation shown below 'label'." },
+          badge: {
+            anyOf: [{ type: "string" }, { type: "number" }],
+            description: "Optional numbered or short step badge (e.g. '1', 'Step 2').",
+          },
+          color: {
+            type: "string",
+            enum: ["emerald", "amber", "terracotta", "slate"],
+            description: "Semantic highlight color palette (default 'emerald').",
+          },
+          dim: {
+            type: "boolean",
+            description: "Apply a soft feathered scrim cutout around spotlight targets (default false).",
+          },
+          scroll_into_view: {
+            type: "boolean",
+            description: "Smoothly scroll offscreen element targets into view before drawing (default true).",
+          },
+          steps: {
+            type: "array",
+            description: "For action='tour': ordered spatial walkthrough steps.",
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string" },
+                target: { anyOf: [{ type: "object", additionalProperties: true }, { type: "string" }] },
+                element_index: { anyOf: [{ type: "number" }, { type: "string" }] },
+                selector: { type: "string" },
+                text: { type: "string" },
+                region: { type: "object", additionalProperties: true },
+                label: { type: "string" },
+                detail: { type: "string" },
+                badge: { anyOf: [{ type: "string" }, { type: "number" }] },
+                arrow: { anyOf: [{ type: "boolean" }, { type: "object", additionalProperties: true }] },
+                dim: { type: "boolean" },
+                color: { type: "string", enum: ["emerald", "amber", "terracotta", "slate"] },
+                scroll_into_view: { type: "boolean" },
+              },
+              additionalProperties: true,
+            },
+          },
+          start_index: { type: "number", description: "For action='tour': starting 0-based step index (default 0)." },
+          advance_on_click: {
+            type: "boolean",
+            description: "For action='tour': passively advance when the user clicks the spotlighted target (never blocks clicks).",
+          },
+          id: { type: "string", description: "Optional annotation ID to update in-place or remove via action='clear'." },
+          clear_existing: {
+            type: "boolean",
+            description: "Clear existing annotations on the tab before rendering new ones (default false).",
+          },
+          ttl_ms: {
+            type: "number",
+            description: "Optional auto-dismiss timeout in ms (0 = stay until cleared or Esc).",
+          },
+          include_screenshot: {
+            type: "boolean",
+            description: "Capture a live JPEG screenshot with annotations visible (include_annotations=true) to visually verify drawings (default false).",
+          },
+          include_cursor: {
+            type: "boolean",
+            description: "Include virtual cursor overlay when include_screenshot=true (default false).",
+          },
+        },
+      },
+      handler: runBrowserAnnotate,
     },
 
     {
@@ -1853,6 +2225,7 @@ export function createComputerUseServer({
                     "browser_open_tab",
                     "browser_tab_state",
                     "browser_tab_action",
+                    "browser_annotate",
                     "browser_manage",
                     "cursor_control",
                   ],
@@ -1878,6 +2251,7 @@ export function createComputerUseServer({
                     "browser_open_tab",
                     "browser_tab_state",
                     "browser_tab_action",
+                    "browser_annotate",
                     "browser_manage",
                     "cursor_control",
                   ],

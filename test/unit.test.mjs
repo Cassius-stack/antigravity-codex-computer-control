@@ -13,6 +13,7 @@ import {
   BUILD_AX_SNAPSHOT_EXPR,
   planCodexCursorMotion,
   simulateCodexSpring,
+  buildBrowserCursorOverlayExpr,
   buildPasteExpr,
   buildLocatorPipelineExpr,
   buildDomSnapshotExpr,
@@ -22,6 +23,10 @@ import {
   buildInitUploadStagingExpr,
   buildAppendUploadChunkExpr,
   buildCommitDataTransferUploadExpr,
+  buildAnnotatePageExpr,
+  buildClearAnnotationsExpr,
+  buildSetAnnotationsTemporarilyHiddenExpr,
+  buildGetAnnotationStateExpr,
 } from "../src/browser-ax.mjs";
 import { formatCdpExceptionDetails, parseFrameTargetRef } from "../src/cdp-client.mjs";
 import { registerProcessErrorHandlers } from "../src/server.mjs";
@@ -1481,4 +1486,383 @@ test("v7 DataTransfer Upload in Open Shadow DOM & CUAReplRuntime tab.evaluate(fn
   assert.equal(actionCalls[1].kind, "scroll");
   assert.equal(actionCalls[1].dir, "down");
   assert.equal(actionCalls[1].pages, 2);
+});
+
+test("v8 Emerald Diffusive Edge Glow, On-Page Annotation Engine (All 9 Primitives + Batch + Trusted-Types CSP) & cua_repl tab.annotate/clearAnnotations", async () => {
+  // 1. Strict Trusted-Types DOM factory (throws on any innerHTML/outerHTML/insertAdjacentHTML)
+  const elementsById = new Map();
+  const winListeners = new Map();
+  const docListeners = new Map();
+  let svgCreateCount = 0;
+
+  const makeStrictDomNode = (tag, ns = null) => {
+    const attrs = new Map();
+    const classSet = new Set();
+    const listeners = new Map();
+    let text = "";
+    const node = {
+      nodeType: 1,
+      namespaceURI: ns,
+      tagName: String(tag).toUpperCase(),
+      id: "",
+      parentElement: null,
+      parentNode: null,
+      children: [],
+      childNodes: [],
+      shadowRoot: null,
+      isConnected: true,
+      style: { cssText: "", display: "", opacity: "", transform: "", left: "", top: "", width: "", height: "" },
+      _rect: { left: 140, top: 120, width: 180, height: 42, right: 320, bottom: 162 },
+      classList: {
+        add: (...c) => c.forEach((k) => classSet.add(k)),
+        remove: (...c) => c.forEach((k) => classSet.delete(k)),
+        toggle: (k, f) => {
+          const on = f === undefined ? !classSet.has(k) : Boolean(f);
+          if (on) classSet.add(k);
+          else classSet.delete(k);
+          return on;
+        },
+        contains: (k) => classSet.has(k),
+      },
+      set className(v) {
+        classSet.clear();
+        String(v || "").split(/\s+/).filter(Boolean).forEach((k) => classSet.add(k));
+      },
+      get className() {
+        return [...classSet].join(" ");
+      },
+      set textContent(v) {
+        text = String(v ?? "");
+        if (text === "") {
+          node.children = [];
+          node.childNodes = [];
+        }
+      },
+      get textContent() {
+        if (text) return text;
+        return node.children.map((c) => c.textContent || "").join("");
+      },
+      set innerHTML(_v) {
+        throw new Error("Trusted Types CSP violation: innerHTML assignment forbidden");
+      },
+      set outerHTML(_v) {
+        throw new Error("Trusted Types CSP violation: outerHTML assignment forbidden");
+      },
+      insertAdjacentHTML() {
+        throw new Error("Trusted Types CSP violation: insertAdjacentHTML forbidden");
+      },
+      setAttribute(k, v) {
+        const s = String(v);
+        attrs.set(k, s);
+        if (k === "id") {
+          node.id = s;
+          elementsById.set(s, node);
+        } else if (k === "class") {
+          node.className = s;
+        }
+      },
+      getAttribute: (k) => attrs.get(k) ?? null,
+      hasAttribute: (k) => attrs.has(k),
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild(ch) {
+        if (ch && typeof ch === "object") {
+          ch.parentElement = node;
+          ch.parentNode = node;
+          ch.isConnected = true;
+          node.children.push(ch);
+          node.childNodes.push(ch);
+          if (ch.id) elementsById.set(ch.id, ch);
+        }
+        return ch;
+      },
+      replaceChildren(...items) {
+        node.children = [];
+        node.childNodes = [];
+        for (const it of items) node.appendChild(it);
+      },
+      remove() {
+        node.isConnected = false;
+        if (node.id && elementsById.get(node.id) === node) elementsById.delete(node.id);
+        if (node.parentElement) {
+          node.parentElement.children = node.parentElement.children.filter((c) => c !== node);
+          node.parentElement.childNodes = node.parentElement.childNodes.filter((c) => c !== node);
+        }
+      },
+      attachShadow() {
+        const sr = makeStrictDomNode("shadow-root");
+        sr.nodeType = 11;
+        node.shadowRoot = sr;
+        return sr;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        listeners.get(type)?.delete(fn);
+      },
+      dispatchEvent(ev) {
+        for (const fn of [...(listeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+      click() {
+        const ev = { type: "click", target: node, preventDefault() {}, stopPropagation() {} };
+        node.dispatchEvent(ev);
+      },
+      getBoundingClientRect: () => ({ ...node._rect }),
+      scrollIntoView() {},
+      closest(sel) {
+        let cur = node;
+        while (cur) {
+          if (cur.matches?.(sel)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      matches(sel) {
+        for (const part of String(sel).split(",").map((s) => s.trim())) {
+          if (!part) continue;
+          if (part.startsWith("#") && node.id === part.slice(1)) return true;
+          if (part.startsWith(".") && classSet.has(part.slice(1))) return true;
+          const attrM = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(part);
+          if (attrM) {
+            if (attrM[2] === undefined ? attrs.has(attrM[1]) : attrs.get(attrM[1]) === attrM[2]) return true;
+          }
+          if (node.tagName.toLowerCase() === part.toLowerCase()) return true;
+        }
+        return false;
+      },
+      querySelector(sel) {
+        return node.querySelectorAll(sel)[0] || null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (root) => {
+          for (const c of root.children || []) {
+            if (c.matches?.(sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(node);
+        return out;
+      },
+    };
+    return node;
+  };
+
+  const docRoot = makeStrictDomNode("html");
+  const body = makeStrictDomNode("body");
+  const deployBtn = makeStrictDomNode("button");
+  deployBtn.setAttribute("id", "deploy-btn");
+  deployBtn.textContent = "Deploy Release";
+  deployBtn._rect = { left: 220, top: 180, width: 160, height: 42, right: 380, bottom: 222 };
+  const metricsCard = makeStrictDomNode("div");
+  metricsCard.setAttribute("id", "metrics-card");
+  metricsCard.textContent = "Latency p95: 18ms";
+  metricsCard._rect = { left: 540, top: 180, width: 220, height: 80, right: 760, bottom: 260 };
+  body.appendChild(deployBtn);
+  body.appendChild(metricsCard);
+  docRoot.appendChild(body);
+
+  const doc = {
+    nodeType: 9,
+    documentElement: docRoot,
+    body,
+    title: "Canary Console",
+    createElement: (t) => makeStrictDomNode(t),
+    createElementNS: (ns, t) => {
+      if (ns === "http://www.w3.org/2000/svg") svgCreateCount++;
+      return makeStrictDomNode(t, ns);
+    },
+    getElementById: (id) => elementsById.get(id) ?? null,
+    querySelector: (sel) => docRoot.querySelector(sel),
+    querySelectorAll: (sel) => docRoot.querySelectorAll(sel),
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => {
+      docListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent: (ev) => {
+      for (const fn of [...(docListeners.get(ev.type) || [])]) fn(ev);
+      return true;
+    },
+  };
+  deployBtn.ownerDocument = doc;
+  metricsCard.ownerDocument = doc;
+
+  const vmCtx = vm.createContext({
+    window: null,
+    document: doc,
+    location: { href: "https://console.example.test/canary" },
+    innerWidth: 1280,
+    innerHeight: 800,
+    scrollX: 0,
+    scrollY: 0,
+    performance: { now: () => 1000 },
+    getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1", pointerEvents: "auto" }),
+    CustomEvent: class CustomEvent {
+      constructor(type, opts = {}) {
+        this.type = type;
+        this.detail = opts.detail;
+      }
+    },
+    MutationObserver: class MutationObserver {
+      constructor(cb) { this.cb = cb; }
+      observe() {}
+      disconnect() {}
+    },
+    addEventListener: (type, fn) => {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => {
+      winListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent: (ev) => {
+      for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev);
+      return true;
+    },
+    requestAnimationFrame: (fn) => { fn(1016); return 1; },
+    cancelAnimationFrame: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    CSS: { escape: (s) => s },
+    Node: { ELEMENT_NODE: 1 },
+  });
+  vmCtx.window = vmCtx;
+  doc.defaultView = vmCtx;
+  vmCtx.__agCuaMap = new Map([[1, deployBtn], [2, metricsCard]]);
+
+  // 2. Verify Emerald Diffusive Edge Glow optics (pill-free, zero hard lines, zero cyan-blue)
+  const glowRes = vm.runInContext(buildBrowserCursorOverlayExpr({ instant: true, sessionChrome: true }), vmCtx);
+  assert.equal(glowRes.ok, true);
+  const cursorHost = elementsById.get("__ag_cua_cursor_host__");
+  const cursorSr = cursorHost.shadowRoot;
+  assert.ok(cursorSr.querySelector(".ag-viewport-shimmer"), "Expected .ag-viewport-shimmer");
+  assert.ok(cursorSr.querySelector(".ag-viewport-shimmer-sweep"), "Expected .ag-viewport-shimmer-sweep");
+  assert.ok(cursorSr.querySelector(".ag-viewport-aura"), "Expected .ag-viewport-aura");
+  assert.equal(cursorSr.querySelector(".ag-session-chrome").getAttribute("data-ag-optics"), "emerald-diffusive");
+  assert.equal(cursorSr.querySelector(".ag-takeover-btn"), null);
+  assert.equal(cursorSr.querySelector(".ag-badge"), null);
+  const glowCss = cursorSr.querySelector("style").textContent;
+  assert.match(glowCss, /#10b981/);
+  assert.match(glowCss, /#34d399/);
+  assert.match(glowCss, /mask-composite:\s*add/);
+  assert.match(glowCss, /filter:\s*blur\(28px\)/);
+  assert.doesNotMatch(glowCss, /padding:\s*2\.5px/, "Emerald glow must have ZERO hard 2.5px cutout");
+  assert.doesNotMatch(glowCss, /border:\s*2px\s+solid/i, "Emerald glow must have ZERO border: 2px solid even in reduced-motion");
+  assert.doesNotMatch(glowCss, /#38bdf8|#0ea5e9|#818cf8|#bae6fd/i, "Emerald glow must contain ZERO cyan-blue perimeter hexes");
+
+  // 3. Verify browser_annotate engine: batch items[] covering spotlight, arrow, box, circle, underline, freehand, callout
+  const batchAnn = vm.runInContext(
+    buildAnnotatePageExpr({
+      clear_existing: true,
+      items: [
+        { id: "spot-1", action: "spotlight", element_index: 1, dim: true, label: "Deploy button", detail: "Ship canary to 5%", badge: "1", color: "emerald" },
+        { id: "arr-1", action: "arrow", from: { element_index: 1, side: "right" }, to: { element_index: 2, side: "left" }, label: "Watch latency", color: "emerald" },
+        { id: "box-1", action: "box", selector: "#metrics-card", label: "SLO panel", color: "amber" },
+        { id: "circ-1", action: "circle", region: { x: 210, y: 170, width: 180, height: 60 }, color: "terracotta" },
+        { id: "ul-1", action: "underline", selector: "#deploy-btn", color: "emerald" },
+        { id: "fh-1", action: "freehand", points: [[0.15, 0.2], [0.22, 0.25], [0.3, 0.21]], stroke_width: 3, color: "slate" },
+        { id: "pin-1", action: "callout", x: 650, y: 220, badge: "2", label: "Check p95", detail: "Stay below 45ms" },
+      ],
+    }),
+    vmCtx,
+  );
+  assert.equal(batchAnn.ok, true);
+  assert.equal(batchAnn.count, 7);
+  assert.ok(svgCreateCount >= 10, "Annotation engine must build pure SVG via createElementNS (zero innerHTML)");
+  const annHost = elementsById.get("__ag-annotation-host");
+  assert.ok(annHost, "Expected #__ag-annotation-host mounted");
+  assert.equal(annHost.getAttribute("data-ag-cua-ignore"), "true");
+  const annCss = annHost.shadowRoot.querySelector("style").textContent;
+  assert.match(annCss, /pointer-events:\s*none\s*!important/);
+  assert.ok(annHost.shadowRoot.querySelector("feGaussianBlur"), "Dim spotlight must use feathered SVG feGaussianBlur scrim");
+
+  // AX tree snapshot MUST exclude #__ag-annotation-host
+  const axSnap = vm.runInContext(BUILD_AX_SNAPSHOT_EXPR(), vmCtx);
+  assert.doesNotMatch(axSnap.lines.join("\n"), /__ag-annotation-host|Watch latency|Deploy button/);
+
+  // Auto-hide / restore around default screenshots
+  const hideAnn = vm.runInContext(buildSetAnnotationsTemporarilyHiddenExpr(true), vmCtx);
+  assert.equal(hideAnn.wasPresent, true);
+  assert.equal(annHost.style.display, "none");
+  vm.runInContext(buildSetAnnotationsTemporarilyHiddenExpr(false), vmCtx);
+  assert.equal(annHost.style.display, "");
+
+  // Selective clear by id
+  const afterPartialClear = vm.runInContext(buildClearAnnotationsExpr({ id: "fh-1" }), vmCtx);
+  assert.equal(afterPartialClear.ok, true);
+  assert.equal(afterPartialClear.count, 6);
+
+  // Tour mode + Escape dismissal
+  const tourRes = vm.runInContext(
+    buildAnnotatePageExpr({
+      action: "tour",
+      clear_existing: true,
+      steps: [
+        { element_index: 1, label: "Step 1: Deploy", detail: "Trigger canary rollout", arrow: true, dim: true },
+        { element_index: 2, label: "Step 2: Verify SLO", detail: "Check error rate & p95" },
+      ],
+    }),
+    vmCtx,
+  );
+  assert.equal(tourRes.ok, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(tourRes.activeTour)), { index: 0, total: 2 });
+  const stateSnap = vm.runInContext(buildGetAnnotationStateExpr(), vmCtx);
+  assert.equal(stateSnap.count, 2, "Tour step with arrow: true renders both spotlight and curved arrow");
+  assert.deepEqual(JSON.parse(JSON.stringify(stateSnap.activeTour)), { index: 0, total: 2 });
+
+  // Pressing Escape on document clears annotations and unmounts #__ag-annotation-host
+  doc.dispatchEvent({ type: "keydown", key: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.equal(elementsById.has("__ag-annotation-host"), false, "Escape must dismiss and unmount #__ag-annotation-host");
+
+  // 4. CUAReplRuntime exposes tab.annotate(spec), tab.clearAnnotations(opts), and includeAnnotations on getScreenshot
+  const replCalls = [];
+  const replTab = {
+    id: "ext-tab-88",
+    browserId: "chrome-ext",
+    async getAXState() {
+      return { stateText: "[Summary] ok" };
+    },
+    async annotate(spec) {
+      replCalls.push({ kind: "annotate", spec });
+      return { ok: true, count: 1, ids: ["a1"] };
+    },
+    async clearAnnotations(opts) {
+      replCalls.push({ kind: "clearAnnotations", opts });
+      return { ok: true, count: 0, ids: [] };
+    },
+    async getScreenshot(opts) {
+      replCalls.push({ kind: "getScreenshot", opts });
+      return {
+        base64: Buffer.from("jpeg").toString("base64"),
+        bytes: Buffer.from("jpeg"),
+        mimeType: "image/jpeg",
+      };
+    },
+  };
+  const repl = new CUAReplRuntime({
+    macBridge: {},
+    browserManager: { async getTab() { return replTab; } },
+    diffTracker: new AXDiffTracker(),
+  });
+  const replOut = await repl.execute(`
+    const tab = await cua.getTab("ext-tab-88", { emit: false });
+    const a = await tab.annotate({ action: "spotlight", elementIndex: 1, clearExisting: true, scrollIntoView: true, label: "Go" });
+    await tab.getScreenshot({ includeAnnotations: true, emit: false });
+    const c = await tab.clearAnnotations({ id: "a1" });
+    return { count: a.count, cleared: c.count };
+  `);
+  const parsedOut = JSON.parse(replOut.find((c) => c.type === "text" && c.text.includes('"cleared"')).text);
+  assert.deepEqual(parsedOut, { count: 1, cleared: 0 });
+  assert.equal(replCalls[0].kind, "annotate");
+  assert.equal(replCalls[0].spec.element_index, 1, "tab.annotate must normalize camelCase elementIndex -> element_index");
+  assert.equal(replCalls[0].spec.clear_existing, true);
+  assert.equal(replCalls[1].kind, "getScreenshot");
+  assert.equal(replCalls[1].opts.includeAnnotations, true);
+  assert.equal(replCalls[2].kind, "clearAnnotations");
+  assert.equal(replCalls[2].opts.id, "a1");
 });

@@ -12,6 +12,10 @@ const INLINE_SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_SESSION_BRIEF_CHARS = 1000;
 const MAX_BROWSER_ACTIVITY = 60;
 const MAX_RECORDED_ACTIONS = 120;
+const DEFAULT_WORKSPACE_GROUP_TITLE = "Antigravity";
+const DEFAULT_WORKSPACE_GROUP_COLOR = "green";
+const WORKSPACE_DISSOLVE_DEBOUNCE_MS = 900;
+const WORKSPACE_LAST_AGENT_TAB_DISSOLVE_MS = 150;
 
 const VALID_GROUP_COLORS = new Set([
   "grey",
@@ -159,6 +163,19 @@ const tabOwnership = new Map();
 const releasedScratchTabIds = new Set();
 // sessionMeta: Map<sessionId, { title: string, color: string, groupsByWindow: Map<windowId, groupId> }>
 const sessionMeta = new Map();
+
+// Orderly per-window green "Antigravity" Workspace Tab Group state
+const workspaceGroupByWindow = new Map(); // windowId -> groupId
+const workspaceAnchorTabsByWindow = new Map(); // windowId -> Set<tabId> (user anchor tabs, NEVER closed on cleanup!)
+const userManuallyUngroupedTabs = new Set(); // Set<tabId> (tabs explicitly ungrouped by user — NEVER fight the user)
+const workspaceDissolveTimersByWindow = new Map(); // windowId -> timeoutId
+const programmaticUngroupInFlight = new Set(); // Set<tabId>
+const programmaticGroupRemoveInFlight = new Set(); // Set<groupId>
+const tabWindowIdCache = new Map(); // tabId -> windowId
+const workspaceOpChainByWindow = new Map(); // windowId -> Promise
+
+// Active on-page coaching annotation count per tab (synced with Side Panel)
+const tabAnnotationCountByTabId = new Map(); // tabId -> number
 
 // Expression cache for large repetitive Runtime.evaluate / callFunctionOn scripts (64-entry LRU, <=64 KiB)
 const EXPRESSION_CACHE_MAX_ENTRIES = 64;
@@ -670,13 +687,14 @@ function getPickerSnapshot() {
 }
 
 function normalizeGroupColor(color) {
-  const c = String(color || "cyan").trim().toLowerCase();
+  const c = String(color || DEFAULT_WORKSPACE_GROUP_COLOR).trim().toLowerCase();
   if (VALID_GROUP_COLORS.has(c)) return c;
   if (c === "gray") return "grey";
+  if (c === "emerald" || c === "mint" || c === "jade") return "green";
   if (c === "sky" || c === "teal" || c === "aqua") return "cyan";
   if (c === "violet" || c === "indigo") return "purple";
   if (c === "amber") return "orange";
-  return "cyan";
+  return DEFAULT_WORKSPACE_GROUP_COLOR;
 }
 
 function sanitizeForContextEnvelope(rawText) {
@@ -1153,8 +1171,8 @@ function getOrCreateSession(sessionId = "default", defaults = {}) {
   if (!meta) {
     meta = {
       sessionId: sid,
-      title: defaults.title || "Antigravity",
-      color: normalizeGroupColor(defaults.color || "cyan"),
+      title: defaults.title || DEFAULT_WORKSPACE_GROUP_TITLE,
+      color: normalizeGroupColor(defaults.color || DEFAULT_WORKSPACE_GROUP_COLOR),
       groupsByWindow: new Map(),
     };
     sessionMeta.set(sid, meta);
@@ -1177,9 +1195,17 @@ async function persistSessionState() {
         groupsByWindow: Array.from(m.groupsByWindow.entries()),
       },
     ]);
+    const workspaceState = {
+      groupsByWindow: Array.from(workspaceGroupByWindow.entries()),
+      anchorsByWindow: Array.from(workspaceAnchorTabsByWindow.entries())
+        .map(([wid, set]) => [wid, Array.from(set)])
+        .filter(([, ids]) => ids.length > 0),
+      manuallyUngroupedTabs: Array.from(userManuallyUngroupedTabs),
+    };
     await chrome.storage.session.set({
       agOwnership: ownershipEntries,
       agSessions: sessionsEntries,
+      agWorkspaceState: workspaceState,
     });
   } catch {}
 }
@@ -1191,7 +1217,12 @@ async function restoreSessionState() {
   sessionStateRestoredPromise = (async () => {
     try {
       if (!chrome.storage?.session) return;
-      const data = await chrome.storage.session.get(["agOwnership", "agSessions", "agTabPanelState"]);
+      const data = await chrome.storage.session.get([
+        "agOwnership",
+        "agSessions",
+        "agTabPanelState",
+        "agWorkspaceState",
+      ]);
       if (Array.isArray(data?.agOwnership)) {
         for (const [tabId, info] of data.agOwnership) {
           if (
@@ -1210,10 +1241,56 @@ async function restoreSessionState() {
           if (sid && raw && typeof raw === "object" && !sessionMeta.has(sid)) {
             sessionMeta.set(sid, {
               sessionId: sid,
-              title: raw.title || "Antigravity",
-              color: normalizeGroupColor(raw.color || "cyan"),
+              title: raw.title || DEFAULT_WORKSPACE_GROUP_TITLE,
+              color: normalizeGroupColor(raw.color || DEFAULT_WORKSPACE_GROUP_COLOR),
               groupsByWindow: new Map(Array.isArray(raw.groupsByWindow) ? raw.groupsByWindow : []),
             });
+          }
+        }
+      }
+      if (data?.agWorkspaceState && typeof data.agWorkspaceState === "object") {
+        const ws = data.agWorkspaceState;
+        if (Array.isArray(ws.groupsByWindow)) {
+          for (const [wid, gid] of ws.groupsByWindow) {
+            const winId = Number(wid);
+            const groupId = Number(gid);
+            if (
+              Number.isInteger(winId) &&
+              winId >= 0 &&
+              Number.isInteger(groupId) &&
+              groupId >= 0 &&
+              !workspaceGroupByWindow.has(winId)
+            ) {
+              workspaceGroupByWindow.set(winId, groupId);
+            }
+          }
+        }
+        if (Array.isArray(ws.anchorsByWindow)) {
+          for (const [wid, ids] of ws.anchorsByWindow) {
+            const winId = Number(wid);
+            if (!Number.isInteger(winId) || winId < 0 || !Array.isArray(ids)) continue;
+            let anchorSet = workspaceAnchorTabsByWindow.get(winId);
+            if (!anchorSet) {
+              anchorSet = new Set();
+              workspaceAnchorTabsByWindow.set(winId, anchorSet);
+            }
+            for (const rawTid of ids) {
+              const tid = Number(rawTid);
+              if (Number.isInteger(tid) && tid > 0 && !removedTabIdsDuringRestore.has(tid)) {
+                anchorSet.add(tid);
+              }
+            }
+            if (anchorSet.size === 0) {
+              workspaceAnchorTabsByWindow.delete(winId);
+            }
+          }
+        }
+        if (Array.isArray(ws.manuallyUngroupedTabs)) {
+          for (const rawTid of ws.manuallyUngroupedTabs) {
+            const tid = Number(rawTid);
+            if (Number.isInteger(tid) && tid > 0 && !removedTabIdsDuringRestore.has(tid)) {
+              userManuallyUngroupedTabs.add(tid);
+            }
           }
         }
       }
@@ -1762,6 +1839,9 @@ async function buildAllTabsSnapshot() {
     const own = tabOwnership.get(t.id) || null;
     const tabUrl = t.url || t.pendingUrl || "";
     if (t.id && tabUrl) setCachedTabUrl(t.id, tabUrl);
+    if (t.id && typeof t.windowId === "number" && t.windowId >= 0) {
+      tabWindowIdCache.set(t.id, t.windowId);
+    }
     return {
       tabId: t.id,
       windowId: t.windowId,
@@ -1784,11 +1864,431 @@ async function buildAllTabsSnapshot() {
   });
 }
 
+function runSerializedForWindow(windowId, fn) {
+  const winId = Number(windowId);
+  if (!Number.isInteger(winId) || winId < 0) return Promise.resolve(null);
+  const prev = workspaceOpChainByWindow.get(winId) || Promise.resolve();
+  const run = prev.then(
+    () => fn(),
+    () => fn(),
+  );
+  const tail = run.then(
+    () => {},
+    () => {},
+  );
+  workspaceOpChainByWindow.set(winId, tail);
+  tail.finally(() => {
+    if (workspaceOpChainByWindow.get(winId) === tail) {
+      workspaceOpChainByWindow.delete(winId);
+    }
+  });
+  return run;
+}
+
+function cancelWorkspaceDissolveTimer(windowId) {
+  const winId = Number(windowId);
+  const timer = workspaceDissolveTimersByWindow.get(winId);
+  if (timer) {
+    clearTimeout(timer);
+    workspaceDissolveTimersByWindow.delete(winId);
+  }
+}
+
+function isNonGroupableTabUrl(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url) return false;
+  return /^(?:chrome-extension|devtools|chrome-untrusted):\/\//i.test(url);
+}
+
+function hasOpenSidePanelInWindow(windowId) {
+  const winId = Number(windowId);
+  if (!Number.isInteger(winId) || winId < 0) return false;
+  for (const port of sidepanelPorts) {
+    const meta = sidepanelPortMeta.get(port);
+    if (!meta) continue;
+    if (meta.windowId === winId) return true;
+    if (meta.windowId == null && meta.tabId != null && tabWindowIdCache.get(meta.tabId) === winId) {
+      return true;
+    }
+    if (meta.windowId == null && meta.tabId == null && (lastFocusedWindowId == null || lastFocusedWindowId === winId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasActiveAgentTurnInWindow(windowId) {
+  const winId = Number(windowId);
+  if (!Number.isInteger(winId) || winId < 0) return false;
+  for (const turn of activeTurnByRequest.values()) {
+    if (!turn || turn.isInlineAsk) continue;
+    if (turn.windowId === winId) return true;
+    if (turn.tabId && tabWindowIdCache.get(turn.tabId) === winId) return true;
+    if (turn.windowId == null && !turn.tabId && (lastFocusedWindowId == null || lastFocusedWindowId === winId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function adoptExistingWorkspaceGroupInWindow(windowId) {
+  const winId = Number(windowId);
+  if (!Number.isInteger(winId) || winId < 0 || !chrome.tabGroups) return null;
+  const cachedGid = workspaceGroupByWindow.get(winId);
+  if (cachedGid != null) {
+    try {
+      const existing = await chrome.tabGroups.get(cachedGid);
+      if (existing && (existing.windowId == null || existing.windowId === winId)) {
+        return existing;
+      }
+      workspaceGroupByWindow.delete(winId);
+    } catch {
+      workspaceGroupByWindow.delete(winId);
+    }
+  }
+  if (typeof chrome.tabGroups.query === "function") {
+    try {
+      const allInWin = await chrome.tabGroups.query({ windowId: winId });
+      const matching = (Array.isArray(allInWin) ? allInWin : []).filter(
+        (g) =>
+          g &&
+          (g.windowId == null || g.windowId === winId) &&
+          String(g.title || "").trim() === DEFAULT_WORKSPACE_GROUP_TITLE,
+      );
+      if (matching.length > 0) {
+        const preferred =
+          matching.find((g) => g.color === DEFAULT_WORKSPACE_GROUP_COLOR) || matching[0];
+        workspaceGroupByWindow.set(winId, preferred.id);
+        return preferred;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function canAddTabToWorkspaceGroup(tab, { ignoreManualUngroup = false } = {}) {
+  if (!tab || !Number.isInteger(tab.id) || tab.id <= 0) {
+    return { allowed: false, reason: "invalid_tab" };
+  }
+  if (!Number.isInteger(tab.windowId) || tab.windowId < 0) {
+    return { allowed: false, reason: "invalid_window" };
+  }
+  if (tab.pinned) {
+    return { allowed: false, reason: "pinned" };
+  }
+  if (isNonGroupableTabUrl(tab.url || tab.pendingUrl || "")) {
+    return { allowed: false, reason: "internal_url" };
+  }
+  if (!ignoreManualUngroup && userManuallyUngroupedTabs.has(tab.id)) {
+    return { allowed: false, reason: "user_manually_ungrouped" };
+  }
+  const NO_GROUP = chrome.tabGroups?.TAB_GROUP_ID_NONE ?? -1;
+  if (typeof tab.groupId === "number" && tab.groupId !== NO_GROUP && tab.groupId >= 0) {
+    const cachedWinGid = workspaceGroupByWindow.get(tab.windowId);
+    if (cachedWinGid != null && tab.groupId === cachedWinGid) {
+      return { allowed: true, alreadyInWorkspaceGroup: true };
+    }
+    const existingGroup = await chrome.tabGroups?.get?.(tab.groupId).catch(() => null);
+    if (existingGroup && String(existingGroup.title || "").trim() === DEFAULT_WORKSPACE_GROUP_TITLE) {
+      return { allowed: true, adoptGroup: existingGroup };
+    }
+    return { allowed: false, reason: "custom_user_group" };
+  }
+  return { allowed: true };
+}
+
+async function ensureWorkspaceGroupForTab(tabOrTabId, { asAnchor = true, ignoreManualUngroup = false } = {}) {
+  if (!chrome.tabs?.group || !chrome.tabGroups?.update) return null;
+  await restoreSessionState();
+  let tab = null;
+  if (tabOrTabId && typeof tabOrTabId === "object") {
+    tab = tabOrTabId;
+  } else if (Number.isInteger(Number(tabOrTabId)) && Number(tabOrTabId) > 0) {
+    tab = await chrome.tabs.get(Number(tabOrTabId)).catch(() => null);
+  } else if (chrome.tabs?.query) {
+    const list = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+    tab = (Array.isArray(list) ? list : []).find((t) => t?.active) || list?.[0] || null;
+  }
+  if (!tab || !Number.isInteger(tab.id) || tab.id <= 0 || !Number.isInteger(tab.windowId) || tab.windowId < 0) {
+    return null;
+  }
+  const winId = tab.windowId;
+  tabWindowIdCache.set(tab.id, winId);
+  cancelWorkspaceDissolveTimer(winId);
+
+  return await runSerializedForWindow(winId, async () => {
+    const freshTab = (await chrome.tabs.get(tab.id).catch(() => null)) || tab;
+    if (!freshTab || freshTab.windowId == null || freshTab.windowId < 0) return null;
+    const effectiveWinId = freshTab.windowId;
+    tabWindowIdCache.set(freshTab.id, effectiveWinId);
+    cancelWorkspaceDissolveTimer(effectiveWinId);
+
+    const guard = await canAddTabToWorkspaceGroup(freshTab, { ignoreManualUngroup });
+    if (!guard.allowed) return null;
+
+    if (guard.adoptGroup && !workspaceGroupByWindow.has(effectiveWinId)) {
+      workspaceGroupByWindow.set(effectiveWinId, guard.adoptGroup.id);
+    }
+
+    let existingGroup = await adoptExistingWorkspaceGroupInWindow(effectiveWinId);
+    let groupId = existingGroup ? existingGroup.id : null;
+    let updatedGroup = existingGroup;
+
+    try {
+      if (groupId != null) {
+        if (freshTab.groupId !== groupId) {
+          groupId = await chrome.tabs.group({ groupId, tabIds: [freshTab.id] });
+        }
+        const curTitle = String(existingGroup?.title || "").trim();
+        if (!curTitle || (curTitle === DEFAULT_WORKSPACE_GROUP_TITLE && existingGroup?.color !== DEFAULT_WORKSPACE_GROUP_COLOR)) {
+          updatedGroup = await chrome.tabGroups.update(groupId, {
+            title: DEFAULT_WORKSPACE_GROUP_TITLE,
+            color: DEFAULT_WORKSPACE_GROUP_COLOR,
+          });
+        }
+      } else {
+        groupId = await chrome.tabs.group({
+          createProperties: { windowId: effectiveWinId },
+          tabIds: [freshTab.id],
+        });
+        updatedGroup = await chrome.tabGroups.update(groupId, {
+          title: DEFAULT_WORKSPACE_GROUP_TITLE,
+          color: DEFAULT_WORKSPACE_GROUP_COLOR,
+        });
+        workspaceGroupByWindow.set(effectiveWinId, groupId);
+      }
+    } catch {
+      return null;
+    }
+
+    if (asAnchor && !tabOwnership.get(freshTab.id)?.createdByAgent) {
+      let anchorSet = workspaceAnchorTabsByWindow.get(effectiveWinId);
+      if (!anchorSet) {
+        anchorSet = new Set();
+        workspaceAnchorTabsByWindow.set(effectiveWinId, anchorSet);
+      }
+      anchorSet.add(freshTab.id);
+    }
+
+    await persistSessionState();
+    emitNotification("workspaceGroupUpdated", {
+      windowId: effectiveWinId,
+      groupId: updatedGroup?.id ?? groupId,
+      title: updatedGroup?.title || DEFAULT_WORKSPACE_GROUP_TITLE,
+      color: updatedGroup?.color || DEFAULT_WORKSPACE_GROUP_COLOR,
+      dissolved: false,
+    });
+    broadcastToSidePanels({ type: "sidepanel:tabsChanged", tabId: freshTab.id, windowId: effectiveWinId });
+    buildPopupStatus().then((status) => broadcastToSidePanels({ type: "sidepanel:bridgeStatus", status }));
+    return {
+      id: updatedGroup?.id ?? groupId,
+      windowId: effectiveWinId,
+      title: updatedGroup?.title || DEFAULT_WORKSPACE_GROUP_TITLE,
+      color: updatedGroup?.color || DEFAULT_WORKSPACE_GROUP_COLOR,
+      collapsed: Boolean(updatedGroup?.collapsed),
+    };
+  });
+}
+
+function scheduleWorkspaceDissolveForWindow(windowId, delayMs = WORKSPACE_DISSOLVE_DEBOUNCE_MS) {
+  const winId = Number(windowId);
+  if (!Number.isInteger(winId) || winId < 0) return;
+  cancelWorkspaceDissolveTimer(winId);
+  const timer = setTimeout(() => {
+    workspaceDissolveTimersByWindow.delete(winId);
+    tryDissolveWorkspaceGroupForWindow(winId).catch(() => {});
+  }, Math.max(0, Number(delayMs) || 0));
+  workspaceDissolveTimersByWindow.set(winId, timer);
+}
+
+async function tryDissolveWorkspaceGroupForWindow(windowId) {
+  const winId = Number(windowId);
+  if (!Number.isInteger(winId) || winId < 0) return { dissolved: false, reason: "invalid_window" };
+  return await runSerializedForWindow(winId, async () => {
+    await restoreSessionState();
+    if (hasOpenSidePanelInWindow(winId)) {
+      return { dissolved: false, reason: "sidepanel_open" };
+    }
+    if (hasActiveAgentTurnInWindow(winId)) {
+      return { dissolved: false, reason: "turn_active" };
+    }
+    const groupId = workspaceGroupByWindow.get(winId);
+    if (groupId == null) {
+      workspaceAnchorTabsByWindow.delete(winId);
+      return { dissolved: false, reason: "no_workspace_group" };
+    }
+    const groupObj = await chrome.tabGroups?.get?.(groupId).catch(() => null);
+    if (!groupObj) {
+      workspaceGroupByWindow.delete(winId);
+      workspaceAnchorTabsByWindow.delete(winId);
+      for (const m of sessionMeta.values()) {
+        if (m.groupsByWindow.get(winId) === groupId) {
+          m.groupsByWindow.delete(winId);
+        }
+      }
+      await persistSessionState();
+      broadcastToSidePanels({ type: "sidepanel:tabsChanged", windowId: winId });
+      buildPopupStatus().then((status) => broadcastToSidePanels({ type: "sidepanel:bridgeStatus", status }));
+      return { dissolved: true, alreadyGone: true };
+    }
+
+    const queriedTabs = await chrome.tabs.query({ windowId: winId, groupId }).catch(() => []);
+    const groupTabs = (Array.isArray(queriedTabs) ? queriedTabs : []).filter(
+      (t) => t && t.groupId === groupId && (t.windowId == null || t.windowId === winId),
+    );
+    const anchorSet = workspaceAnchorTabsByWindow.get(winId);
+    const scratchTabsToClose = [];
+    const keptAgentTabs = [];
+    const userTabs = [];
+
+    for (const t of groupTabs) {
+      const own = tabOwnership.get(t.id);
+      const isAnchor = Boolean(anchorSet?.has(t.id));
+      const isAgentScratch =
+        !isAnchor &&
+        ((own?.createdByAgent && own.role === "scratch") ||
+          (!own && releasedScratchTabIds.has(t.id)));
+      const isAgentKept = Boolean(!isAnchor && own?.createdByAgent && own.role !== "scratch");
+      if (isAgentScratch) {
+        scratchTabsToClose.push(t);
+      } else if (isAgentKept) {
+        keptAgentTabs.push(t);
+      } else {
+        userTabs.push(t);
+      }
+    }
+
+    const closedScratchIds = [];
+    for (const st of scratchTabsToClose) {
+      if (attachedTabs.has(st.id)) {
+        await detachDebuggerSafe(st.id).catch(() => {});
+      }
+      try {
+        await chrome.tabs.remove(st.id);
+        closedScratchIds.push(st.id);
+      } catch {}
+      tabOwnership.delete(st.id);
+      releasedScratchTabIds.delete(st.id);
+    }
+
+    if (keptAgentTabs.length > 0) {
+      if (closedScratchIds.length > 0) {
+        await persistSessionState();
+        broadcastToSidePanels({ type: "sidepanel:tabsChanged", windowId: winId });
+        buildPopupStatus().then((status) => broadcastToSidePanels({ type: "sidepanel:bridgeStatus", status }));
+      }
+      return {
+        dissolved: false,
+        reason: "agent_deliverables_remain",
+        closedScratchIds,
+        keptAgentTabIds: keptAgentTabs.map((t) => t.id),
+      };
+    }
+
+    const remainingUserTabIds = userTabs
+      .map((t) => t.id)
+      .filter((id) => Number.isInteger(id) && id > 0);
+    programmaticGroupRemoveInFlight.add(groupId);
+    for (const tid of remainingUserTabIds) {
+      programmaticUngroupInFlight.add(tid);
+    }
+    try {
+      if (remainingUserTabIds.length > 0 && chrome.tabs?.ungroup) {
+        await chrome.tabs.ungroup(remainingUserTabIds);
+      }
+    } catch {} finally {
+      setTimeout(() => {
+        programmaticGroupRemoveInFlight.delete(groupId);
+        for (const tid of remainingUserTabIds) {
+          programmaticUngroupInFlight.delete(tid);
+        }
+      }, 450);
+    }
+
+    workspaceGroupByWindow.delete(winId);
+    workspaceAnchorTabsByWindow.delete(winId);
+    for (const m of sessionMeta.values()) {
+      if (m.groupsByWindow.get(winId) === groupId) {
+        m.groupsByWindow.delete(winId);
+      }
+    }
+    await persistSessionState();
+    emitNotification("workspaceGroupUpdated", {
+      windowId: winId,
+      groupId: null,
+      title: DEFAULT_WORKSPACE_GROUP_TITLE,
+      color: DEFAULT_WORKSPACE_GROUP_COLOR,
+      dissolved: true,
+    });
+    broadcastToSidePanels({ type: "sidepanel:tabsChanged", windowId: winId });
+    buildPopupStatus().then((status) => broadcastToSidePanels({ type: "sidepanel:bridgeStatus", status }));
+    return {
+      dissolved: true,
+      ungroupedTabIds: remainingUserTabIds,
+      closedScratchIds,
+    };
+  });
+}
+
 async function addTabToSessionGroup(tab, session, { groupTitle, groupColor } = {}) {
   if (!chrome.tabs?.group || !chrome.tabGroups?.update) return null;
   const NO_GROUP = chrome.tabGroups.TAB_GROUP_ID_NONE ?? -1;
-  const title = groupTitle != null ? String(groupTitle) : session.title || "Antigravity";
-  const color = normalizeGroupColor(groupColor || session.color || "cyan");
+  const explicitTitle = groupTitle != null ? String(groupTitle).trim() : "";
+  const hasExplicitCustomTitle = Boolean(explicitTitle && explicitTitle !== DEFAULT_WORKSPACE_GROUP_TITLE);
+  const sessionHasCustomGroup = Boolean(
+    !explicitTitle &&
+      session.title &&
+      session.title.trim() !== DEFAULT_WORKSPACE_GROUP_TITLE &&
+      session.groupsByWindow.has(tab.windowId),
+  );
+
+  // By default, organize all agent tabs in the window's ONE canonical green "Antigravity" workspace group
+  if (!hasExplicitCustomTitle && !sessionHasCustomGroup) {
+    return await runSerializedForWindow(tab.windowId, async () => {
+      cancelWorkspaceDissolveTimer(tab.windowId);
+      const desiredColor = groupColor ? normalizeGroupColor(groupColor) : DEFAULT_WORKSPACE_GROUP_COLOR;
+      let existingWs = await adoptExistingWorkspaceGroupInWindow(tab.windowId);
+      let groupId;
+      let updatedGroup = existingWs;
+      if (existingWs) {
+        groupId = await chrome.tabs.group({ groupId: existingWs.id, tabIds: [tab.id] });
+        if (
+          (groupColor && existingWs.color !== desiredColor) ||
+          !String(existingWs.title || "").trim()
+        ) {
+          updatedGroup = await chrome.tabGroups.update(groupId, {
+            title: DEFAULT_WORKSPACE_GROUP_TITLE,
+            color: desiredColor,
+          });
+        }
+      } else {
+        groupId = await chrome.tabs.group({
+          createProperties: { windowId: tab.windowId },
+          tabIds: [tab.id],
+        });
+        updatedGroup = await chrome.tabGroups.update(groupId, {
+          title: DEFAULT_WORKSPACE_GROUP_TITLE,
+          color: desiredColor,
+        });
+        workspaceGroupByWindow.set(tab.windowId, groupId);
+      }
+      const resolvedTitle = updatedGroup?.title || DEFAULT_WORKSPACE_GROUP_TITLE;
+      const resolvedColor = updatedGroup?.color || desiredColor;
+      session.title = resolvedTitle;
+      session.color = resolvedColor;
+      session.groupsByWindow.set(tab.windowId, groupId);
+      return {
+        id: updatedGroup?.id ?? groupId,
+        title: resolvedTitle,
+        color: resolvedColor,
+        collapsed: Boolean(updatedGroup?.collapsed),
+      };
+    });
+  }
+
+  // Caller explicitly requested a custom named Tab Group (e.g. "Sprint Research")
+  const title = explicitTitle || session.title || DEFAULT_WORKSPACE_GROUP_TITLE;
+  const color = normalizeGroupColor(groupColor || session.color || DEFAULT_WORKSPACE_GROUP_COLOR);
   session.title = title;
   session.color = color;
 
@@ -2786,22 +3286,28 @@ async function checkTabSiteAccessOrPrompt(tabId, confirmedHostsSet) {
   return null;
 }
 
-const SIDE_PANEL_LIQUID_UI_PROMPT = `Interactive Liquid UI (Side Panel):
+const SIDE_PANEL_LIQUID_UI_PROMPT = `Interactive Liquid UI (Side Panel) & On-Page Visual Coaching:
 The Side Panel natively renders ONE fenced \`\`\`liquid-ui JSON block as an interactive borderless card. When an interactive visual helps the user explore, compare, or step through an answer, emit ONE \`\`\`liquid-ui block alongside concise Markdown prose (2–4 sentences that also read clearly in Desktop Antigravity.app without duplicating the widget).
 
 Choose by task structure:
+- Spatial concept, layered anatomy, geometry, wireframe, or annotated visual scene -> \`visual\` (declarative interactive SVG illustration with clickable hotspots, layer toggles, and progressive stages)
 - Formula, quantitative model, or "how does X affect Y" tradeoff -> \`simulator\` (linked variable chips + sliders + live formula + presets/plot)
-- Multi-step walkthrough, tutorial, or procedural troubleshooting -> \`guided_steps\` (1 active step at a time with optional code, collapsible Hint, Check my progress verify button, and Back/Next navigation)
-- Architecture, lifecycle, causal flow, or decision tree -> \`diagram\` (interactive clickable node/edge graph)
+- Multi-step walkthrough, tutorial, or procedural troubleshooting -> \`guided_steps\` (1 active step at a time with optional code, collapsible Hint, Check my progress verify button, optional live-page \`spotlight\`, and Back/Next navigation)
+- Architecture, lifecycle, causal flow, or decision tree -> \`diagram\` (interactive clickable node/edge graph with optional live-page \`spotlight\`)
 - Comparing 2+ options or approaches -> \`compare\`
 - Numeric trends, series, or distributions -> \`chart\`
 - Practice questions or active recall -> \`quiz\` or \`flashcards\`
 - Actionable tracking list / KPI snapshot / multi-view bundle -> \`checklist\`, \`metrics\`, or \`tabs\`
 
+On-Page Visual Coaching (\`browser_annotate\` & \`spotlight\`):
+- Whenever the user asks "where is X?", "show me", "point to", or prefers doing actions themselves instead of having you click for them, call \`browser_annotate\` directly on the live webpage (\`spotlight\`, \`arrow\`, \`box\`, \`circle\`, \`underline\`, \`freehand\`, \`callout\`, \`tour\`, or batch \`items[]\`) to visually guide them without taking over.
+- On \`guided_steps\` steps, \`diagram\` nodes, or \`visual\` elements that refer to an element on the current webpage, include an optional \`spotlight\` object (e.g. \`{"action":"spotlight","selector":"...","text":"...","label":"...","detail":"...","dim":true}\`) to enable a 1-click "Show on page" button!
+
 Skip \`\`\`liquid-ui for brief 1–2 sentence factual lookups, simple confirmations, or browser-action status updates. Output strictly valid JSON (zero HTML/JS, no comments, no trailing commas):
-- guided_steps: {"type":"guided_steps","title":"...","subtitle":"...","steps":[{"title":"...","body":"...","code":"...","codeLang":"...","hint":"...","verifyPrompt":"..."}]}
+- visual: {"type":"visual","title":"...","subtitle":"...","viewBox":[420,260],"layers":[{"id":"base","label":"Base","visible":true}],"stages":[{"label":"Stage 1","caption":"...","showLayers":["base"],"highlightIds":["el1"]}],"elements":[{"id":"el1","kind":"rect|circle|ellipse|line|arrow|polyline|curve|text|zone|pin","layer":"base","label":"...","sublabel":"...","detail":"...","color":"emerald|terracotta|teal|blue|amber|violet|muted","spotlight":{"selector":"...","label":"..."},"x":40,"y":40,"w":120,"h":60}]}
+- guided_steps: {"type":"guided_steps","title":"...","subtitle":"...","steps":[{"title":"...","body":"...","code":"...","codeLang":"...","hint":"...","verifyPrompt":"...","spotlight":{"action":"spotlight","selector":"...","label":"..."}}]}
 - simulator: {"type":"simulator","title":"...","formulaDisplay":"y = m * x + b","inputs":[{"id":"m","label":"Slope","description":"Rate of change","min":-5,"max":5,"step":0.5,"value":1,"unit":""}],"outputs":[{"label":"...","formula":"m*x+b","decimals":2}],"presets":[{"label":"Flat","values":{"m":0}}],"plot":{"kind":"line","xVar":"x","xMin":0,"xMax":10,"formula":"m*x+b"}} (ops: + - * / ^ % sqrt abs min max round floor ceil pow log ln log2 exp sin cos tan clamp pi e; optional plot.series:[{name,formula}])
-- diagram: {"type":"diagram","title":"...","direction":"tb|lr","nodes":[{"id":"a","label":"...","sublabel":"...","detail":"...","group":0}],"edges":[{"from":"a","to":"b","label":"..."}]}
+- diagram: {"type":"diagram","title":"...","direction":"tb|lr","nodes":[{"id":"a","label":"...","sublabel":"...","detail":"...","group":0,"spotlight":{"selector":"...","label":"..."}}],"edges":[{"from":"a","to":"b","label":"..."}]}
 - chart: {"type":"chart","variant":"bar|line|area|donut","title":"...","labels":[...],"series":[{"name":"...","values":[...]}],"unit":""}
 - quiz: {"type":"quiz","title":"...","questions":[{"prompt":"...","options":[...],"correctIndex":0,"explanation":"...","hint":"..."}]}
 - flashcards: {"type":"flashcards","title":"...","cards":[{"front":"...","back":"...","hint":"..."}]}
@@ -2812,7 +3318,7 @@ Skip \`\`\`liquid-ui for brief 1–2 sentence factual lookups, simple confirmati
 Minimal example:
 \`\`\`liquid-ui
 {"type":"guided_steps","title":"Quick Setup","steps":[
-  {"title":"Check status","body":"Verify the current state before making changes.","hint":"Look for an active indicator.","verifyPrompt":"I completed step 1 — check my progress."},
+  {"title":"Check status","body":"Verify the current state before making changes.","hint":"Look for an active indicator.","verifyPrompt":"I completed step 1 — check my progress.","spotlight":{"action":"spotlight","text":"Status","label":"Status indicator"}},
   {"title":"Apply update","body":"Run the action and confirm the result."}
 ]}
 \`\`\``;
@@ -3091,11 +3597,11 @@ async function runSidePanelPrompt({
   }
 
   const liquidUiReminder = !isInlineAsk
-    ? `\n[Liquid UI: Use one valid \`\`\`liquid-ui JSON block (guided_steps, simulator, diagram, chart, quiz, flashcards, compare, checklist, metrics, or tabs) alongside brief Markdown prose whenever interactive visuals beat plain text.]`
+    ? `\n[Liquid UI: Use one valid \`\`\`liquid-ui JSON block (visual, guided_steps, simulator, diagram, chart, quiz, flashcards, compare, checklist, metrics, or tabs) alongside brief Markdown prose whenever interactive visuals beat plain text. Use browser_annotate or spotlight fields for "where is X?" / "show me" visual coaching.]`
     : "";
   const modeBanner =
     (effectiveInteractionMode === "agent"
-      ? `[Interaction Mode: Agent / Browser Control — Call call_mcp_tool(ServerName: "computer-use", ToolName: "browser_tab_state" | "browser_tab_action" | "browser_open_tab" | "browser_manage", Arguments: { tab_id: "ext-tab-...", ... }) directly to inspect and act on the live ${ident.browserName} browser without reading JSON schema files first.]`
+      ? `[Interaction Mode: Agent / Browser Control — Call call_mcp_tool(ServerName: "computer-use", ToolName: "browser_tab_state" | "browser_tab_action" | "browser_annotate" | "browser_open_tab" | "browser_manage", Arguments: { tab_id: "ext-tab-...", ... }) directly to inspect, annotate, and act on the live ${ident.browserName} browser without reading JSON schema files first.]`
       : `[Interaction Mode: Chat / Read-Only — Answer directly using the live page/tab context below without mutating browser tabs unless asked to switch to Agent Mode.]`) +
     liquidUiReminder;
 
@@ -3185,10 +3691,17 @@ async function runSidePanelPrompt({
     });
   }
 
+  const ownerWindowId =
+    (ownerTabId ? tabWindowIdCache.get(ownerTabId) ?? null : null) ??
+    (resolvedActiveTabId ? tabWindowIdCache.get(resolvedActiveTabId) ?? null : null) ??
+    lastFocusedWindowId ??
+    null;
+
   activeTurnByRequest.set(requestId, {
     requestId,
     sessionId,
     tabId: ownerTabId,
+    windowId: ownerWindowId,
     isInlineAsk: Boolean(isInlineAsk),
     inlinePort: inlinePort || null,
     inlineFullText: "",
@@ -3321,6 +3834,18 @@ async function runSidePanelPrompt({
       }
     }
     activeTurnByRequest.delete(requestId);
+    const endedWindowId =
+      activeTurn?.windowId ??
+      (endedTabId ? tabWindowIdCache.get(endedTabId) ?? null : null);
+    if (
+      !isInlineAsk &&
+      endedWindowId != null &&
+      workspaceGroupByWindow.has(endedWindowId) &&
+      !hasOpenSidePanelInWindow(endedWindowId) &&
+      !hasActiveAgentTurnInWindow(endedWindowId)
+    ) {
+      scheduleWorkspaceDissolveForWindow(endedWindowId, WORKSPACE_DISSOLVE_DEBOUNCE_MS);
+    }
     if (!isInlineAsk && (!endedSid || chromeSessions.has(endedSid))) {
       broadcastToSidePanels(
         {
@@ -3394,6 +3919,7 @@ async function injectRecorderIntoTab(tabId) {
         const shimmerHost = document.createElement("div");
         shimmerHost.id = "__ag-demo-recorder-shimmer";
         shimmerHost.setAttribute("data-ag-cua-ignore", "true");
+        shimmerHost.setAttribute("data-ag-optics", "emerald-diffusive");
         shimmerHost.setAttribute("aria-hidden", "true");
         shimmerHost.style.cssText =
           "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483647;pointer-events:none !important;user-select:none !important;overflow:hidden;margin:0;padding:0;border:0;background:transparent;";
@@ -3401,50 +3927,91 @@ async function injectRecorderIntoTab(tabId) {
 
         const styleEl = document.createElement("style");
         styleEl.textContent = `
-          :host { pointer-events: none !important; user-select: none !important; }
+          :host {
+            --ag-emerald: #10b981;
+            --ag-mint: #34d399;
+            --ag-jade: #059669;
+            --ag-mist: #6ee7b7;
+            pointer-events: none !important;
+            user-select: none !important;
+          }
           * { pointer-events: none !important; user-select: none !important; box-sizing: border-box; }
           @keyframes agRecorderEdgeShimmer {
-            0% { transform: translate(-50%, -50%) rotate(0deg); }
-            100% { transform: translate(-50%, -50%) rotate(360deg); }
+            0% { transform: translate(-50%, -50%) rotate(0deg) scale(1); }
+            50% { transform: translate(-50%, -50%) rotate(180deg) scale(1.03); }
+            100% { transform: translate(-50%, -50%) rotate(360deg) scale(1); }
+          }
+          @keyframes agRecorderAuraBreathe {
+            0%, 100% { opacity: 0.72; }
+            50% { opacity: 1; }
           }
           .ag-recorder-aura {
             position: fixed;
             inset: 0;
-            box-shadow: inset 0 0 18px rgba(249, 115, 22, 0.16);
+            border: 0;
+            pointer-events: none !important;
+            will-change: opacity;
+            box-shadow:
+              inset 0 0 22px 2px rgba(16, 185, 129, 0.24),
+              inset 0 0 54px 8px rgba(52, 211, 153, 0.14),
+              inset 0 0 104px 14px rgba(5, 150, 105, 0.08);
+            animation: agRecorderAuraBreathe 4.6s ease-in-out infinite;
           }
           .ag-recorder-edge {
             position: fixed;
             inset: 0;
-            padding: 2.5px;
+            padding: 0;
+            border: 0;
+            pointer-events: none !important;
             overflow: hidden;
-            -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-            -webkit-mask-composite: xor;
-            mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-            mask-composite: exclude;
+            opacity: 0.92;
+            -webkit-mask-image:
+              linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to right, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to left, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px);
+            -webkit-mask-composite: source-over;
+            mask-image:
+              linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to right, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to left, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px);
+            mask-composite: add;
           }
           .ag-recorder-sweep {
             position: absolute;
             top: 50%;
             left: 50%;
-            width: 200vmax;
-            height: 200vmax;
+            width: 170vmax;
+            height: 170vmax;
+            filter: blur(28px);
             background: conic-gradient(
               from 0deg,
-              rgba(244, 63, 94, 0.80) 0deg,
-              rgba(251, 146, 60, 0.92) 75deg,
-              rgba(253, 224, 71, 0.88) 140deg,
-              rgba(249, 115, 22, 0.86) 220deg,
-              rgba(251, 113, 133, 0.74) 300deg,
-              rgba(244, 63, 94, 0.80) 360deg
+              rgba(16, 185, 129, 0.42) 0deg,
+              rgba(52, 211, 153, 0.56) 52deg,
+              rgba(110, 231, 183, 0.34) 108deg,
+              rgba(5, 150, 105, 0.44) 168deg,
+              rgba(20, 184, 166, 0.40) 224deg,
+              rgba(52, 211, 153, 0.54) 288deg,
+              rgba(16, 185, 129, 0.42) 360deg
             );
-            transform: translate(-50%, -50%) rotate(0deg);
-            animation: agRecorderEdgeShimmer 4.8s linear infinite;
+            transform: translate(-50%, -50%) rotate(0deg) scale(1);
+            animation: agRecorderEdgeShimmer 10s linear infinite;
             will-change: transform;
           }
           @media (prefers-reduced-motion: reduce) {
+            .ag-recorder-edge {
+              opacity: 0.78;
+              padding: 0;
+              border: 0;
+            }
             .ag-recorder-sweep {
               animation: none !important;
-              background: linear-gradient(135deg, rgba(244, 63, 94, 0.72), rgba(251, 146, 60, 0.78), rgba(245, 158, 11, 0.72));
+              opacity: 0.55;
+            }
+            .ag-recorder-aura {
+              animation: none !important;
+              opacity: 0.88;
             }
           }
         `;
@@ -3639,6 +4206,7 @@ async function injectElementPickerIntoTab(tabId) {
         const root = document.createElement("div");
         root.id = "__ag-element-picker-root";
         root.setAttribute("data-ag-cua-ignore", "true");
+        root.setAttribute("data-ag-optics", "emerald-diffusive");
         root.setAttribute("aria-hidden", "true");
         root.style.cssText =
           "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483646;pointer-events:none !important;user-select:none !important;overflow:hidden;margin:0;padding:0;border:0;background:transparent;";
@@ -3646,60 +4214,101 @@ async function injectElementPickerIntoTab(tabId) {
 
         const styleEl = document.createElement("style");
         styleEl.textContent = `
-          :host { pointer-events: none !important; user-select: none !important; }
+          :host {
+            --ag-emerald: #10b981;
+            --ag-mint: #34d399;
+            --ag-jade: #059669;
+            --ag-mist: #6ee7b7;
+            pointer-events: none !important;
+            user-select: none !important;
+          }
           * { pointer-events: none !important; user-select: none !important; box-sizing: border-box; }
           @keyframes agPickerEdgeShimmer {
-            0% { transform: translate(-50%, -50%) rotate(0deg); }
-            100% { transform: translate(-50%, -50%) rotate(360deg); }
+            0% { transform: translate(-50%, -50%) rotate(0deg) scale(1); }
+            50% { transform: translate(-50%, -50%) rotate(180deg) scale(1.03); }
+            100% { transform: translate(-50%, -50%) rotate(360deg) scale(1); }
+          }
+          @keyframes agPickerAuraBreathe {
+            0%, 100% { opacity: 0.72; }
+            50% { opacity: 1; }
           }
           .ag-picker-aura {
             position: fixed;
             inset: 0;
-            box-shadow: inset 0 0 18px rgba(66, 133, 244, 0.15);
+            border: 0;
+            pointer-events: none !important;
+            will-change: opacity;
+            box-shadow:
+              inset 0 0 22px 2px rgba(16, 185, 129, 0.24),
+              inset 0 0 54px 8px rgba(52, 211, 153, 0.14),
+              inset 0 0 104px 14px rgba(5, 150, 105, 0.08);
+            animation: agPickerAuraBreathe 4.6s ease-in-out infinite;
           }
           .ag-picker-edge {
             position: fixed;
             inset: 0;
-            padding: 2.5px;
+            padding: 0;
+            border: 0;
+            pointer-events: none !important;
             overflow: hidden;
-            -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-            -webkit-mask-composite: xor;
-            mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-            mask-composite: exclude;
+            opacity: 0.92;
+            -webkit-mask-image:
+              linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to right, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to left, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px);
+            -webkit-mask-composite: source-over;
+            mask-image:
+              linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to right, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
+              linear-gradient(to left, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px);
+            mask-composite: add;
           }
           .ag-picker-sweep {
             position: absolute;
             top: 50%;
             left: 50%;
-            width: 200vmax;
-            height: 200vmax;
+            width: 170vmax;
+            height: 170vmax;
+            filter: blur(28px);
             background: conic-gradient(
               from 0deg,
-              rgba(66, 133, 244, 0.86) 0deg,
-              rgba(129, 140, 248, 0.92) 90deg,
-              rgba(165, 180, 252, 0.90) 155deg,
-              rgba(96, 165, 250, 0.88) 235deg,
-              rgba(79, 70, 229, 0.80) 310deg,
-              rgba(66, 133, 244, 0.86) 360deg
+              rgba(16, 185, 129, 0.42) 0deg,
+              rgba(52, 211, 153, 0.56) 52deg,
+              rgba(110, 231, 183, 0.34) 108deg,
+              rgba(5, 150, 105, 0.44) 168deg,
+              rgba(20, 184, 166, 0.40) 224deg,
+              rgba(52, 211, 153, 0.54) 288deg,
+              rgba(16, 185, 129, 0.42) 360deg
             );
-            transform: translate(-50%, -50%) rotate(0deg);
-            animation: agPickerEdgeShimmer 4.8s linear infinite;
+            transform: translate(-50%, -50%) rotate(0deg) scale(1);
+            animation: agPickerEdgeShimmer 10s linear infinite;
             will-change: transform;
           }
           .ag-picker-box {
             position: fixed;
             display: none;
-            border: 2px solid #4285F4;
-            background: rgba(66, 133, 244, 0.12);
-            box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.28), 0 0 12px rgba(66, 133, 244, 0.22);
-            border-radius: 6px;
+            border: 1.5px solid rgba(16, 185, 129, 0.84);
+            background: rgba(16, 185, 129, 0.10);
+            box-shadow: 0 0 16px rgba(16, 185, 129, 0.28), inset 0 0 8px rgba(52, 211, 153, 0.14);
+            border-radius: 8px;
             transition: left 45ms ease-out, top 45ms ease-out, width 45ms ease-out, height 45ms ease-out;
             pointer-events: none !important;
           }
           @media (prefers-reduced-motion: reduce) {
+            .ag-picker-edge {
+              opacity: 0.78;
+              padding: 0;
+              border: 0;
+            }
             .ag-picker-sweep {
               animation: none !important;
-              background: linear-gradient(135deg, rgba(66, 133, 244, 0.75), rgba(129, 140, 248, 0.80), rgba(79, 70, 229, 0.74));
+              opacity: 0.55;
+            }
+            .ag-picker-aura {
+              animation: none !important;
+              opacity: 0.88;
             }
           }
         `;
@@ -3715,7 +4324,7 @@ async function injectElementPickerIntoTab(tabId) {
         const box = document.createElement("div");
         box.className = "ag-picker-box";
         box.style.cssText =
-          "position:fixed;display:none;border:2px solid #4285F4;background:rgba(66,133,244,0.12);border-radius:6px;box-sizing:border-box;transition:left 45ms ease-out,top 45ms ease-out,width 45ms ease-out,height 45ms ease-out;pointer-events:none !important;";
+          "position:fixed;display:none;border:1.5px solid rgba(16,185,129,0.84);background:rgba(16,185,129,0.10);box-shadow:0 0 16px rgba(16,185,129,0.28),inset 0 0 8px rgba(52,211,153,0.14);border-radius:8px;box-sizing:border-box;transition:left 45ms ease-out,top 45ms ease-out,width 45ms ease-out,height 45ms ease-out;pointer-events:none !important;";
 
         shadow.appendChild(styleEl);
         shadow.appendChild(auraEl);
@@ -3962,6 +4571,1615 @@ async function cancelElementPicker() {
     { tabId: prevTabId },
   );
   return { ok: true, picker: snapshot };
+}
+
+// Direct Side Panel <-> Live Webpage Visual Coaching Annotation Engine (100% Pure DOM + createElementNS SVG, Zero .innerHTML, Zero Debugger Banner)
+function setTabAnnotationCount(tabId, count, { forceBroadcast = false } = {}) {
+  const tid = Number(tabId);
+  if (!Number.isInteger(tid) || tid <= 0) return 0;
+  const clean = Math.max(0, Math.floor(Number(count) || 0));
+  const prev = tabAnnotationCountByTabId.get(tid) || 0;
+  if (clean === 0) {
+    tabAnnotationCountByTabId.delete(tid);
+  } else {
+    tabAnnotationCountByTabId.set(tid, clean);
+  }
+  if (forceBroadcast || prev !== clean) {
+    broadcastToSidePanels(
+      {
+        type: "sidepanel:annotationsChanged",
+        tabId: tid,
+        count: clean,
+      },
+      { tabId: tid },
+    );
+    emitNotification("annotationsChanged", {
+      tabId: tid,
+      count: clean,
+    });
+  }
+  return clean;
+}
+
+function clearPageAnnotationsInTab(targetId) {
+  try {
+    const HOST_ID = "__ag-annotation-host";
+    const CMD_EVENT = "__ag_annotation_cmd__";
+    const CMD_ATTR = "data-ag-ann-cmd";
+    const idStr = targetId != null && String(targetId).trim() ? String(targetId).trim() : null;
+    const broadcastCmd = (cmd) => {
+      try {
+        document.documentElement?.setAttribute?.(CMD_ATTR, JSON.stringify({ ...cmd, source: "isolated" }));
+        if (typeof Event === "function" && typeof document.dispatchEvent === "function") {
+          document.dispatchEvent(new Event(CMD_EVENT));
+        }
+      } catch {}
+    };
+    const ctrl = window.__agAnnotationCtrl;
+    if (ctrl && typeof ctrl.clear === "function") {
+      const res = ctrl.clear(idStr);
+      if (!idStr) {
+        broadcastCmd({ op: "clear_all" });
+        document.getElementById(HOST_ID)?.remove();
+      }
+      return res;
+    }
+    if (idStr) {
+      const foreignHost = document.getElementById(HOST_ID);
+      if (foreignHost) {
+        broadcastCmd({ op: "remove", id: idStr });
+        const remainingNodes = foreignHost.shadowRoot?.querySelectorAll?.("[data-ann-id]") || [];
+        const remainingIds = Array.from(remainingNodes)
+          .map((n) => n.getAttribute?.("data-ann-id"))
+          .filter(Boolean);
+        return { ok: true, count: remainingIds.length, ids: remainingIds, activeTour: null, warnings: [] };
+      }
+      return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
+    }
+    broadcastCmd({ op: "clear_all" });
+    document.getElementById(HOST_ID)?.remove();
+    return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
+  } catch (err) {
+    try {
+      if (!targetId) document.getElementById("__ag-annotation-host")?.remove();
+    } catch {}
+    return { ok: false, count: 0, ids: [], activeTour: null, warnings: [err?.message || String(err)] };
+  }
+}
+
+function runPageAnnotationEngineInTab(rawSpec) {
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const HOST_ID = "__ag-annotation-host";
+  const PALETTES = {
+    emerald: {
+      stroke: "#10b981",
+      bright: "#34d399",
+      deep: "#059669",
+      soft: "rgba(16, 185, 129, 0.14)",
+      glow: "rgba(16, 185, 129, 0.36)",
+      badgeBg: "#059669",
+      badgeFg: "#ffffff",
+    },
+    amber: {
+      stroke: "#d97706",
+      bright: "#fbbf24",
+      deep: "#b45309",
+      soft: "rgba(217, 119, 6, 0.14)",
+      glow: "rgba(245, 158, 11, 0.34)",
+      badgeBg: "#b45309",
+      badgeFg: "#ffffff",
+    },
+    terracotta: {
+      stroke: "#c96442",
+      bright: "#e07a5f",
+      deep: "#b45232",
+      soft: "rgba(201, 100, 66, 0.14)",
+      glow: "rgba(201, 100, 66, 0.34)",
+      badgeBg: "#b45232",
+      badgeFg: "#ffffff",
+    },
+    slate: {
+      stroke: "#475569",
+      bright: "#94a3b8",
+      deep: "#334155",
+      soft: "rgba(71, 85, 105, 0.14)",
+      glow: "rgba(100, 116, 139, 0.30)",
+      badgeBg: "#334155",
+      badgeFg: "#ffffff",
+    },
+  };
+
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+  const isFiniteNum = (v) => typeof v === "number" && Number.isFinite(v);
+  const getColorToken = (c) => {
+    const key = String(c || "emerald").trim().toLowerCase();
+    return PALETTES[key] ? key : "emerald";
+  };
+
+  const detectDarkPage = () => {
+    try {
+      const parseBg = (el) => {
+        if (!el) return null;
+        const bg = window.getComputedStyle?.(el)?.backgroundColor || "";
+        const m = bg.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        const alpha = m[4] !== undefined ? Number(m[4]) : 1;
+        if (alpha < 0.2) return null;
+        const lum = (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
+        return lum < 0.45;
+      };
+      const bodyDark = parseBg(document.body);
+      if (bodyDark !== null) return bodyDark;
+      const htmlDark = parseBg(document.documentElement);
+      if (htmlDark !== null) return htmlDark;
+      return Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+    } catch {
+      return false;
+    }
+  };
+
+  const notifyCount = (count) => {
+    try {
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        chrome.runtime.sendMessage({ type: "page:annotationsChanged", count });
+      }
+    } catch {}
+  };
+
+  const isVisibleRect = (r) =>
+    r && isFiniteNum(r.width) && isFiniteNum(r.height) && r.width > 1 && r.height > 1;
+
+  const isIgnoredNode = (el) => {
+    if (!el || el.nodeType !== 1) return true;
+    try {
+      if (el.id === HOST_ID || el.closest?.('[data-ag-cua-ignore="true"]')) return true;
+    } catch {}
+    return false;
+  };
+
+  const findElementByText = (needle) => {
+    const clean = String(needle || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!clean) return null;
+    const candidates = document.querySelectorAll(
+      'button, a, [role="button"], [role="link"], [role="tab"], [role="menuitem"], input, select, textarea, label, h1, h2, h3, h4, summary, th, td, li, p, span, div',
+    );
+    let bestEl = null;
+    let bestScore = -1;
+    let bestArea = Infinity;
+    let scanned = 0;
+    for (const el of candidates) {
+      if (++scanned > 1600) break;
+      if (isIgnoredNode(el)) continue;
+      const aria = String(el.getAttribute?.("aria-label") || "").trim().toLowerCase();
+      const title = String(el.getAttribute?.("title") || "").trim().toLowerCase();
+      const placeholder = String(el.getAttribute?.("placeholder") || "").trim().toLowerCase();
+      const rawText = String(el.innerText || el.textContent || el.value || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+      if (!rawText && !aria && !title && !placeholder) continue;
+      let score = -1;
+      if (aria === clean || rawText === clean || title === clean || placeholder === clean) score = 4;
+      else if (aria.startsWith(clean) || rawText.startsWith(clean)) score = 3;
+      else if (aria.includes(clean) || title.includes(clean) || placeholder.includes(clean)) score = 2;
+      else if (rawText.includes(clean) && rawText.length <= Math.max(160, clean.length * 6)) score = 1;
+      if (score < 0) continue;
+      const rect = el.getBoundingClientRect?.();
+      if (!isVisibleRect(rect)) continue;
+      const style = window.getComputedStyle?.(el);
+      if (style && (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0)) {
+        continue;
+      }
+      const area = rect.width * rect.height;
+      const isInteractive = /^(BUTTON|A|INPUT|SELECT|TEXTAREA|LABEL|SUMMARY)$/.test(el.tagName) ||
+        Boolean(el.getAttribute?.("role"));
+      const adjustedScore = score + (isInteractive ? 0.4 : 0);
+      if (adjustedScore > bestScore || (adjustedScore === bestScore && area < bestArea)) {
+        bestScore = adjustedScore;
+        bestArea = area;
+        bestEl = el;
+      }
+    }
+    return bestEl;
+  };
+
+  const findElementBySelector = (rawSel) => {
+    const sel = String(rawSel || "").trim();
+    if (!sel) return null;
+    if (/^text=/i.test(sel)) {
+      return findElementByText(sel.slice(5).replace(/^["']|["']$/g, ""));
+    }
+    if (/^role=/i.test(sel)) {
+      const rest = sel.slice(5).trim();
+      const roleMatch = rest.match(/^([a-z0-9_-]+)(?:\[name=["']?([^"'\]]+)["']?\])?/i);
+      if (roleMatch) {
+        const roleName = roleMatch[1].toLowerCase();
+        const nameFilter = roleMatch[2] ? roleMatch[2].trim().toLowerCase() : "";
+        const tagFallback =
+          roleName === "button"
+            ? "button, input[type='button'], input[type='submit'], [role='button']"
+            : roleName === "link"
+              ? "a[href], [role='link']"
+              : roleName === "textbox"
+                ? "input:not([type='hidden']), textarea, [role='textbox']"
+                : roleName === "heading"
+                  ? "h1, h2, h3, h4, h5, h6, [role='heading']"
+                  : `[role="${roleName.replace(/"/g, "")}"]`;
+        try {
+          const matches = document.querySelectorAll(tagFallback);
+          for (const el of matches) {
+            if (isIgnoredNode(el)) continue;
+            const r = el.getBoundingClientRect?.();
+            if (!isVisibleRect(r)) continue;
+            if (!nameFilter) return el;
+            const label = String(
+              el.getAttribute?.("aria-label") || el.innerText || el.textContent || el.value || "",
+            )
+              .replace(/\s+/g, " ")
+              .trim()
+              .toLowerCase();
+            if (label.includes(nameFilter)) return el;
+          }
+        } catch {}
+      }
+      return null;
+    }
+    try {
+      const el = document.querySelector(sel);
+      if (el && !isIgnoredNode(el)) return el;
+    } catch {}
+    return null;
+  };
+
+  const resolveElementRef = (target) => {
+    if (!target || typeof target !== "object") return null;
+    if (target.el && target.el.isConnected && !isIgnoredNode(target.el)) return target.el;
+    if (target.element_index !== undefined && target.element_index !== null) {
+      try {
+        const idxKey = String(target.element_index);
+        const map = window.__agCuaMap;
+        const entry = map && (map[idxKey] || map[Number(idxKey)]);
+        const mappedEl = entry && (entry.el || entry.element || (entry.nodeType === 1 ? entry : null));
+        if (mappedEl && mappedEl.isConnected && !isIgnoredNode(mappedEl)) return mappedEl;
+      } catch {}
+    }
+    if (target.selector) {
+      const bySel = findElementBySelector(target.selector);
+      if (bySel) return bySel;
+    }
+    if (target.text) {
+      const byText = findElementByText(target.text);
+      if (byText) return byText;
+    }
+    return null;
+  };
+
+  const resolveRectForTarget = (target) => {
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
+    if (!target) return null;
+    if (Array.isArray(target) && target.length >= 2 && isFiniteNum(Number(target[0])) && isFiniteNum(Number(target[1]))) {
+      const rx = Number(target[0]);
+      const ry = Number(target[1]);
+      const isNorm = rx >= 0 && rx <= 1 && ry >= 0 && ry <= 1;
+      const px = isNorm ? rx * vw : rx;
+      const py = isNorm ? ry * vh : ry;
+      return { left: px - 6, top: py - 6, width: 12, height: 12, right: px + 6, bottom: py + 6, cx: px, cy: py, el: null, isPoint: true };
+    }
+    if (typeof target === "string") {
+      const el = findElementBySelector(target) || findElementByText(target);
+      if (el) {
+        const r = el.getBoundingClientRect();
+        if (isVisibleRect(r)) {
+          return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.right, bottom: r.bottom, cx: r.left + r.width / 2, cy: r.top + r.height / 2, el };
+        }
+      }
+      return null;
+    }
+    if (typeof target !== "object") return null;
+
+    const el = resolveElementRef(target);
+    if (el) {
+      target.el = el;
+      const r = el.getBoundingClientRect?.();
+      if (isVisibleRect(r)) {
+        return {
+          left: r.left,
+          top: r.top,
+          width: r.width,
+          height: r.height,
+          right: r.right,
+          bottom: r.bottom,
+          cx: r.left + r.width / 2,
+          cy: r.top + r.height / 2,
+          el,
+        };
+      }
+    }
+
+    if (target.region && typeof target.region === "object") {
+      const reg = target.region;
+      const rx = Number(reg.x);
+      const ry = Number(reg.y);
+      const rw = Number(reg.width ?? reg.w);
+      const rh = Number(reg.height ?? reg.h);
+      if (isFiniteNum(rx) && isFiniteNum(ry) && isFiniteNum(rw) && isFiniteNum(rh) && rw > 0 && rh > 0) {
+        const autoNorm =
+          reg.normalized === true ||
+          (reg.normalized !== false &&
+            target.normalized !== false &&
+            rx >= 0 && rx <= 1 && ry >= 0 && ry <= 1 && rw > 0 && rw <= 1 && rh > 0 && rh <= 1);
+        const left = autoNorm ? rx * vw : rx;
+        const top = autoNorm ? ry * vh : ry;
+        const width = autoNorm ? rw * vw : rw;
+        const height = autoNorm ? rh * vh : rh;
+        return { left, top, width, height, right: left + width, bottom: top + height, cx: left + width / 2, cy: top + height / 2, el: null };
+      }
+    }
+
+    if (isFiniteNum(Number(target.x)) && isFiniteNum(Number(target.y))) {
+      const rx = Number(target.x);
+      const ry = Number(target.y);
+      const autoNorm =
+        target.normalized === true ||
+        (target.normalized !== false && rx >= 0 && rx <= 1 && ry >= 0 && ry <= 1);
+      const px = autoNorm ? rx * vw : rx;
+      const py = autoNorm ? ry * vh : ry;
+      return { left: px - 8, top: py - 8, width: 16, height: 16, right: px + 8, bottom: py + 8, cx: px, cy: py, el: null, isPoint: true };
+    }
+
+    return null;
+  };
+
+  const anchorPointOnRect = (rect, side, otherPt) => {
+    if (!rect) return null;
+    if (rect.isPoint) return { x: rect.cx, y: rect.cy };
+    let chosen = String(side || "auto").toLowerCase();
+    if (chosen === "auto" && otherPt) {
+      const dx = otherPt.x - rect.cx;
+      const dy = otherPt.y - rect.cy;
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        chosen = dx >= 0 ? "right" : "left";
+      } else {
+        chosen = dy >= 0 ? "bottom" : "top";
+      }
+    }
+    const pad = 6;
+    if (chosen === "top") return { x: rect.cx, y: rect.top - pad };
+    if (chosen === "bottom") return { x: rect.cx, y: rect.bottom + pad };
+    if (chosen === "left") return { x: rect.left - pad, y: rect.cy };
+    if (chosen === "right") return { x: rect.right + pad, y: rect.cy };
+    if (chosen === "center") return { x: rect.cx, y: rect.cy };
+    return { x: rect.cx, y: rect.top - pad };
+  };
+
+  const ensureController = () => {
+    const existingHost = document.getElementById(HOST_ID);
+    const existingCtrl = window.__agAnnotationCtrl;
+    if (existingCtrl && existingCtrl.host && existingCtrl.host === existingHost && existingHost.isConnected) {
+      return existingCtrl;
+    }
+    if (existingCtrl && typeof existingCtrl.destroy === "function") {
+      try {
+        existingCtrl.destroy({ notify: false });
+      } catch {}
+    }
+    // World-safe deduplication: cleanly tear down & remove any pre-existing host created by another JS world (e.g. MAIN vs ISOLATED)
+    if (existingHost) {
+      try {
+        document.documentElement?.setAttribute?.(
+          "data-ag-ann-cmd",
+          JSON.stringify({ op: "teardown", source: "isolated" }),
+        );
+        if (typeof Event === "function" && typeof document.dispatchEvent === "function") {
+          document.dispatchEvent(new Event("__ag_annotation_cmd__"));
+        }
+      } catch {}
+      try {
+        existingHost.remove();
+      } catch {}
+    }
+
+    const host = document.createElement("div");
+    host.id = HOST_ID;
+    host.setAttribute("data-ag-cua-ignore", "true");
+    host.style.cssText =
+      "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483646;pointer-events:none !important;user-select:none !important;overflow:hidden;margin:0;padding:0;border:0;background:transparent;";
+    const shadow = host.attachShadow({ mode: "open" });
+
+    const style = document.createElement("style");
+    style.textContent = `
+      :host { pointer-events: none !important; user-select: none !important; }
+      * { box-sizing: border-box; }
+      .ag-ann-root {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        pointer-events: none !important;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        --ann-card-bg: rgba(250, 249, 245, 0.96);
+        --ann-card-fg: #1F1E1D;
+        --ann-card-muted: #5F5B53;
+        --ann-card-shadow: 0 2px 8px rgba(24, 22, 18, 0.10), 0 12px 30px -4px rgba(24, 22, 18, 0.18);
+        --ann-whisper-bg: rgba(250, 249, 245, 0.92);
+        --ann-whisper-fg: #1F1E1D;
+        --ann-whisper-muted: #666159;
+        --ann-whisper-hover: rgba(31, 30, 29, 0.07);
+      }
+      .ag-ann-root[data-theme="dark"] {
+        --ann-card-bg: rgba(22, 24, 30, 0.95);
+        --ann-card-fg: #F3F4F8;
+        --ann-card-muted: #B2B8C7;
+        --ann-card-shadow: 0 4px 12px rgba(0, 0, 0, 0.42), 0 16px 36px -4px rgba(0, 0, 0, 0.62);
+        --ann-whisper-bg: rgba(22, 24, 30, 0.90);
+        --ann-whisper-fg: #F3F4F8;
+        --ann-whisper-muted: #A1A7B7;
+        --ann-whisper-hover: rgba(255, 255, 255, 0.09);
+      }
+      .ag-ann-svg {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: 100vh;
+        pointer-events: none !important;
+        overflow: visible;
+      }
+      .ag-ann-cards {
+        position: fixed;
+        inset: 0;
+        pointer-events: none !important;
+      }
+      @keyframes agAnnFadeIn {
+        from { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.985); }
+        to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+      }
+      @keyframes agAnnDraw {
+        from { stroke-dashoffset: 100; }
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes agAnnPulse {
+        0%, 100% { opacity: 0.72; }
+        50% { opacity: 1; }
+      }
+      .ag-ann-draw {
+        stroke-dasharray: 100;
+        stroke-dashoffset: 0;
+        animation: agAnnDraw 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .ag-ann-root.ag-ann-settled .ag-ann-draw,
+      .ag-ann-root.ag-ann-settled .ag-ann-card {
+        animation: none !important;
+      }
+      .ag-ann-pulse {
+        animation: agAnnPulse 3.2s ease-in-out infinite;
+      }
+      .ag-ann-card {
+        position: fixed;
+        max-width: 268px;
+        min-width: 124px;
+        padding: 9px 12px;
+        border-radius: 12px;
+        border: none;
+        background: var(--ann-card-bg);
+        color: var(--ann-card-fg);
+        box-shadow: var(--ann-card-shadow);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        pointer-events: none !important;
+        animation: agAnnFadeIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+      }
+      .ag-ann-card-head {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .ag-ann-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 19px;
+        height: 19px;
+        padding: 0 5px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 600;
+        line-height: 1;
+        flex-shrink: 0;
+      }
+      .ag-ann-label {
+        font-size: 12.5px;
+        font-weight: 600;
+        line-height: 1.3;
+        letter-spacing: -0.01em;
+      }
+      .ag-ann-detail {
+        margin-top: 3px;
+        font-size: 11.5px;
+        line-height: 1.42;
+        color: var(--ann-card-muted);
+      }
+      .ag-ann-whisper {
+        position: fixed;
+        left: 50%;
+        bottom: 18px;
+        transform: translateX(-50%);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        border: none;
+        background: var(--ann-whisper-bg);
+        color: var(--ann-whisper-fg);
+        box-shadow: var(--ann-card-shadow);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        pointer-events: auto !important;
+        user-select: none !important;
+        font-size: 11.5px;
+        line-height: 1;
+        z-index: 2;
+      }
+      .ag-ann-whisper-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #10b981;
+        box-shadow: 0 0 6px rgba(16, 185, 129, 0.55);
+        flex-shrink: 0;
+      }
+      .ag-ann-whisper-meta {
+        color: var(--ann-whisper-muted);
+        font-weight: 500;
+        padding: 0 2px;
+        white-space: nowrap;
+      }
+      .ag-ann-whisper-sep {
+        color: var(--ann-whisper-muted);
+        opacity: 0.55;
+      }
+      .ag-ann-whisper-btn {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: var(--ann-whisper-fg);
+        font: 500 11.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+        padding: 4px 7px;
+        border-radius: 999px;
+        cursor: pointer;
+        pointer-events: auto !important;
+        transition: background 140ms ease, opacity 140ms ease;
+      }
+      .ag-ann-whisper-btn:hover:not(:disabled) {
+        background: var(--ann-whisper-hover);
+      }
+      .ag-ann-whisper-btn:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .ag-ann-draw, .ag-ann-pulse, .ag-ann-card {
+          animation: none !important;
+        }
+      }
+    `;
+
+    const rootEl = document.createElement("div");
+    rootEl.className = "ag-ann-root";
+    rootEl.setAttribute("data-theme", detectDarkPage() ? "dark" : "light");
+
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "ag-ann-svg");
+    const cardsLayer = document.createElement("div");
+    cardsLayer.className = "ag-ann-cards";
+    const whisperBar = document.createElement("div");
+    whisperBar.className = "ag-ann-whisper";
+
+    rootEl.appendChild(svg);
+    rootEl.appendChild(cardsLayer);
+    rootEl.appendChild(whisperBar);
+    shadow.appendChild(style);
+    shadow.appendChild(rootEl);
+    (document.documentElement || document.body).appendChild(host);
+
+    const ctrl = {
+      host,
+      shadow,
+      rootEl,
+      svg,
+      cardsLayer,
+      whisperBar,
+      items: [],
+      tour: null,
+      seq: 1,
+      rafId: null,
+      observer: null,
+      ttlTimers: new Map(),
+      listenersAttached: false,
+      onKeyDown: null,
+      onViewportChange: null,
+      onDocClick: null,
+    };
+
+    const clearNode = (node) => {
+      while (node.firstChild) node.removeChild(node.firstChild);
+    };
+
+    const scheduleRender = () => {
+      if (ctrl.rafId) return;
+      const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+      ctrl.rafId = raf(() => {
+        ctrl.rafId = null;
+        if (!ctrl.host.isConnected) {
+          ctrl.destroy({ notify: true });
+          return;
+        }
+        ctrl.render(true);
+      });
+    };
+
+    const attachListeners = () => {
+      if (ctrl.listenersAttached) return;
+      ctrl.listenersAttached = true;
+      ctrl.onViewportChange = () => scheduleRender();
+      ctrl.onKeyDown = (ev) => {
+        if (ev.key === "Escape") {
+          ctrl.clear(null);
+        }
+      };
+      ctrl.onCrossWorldCmd = () => {
+        try {
+          const raw = document.documentElement?.getAttribute?.("data-ag-ann-cmd");
+          if (!raw) return;
+          const cmd = JSON.parse(raw);
+          if (!cmd || cmd.source === "isolated") return;
+          if (cmd.op === "teardown") {
+            ctrl.destroy({ notify: false });
+          } else if (cmd.op === "clear_all") {
+            ctrl.destroy({ notify: true });
+          } else if (cmd.op === "remove" && cmd.id) {
+            ctrl.clear(String(cmd.id));
+          }
+        } catch {}
+      };
+      document.addEventListener("__ag_annotation_cmd__", ctrl.onCrossWorldCmd);
+      ctrl.onDocClick = (ev) => {
+        if (!ctrl.tour || !ctrl.tour.advanceOnClick) return;
+        const step = ctrl.tour.steps[ctrl.tour.index];
+        if (!step) return;
+        const rect = resolveRectForTarget(step);
+        if (!rect) return;
+        const cx = Number(ev.clientX);
+        const cy = Number(ev.clientY);
+        if (cx >= rect.left - 8 && cx <= rect.right + 8 && cy >= rect.top - 8 && cy <= rect.bottom + 8) {
+          if (ctrl.tour.index + 1 < ctrl.tour.steps.length) {
+            ctrl.tour.index += 1;
+            const nextStep = ctrl.tour.steps[ctrl.tour.index];
+            const nextEl = resolveElementRef(nextStep);
+            if (nextEl && nextStep.scroll_into_view !== false) {
+              try {
+                nextEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+              } catch {}
+            }
+            ctrl.render(false);
+          } else {
+            ctrl.clear(null);
+          }
+        }
+      };
+      window.addEventListener("scroll", ctrl.onViewportChange, true);
+      window.addEventListener("resize", ctrl.onViewportChange, true);
+      window.addEventListener("keydown", ctrl.onKeyDown, true);
+      document.addEventListener("click", ctrl.onDocClick, true);
+      if (typeof MutationObserver === "function" && document.body) {
+        ctrl.observer = new MutationObserver((mutations) => {
+          if (!ctrl.host.isConnected) {
+            ctrl.destroy({ notify: true });
+            return;
+          }
+          const hasRelevant =
+            !Array.isArray(mutations) ||
+            mutations.some((m) => {
+              const tgt = m?.target;
+              if (!tgt || tgt === ctrl.host) return false;
+              if (
+                tgt.id === HOST_ID ||
+                tgt.id === "__ag_cua_cursor_host__" ||
+                tgt.id === "__ag-demo-recorder-shimmer" ||
+                tgt.id === "__ag-element-picker-root"
+              ) {
+                return false;
+              }
+              try {
+                if (tgt.closest?.('[data-ag-cua-ignore="true"]')) return false;
+              } catch {}
+              return true;
+            });
+          if (hasRelevant) scheduleRender();
+        });
+        ctrl.observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+      }
+    };
+
+    const detachListeners = () => {
+      if (!ctrl.listenersAttached) return;
+      ctrl.listenersAttached = false;
+      if (ctrl.rafId) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(ctrl.rafId);
+        else clearTimeout(ctrl.rafId);
+        ctrl.rafId = null;
+      }
+      if (ctrl.onViewportChange) {
+        window.removeEventListener("scroll", ctrl.onViewportChange, true);
+        window.removeEventListener("resize", ctrl.onViewportChange, true);
+      }
+      if (ctrl.onKeyDown) window.removeEventListener("keydown", ctrl.onKeyDown, true);
+      if (ctrl.onCrossWorldCmd) document.removeEventListener("__ag_annotation_cmd__", ctrl.onCrossWorldCmd);
+      if (ctrl.onDocClick) document.removeEventListener("click", ctrl.onDocClick, true);
+      if (ctrl.observer) {
+        try {
+          ctrl.observer.disconnect();
+        } catch {}
+        ctrl.observer = null;
+      }
+    };
+
+    ctrl.destroy = ({ notify = true } = {}) => {
+      for (const timer of ctrl.ttlTimers.values()) clearTimeout(timer);
+      ctrl.ttlTimers.clear();
+      ctrl.items = [];
+      ctrl.tour = null;
+      detachListeners();
+      try {
+        ctrl.host.remove();
+      } catch {}
+      if (window.__agAnnotationCtrl === ctrl) {
+        try {
+          delete window.__agAnnotationCtrl;
+        } catch {
+          window.__agAnnotationCtrl = undefined;
+        }
+      }
+      if (notify) notifyCount(0);
+    };
+
+    ctrl.getSnapshot = () => {
+      const ids = ctrl.items.map((it) => it.id);
+      if (ctrl.tour) ids.push(ctrl.tour.id);
+      return {
+        ok: true,
+        count: ids.length,
+        ids,
+        activeTour: ctrl.tour ? { index: ctrl.tour.index, total: ctrl.tour.steps.length } : null,
+        warnings: [],
+      };
+    };
+
+    ctrl.clear = (idStr) => {
+      if (!idStr) {
+        ctrl.destroy({ notify: true });
+        return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
+      }
+      if (ctrl.ttlTimers.has(idStr)) {
+        clearTimeout(ctrl.ttlTimers.get(idStr));
+        ctrl.ttlTimers.delete(idStr);
+      }
+      ctrl.items = ctrl.items.filter((it) => it.id !== idStr);
+      if (ctrl.tour && ctrl.tour.id === idStr) {
+        ctrl.tour = null;
+      }
+      const snap = ctrl.getSnapshot();
+      if (snap.count === 0) {
+        ctrl.destroy({ notify: true });
+        return snap;
+      }
+      ctrl.render();
+      notifyCount(snap.count);
+      return snap;
+    };
+
+    const placeCalloutCard = (anchorRect, { label, detail, badge, palette, placedCards }) => {
+      if (!label && !detail && !badge) return null;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const card = document.createElement("div");
+      card.className = "ag-ann-card";
+      if (badge || label) {
+        const head = document.createElement("div");
+        head.className = "ag-ann-card-head";
+        if (badge) {
+          const b = document.createElement("span");
+          b.className = "ag-ann-badge";
+          b.style.background = palette.badgeBg;
+          b.style.color = palette.badgeFg;
+          b.textContent = String(badge).slice(0, 12);
+          head.appendChild(b);
+        }
+        if (label) {
+          const lbl = document.createElement("span");
+          lbl.className = "ag-ann-label";
+          lbl.textContent = String(label).slice(0, 120);
+          head.appendChild(lbl);
+        }
+        card.appendChild(head);
+      }
+      if (detail) {
+        const det = document.createElement("div");
+        det.className = "ag-ann-detail";
+        det.textContent = String(detail).slice(0, 260);
+        card.appendChild(det);
+      }
+
+      const estW = clamp(Math.max(String(label || "").length * 7.5 + 48, String(detail || "").length * 3.8), 148, 268);
+      const estH = detail ? 74 : 40;
+      const gap = 14;
+      const candidates = [
+        { x: anchorRect.cx - estW / 2, y: anchorRect.bottom + gap },
+        { x: anchorRect.cx - estW / 2, y: anchorRect.top - estH - gap },
+        { x: anchorRect.right + gap, y: anchorRect.cy - estH / 2 },
+        { x: anchorRect.left - estW - gap, y: anchorRect.cy - estH / 2 },
+      ];
+      let chosen = candidates[0];
+      for (const c of candidates) {
+        const cx = clamp(c.x, 12, Math.max(12, vw - estW - 12));
+        const cy = clamp(c.y, 12, Math.max(12, vh - estH - 64));
+        const overlapsTarget =
+          cx < anchorRect.right + 4 && cx + estW > anchorRect.left - 4 &&
+          cy < anchorRect.bottom + 4 && cy + estH > anchorRect.top - 4;
+        const overlapsOther = placedCards.some(
+          (p) => cx < p.right + 6 && cx + estW > p.left - 6 && cy < p.bottom + 6 && cy + estH > p.top - 6,
+        );
+        chosen = { x: cx, y: cy };
+        if (!overlapsTarget && !overlapsOther) break;
+      }
+      const finalX = clamp(chosen.x, 12, Math.max(12, vw - estW - 12));
+      const finalY = clamp(chosen.y, 12, Math.max(12, vh - estH - 64));
+      card.style.left = `${Math.round(finalX)}px`;
+      card.style.top = `${Math.round(finalY)}px`;
+      ctrl.cardsLayer.appendChild(card);
+      const box = {
+        left: finalX,
+        top: finalY,
+        right: finalX + estW,
+        bottom: finalY + estH,
+        cx: finalX + estW / 2,
+        cy: finalY + estH / 2,
+      };
+      placedCards.push(box);
+      return box;
+    };
+
+    const buildFreehandPath = (pts, closed) => {
+      if (!pts || pts.length < 2) return "";
+      if (pts.length === 2) {
+        return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L ${pts[1].x.toFixed(1)} ${pts[1].y.toFixed(1)}${closed ? " Z" : ""}`;
+      }
+      let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+      for (let i = 1; i < pts.length - 1; i += 1) {
+        const mx = (pts[i].x + pts[i + 1].x) / 2;
+        const my = (pts[i].y + pts[i + 1].y) / 2;
+        d += ` Q ${pts[i].x.toFixed(1)} ${pts[i].y.toFixed(1)} ${mx.toFixed(1)} ${my.toFixed(1)}`;
+      }
+      const last = pts[pts.length - 1];
+      d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+      if (closed) d += " Z";
+      return d;
+    };
+
+    ctrl.render = (isReproject = false) => {
+      const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
+      const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
+      ctrl.rootEl.className = isReproject ? "ag-ann-root ag-ann-settled" : "ag-ann-root";
+      ctrl.rootEl.setAttribute("data-theme", detectDarkPage() ? "dark" : "light");
+      ctrl.svg.setAttribute("viewBox", `0 0 ${vw} ${vh}`);
+      ctrl.svg.setAttribute("width", String(vw));
+      ctrl.svg.setAttribute("height", String(vh));
+      clearNode(ctrl.svg);
+      clearNode(ctrl.cardsLayer);
+      clearNode(ctrl.whisperBar);
+
+      const defs = document.createElementNS(SVG_NS, "defs");
+      // Feathered blur filter for soft diffusive spotlight glow & scrim cutout
+      const glowFilter = document.createElementNS(SVG_NS, "filter");
+      glowFilter.setAttribute("id", "agAnnGlow");
+      glowFilter.setAttribute("x", "-30%");
+      glowFilter.setAttribute("y", "-30%");
+      glowFilter.setAttribute("width", "160%");
+      glowFilter.setAttribute("height", "160%");
+      const glowBlur = document.createElementNS(SVG_NS, "feGaussianBlur");
+      glowBlur.setAttribute("stdDeviation", "6");
+      glowFilter.appendChild(glowBlur);
+      defs.appendChild(glowFilter);
+
+      const scrimBlurFilter = document.createElementNS(SVG_NS, "filter");
+      scrimBlurFilter.setAttribute("id", "agAnnScrimBlur");
+      const scrimBlur = document.createElementNS(SVG_NS, "feGaussianBlur");
+      scrimBlur.setAttribute("stdDeviation", "5");
+      scrimBlurFilter.appendChild(scrimBlur);
+      defs.appendChild(scrimBlurFilter);
+
+      for (const [key, pal] of Object.entries(PALETTES)) {
+        const marker = document.createElementNS(SVG_NS, "marker");
+        marker.setAttribute("id", `agAnnArrow-${key}`);
+        marker.setAttribute("viewBox", "0 0 12 12");
+        marker.setAttribute("refX", "9.5");
+        marker.setAttribute("refY", "6");
+        marker.setAttribute("markerWidth", "8");
+        marker.setAttribute("markerHeight", "8");
+        marker.setAttribute("orient", "auto-start-reverse");
+        const headPath = document.createElementNS(SVG_NS, "path");
+        headPath.setAttribute("d", "M 1.5 2 L 10 6 L 1.5 10 L 3.4 6 Z");
+        headPath.setAttribute("fill", pal.stroke);
+        marker.appendChild(headPath);
+        defs.appendChild(marker);
+      }
+
+      const activeRenderList = [...ctrl.items];
+      if (ctrl.tour && ctrl.tour.steps.length > 0) {
+        const s = ctrl.tour.steps[clamp(ctrl.tour.index, 0, ctrl.tour.steps.length - 1)];
+        if (s) {
+          activeRenderList.push({
+            ...s,
+            id: s.id || ctrl.tour.id,
+            action: s.arrow ? "arrow" : "spotlight",
+            dim: s.dim !== false,
+            badge: s.badge || String(ctrl.tour.index + 1),
+          });
+        }
+      }
+
+      // Build single combined feathered scrim mask if any item requests dim: true
+      const dimRects = [];
+      for (const item of activeRenderList) {
+        if (item.dim) {
+          const r = resolveRectForTarget(item.target || item);
+          if (r) dimRects.push(r);
+        }
+      }
+      if (dimRects.length > 0) {
+        const mask = document.createElementNS(SVG_NS, "mask");
+        mask.setAttribute("id", "agAnnScrimMask");
+        const bgRect = document.createElementNS(SVG_NS, "rect");
+        bgRect.setAttribute("x", "0");
+        bgRect.setAttribute("y", "0");
+        bgRect.setAttribute("width", String(vw));
+        bgRect.setAttribute("height", String(vh));
+        bgRect.setAttribute("fill", "#ffffff");
+        mask.appendChild(bgRect);
+        for (const r of dimRects) {
+          const cut = document.createElementNS(SVG_NS, "rect");
+          const pad = 8;
+          cut.setAttribute("x", String(r.left - pad));
+          cut.setAttribute("y", String(r.top - pad));
+          cut.setAttribute("width", String(r.width + pad * 2));
+          cut.setAttribute("height", String(r.height + pad * 2));
+          cut.setAttribute("rx", "12");
+          cut.setAttribute("fill", "#000000");
+          cut.setAttribute("filter", "url(#agAnnScrimBlur)");
+          mask.appendChild(cut);
+        }
+        defs.appendChild(mask);
+      }
+
+      ctrl.svg.appendChild(defs);
+
+      if (dimRects.length > 0) {
+        const scrim = document.createElementNS(SVG_NS, "rect");
+        scrim.setAttribute("x", "0");
+        scrim.setAttribute("y", "0");
+        scrim.setAttribute("width", String(vw));
+        scrim.setAttribute("height", String(vh));
+        scrim.setAttribute("fill", "rgba(10, 14, 18, 0.36)");
+        scrim.setAttribute("mask", "url(#agAnnScrimMask)");
+        ctrl.svg.appendChild(scrim);
+      }
+
+      const placedCards = [];
+
+      for (const item of activeRenderList) {
+        const action = String(item.action || "spotlight").toLowerCase();
+        const colorKey = getColorToken(item.color);
+        const pal = PALETTES[colorKey];
+        const itemGroup = document.createElementNS(SVG_NS, "g");
+        if (item.id) itemGroup.setAttribute("data-ann-id", String(item.id));
+        ctrl.svg.appendChild(itemGroup);
+
+        if (action === "freehand") {
+          const rawPts = Array.isArray(item.points) ? item.points : [];
+          if (rawPts.length >= 2) {
+            const nums = rawPts
+              .map((p) => (Array.isArray(p) ? { x: Number(p[0]), y: Number(p[1]) } : { x: Number(p?.x), y: Number(p?.y) }))
+              .filter((p) => isFiniteNum(p.x) && isFiniteNum(p.y));
+            if (nums.length >= 2) {
+              const allNorm =
+                item.normalized === true ||
+                (item.normalized !== false && nums.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1));
+              const pts = nums.map((p) => ({ x: allNorm ? p.x * vw : p.x, y: allNorm ? p.y * vh : p.y }));
+              const d = buildFreehandPath(pts, Boolean(item.closed));
+              const sw = clamp(Number(item.stroke_width) || 3, 2, 8);
+              const halo = document.createElementNS(SVG_NS, "path");
+              halo.setAttribute("d", d);
+              halo.setAttribute("fill", item.closed ? pal.soft : "none");
+              halo.setAttribute("stroke", pal.bright);
+              halo.setAttribute("stroke-width", String(sw + 4));
+              halo.setAttribute("stroke-linecap", "round");
+              halo.setAttribute("stroke-linejoin", "round");
+              halo.setAttribute("opacity", "0.35");
+              halo.setAttribute("filter", "url(#agAnnGlow)");
+              itemGroup.appendChild(halo);
+
+              const stroke = document.createElementNS(SVG_NS, "path");
+              stroke.setAttribute("d", d);
+              stroke.setAttribute("fill", "none");
+              stroke.setAttribute("stroke", pal.stroke);
+              stroke.setAttribute("stroke-width", String(sw));
+              stroke.setAttribute("stroke-linecap", "round");
+              stroke.setAttribute("stroke-linejoin", "round");
+              stroke.setAttribute("pathLength", "100");
+              stroke.setAttribute("class", "ag-ann-draw");
+              itemGroup.appendChild(stroke);
+
+              const xs = pts.map((p) => p.x);
+              const ys = pts.map((p) => p.y);
+              const minX = Math.min(...xs);
+              const maxX = Math.max(...xs);
+              const minY = Math.min(...ys);
+              const maxY = Math.max(...ys);
+              placeCalloutCard(
+                { left: minX, top: minY, right: maxX, bottom: maxY, width: maxX - minX, height: maxY - minY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 },
+                { label: item.label, detail: item.detail, badge: item.badge, palette: pal, placedCards },
+              );
+            }
+          }
+          continue;
+        }
+
+        if (action === "arrow") {
+          const toRect = resolveRectForTarget(item.to || item.target || item);
+          if (!toRect) continue;
+          const fromSpec = item.from;
+          const fromRect = fromSpec ? resolveRectForTarget(fromSpec) : null;
+          let pFrom;
+          let pTo;
+          if (fromRect) {
+            pTo = anchorPointOnRect(toRect, item.to?.side || "auto", { x: fromRect.cx, y: fromRect.cy });
+            pFrom = anchorPointOnRect(fromRect, fromSpec?.side || "auto", pTo);
+          } else {
+            const dxSign = toRect.cx > vw * 0.55 ? -1 : 1;
+            const dySign = toRect.cy > vh * 0.55 ? -1 : 1;
+            const originX = clamp(toRect.cx + dxSign * 110, 28, vw - 28);
+            const originY = clamp(toRect.cy + dySign * 84, 28, vh - 80);
+            pFrom = { x: originX, y: originY };
+            pTo = anchorPointOnRect(toRect, item.to?.side || "auto", pFrom);
+          }
+          const dx = pTo.x - pFrom.x;
+          const dy = pTo.y - pFrom.y;
+          const curvature = clamp(isFiniteNum(Number(item.curvature)) ? Number(item.curvature) : 0.26, -1, 1);
+          const ctrlX = (pFrom.x + pTo.x) / 2 - dy * curvature;
+          const ctrlY = (pFrom.y + pTo.y) / 2 + dx * curvature;
+          const d = `M ${pFrom.x.toFixed(1)} ${pFrom.y.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${pTo.x.toFixed(1)} ${pTo.y.toFixed(1)}`;
+
+          const glowPath = document.createElementNS(SVG_NS, "path");
+          glowPath.setAttribute("d", d);
+          glowPath.setAttribute("fill", "none");
+          glowPath.setAttribute("stroke", pal.bright);
+          glowPath.setAttribute("stroke-width", "6");
+          glowPath.setAttribute("stroke-linecap", "round");
+          glowPath.setAttribute("opacity", "0.35");
+          glowPath.setAttribute("filter", "url(#agAnnGlow)");
+          itemGroup.appendChild(glowPath);
+
+          const arrowPath = document.createElementNS(SVG_NS, "path");
+          arrowPath.setAttribute("d", d);
+          arrowPath.setAttribute("fill", "none");
+          arrowPath.setAttribute("stroke", pal.stroke);
+          arrowPath.setAttribute("stroke-width", "2.6");
+          arrowPath.setAttribute("stroke-linecap", "round");
+          arrowPath.setAttribute("marker-end", `url(#agAnnArrow-${colorKey})`);
+          arrowPath.setAttribute("pathLength", "100");
+          arrowPath.setAttribute("class", "ag-ann-draw");
+          itemGroup.appendChild(arrowPath);
+
+          // Subtle halo around destination too so target is unmistakable
+          if (!toRect.isPoint) {
+            const spot = document.createElementNS(SVG_NS, "rect");
+            spot.setAttribute("x", String(toRect.left - 4));
+            spot.setAttribute("y", String(toRect.top - 4));
+            spot.setAttribute("width", String(toRect.width + 8));
+            spot.setAttribute("height", String(toRect.height + 8));
+            spot.setAttribute("rx", "9");
+            spot.setAttribute("fill", pal.soft);
+            spot.setAttribute("stroke", pal.stroke);
+            spot.setAttribute("stroke-width", "1.5");
+            spot.setAttribute("opacity", "0.85");
+            itemGroup.appendChild(spot);
+          }
+
+          placeCalloutCard(
+            { left: pFrom.x - 10, top: pFrom.y - 10, right: pFrom.x + 10, bottom: pFrom.y + 10, width: 20, height: 20, cx: pFrom.x, cy: pFrom.y },
+            { label: item.label, detail: item.detail, badge: item.badge, palette: pal, placedCards },
+          );
+          continue;
+        }
+
+        const rect = resolveRectForTarget(item.target || item);
+        if (!rect) continue;
+
+        if (action === "circle") {
+          const rx = Math.max(18, rect.width * 0.54 + 9);
+          const ry = Math.max(14, rect.height * 0.54 + 5);
+          const cx = rect.cx;
+          const cy = rect.cy;
+          // Organic slightly asymmetric hand-drawn ellipse loop
+          const d = `M ${(cx - rx * 0.92).toFixed(1)} ${(cy - ry * 0.25).toFixed(1)} C ${(cx - rx * 1.04).toFixed(1)} ${(cy - ry * 1.12).toFixed(1)}, ${(cx + rx * 0.96).toFixed(1)} ${(cy - ry * 1.14).toFixed(1)}, ${(cx + rx * 1.02).toFixed(1)} ${(cy - ry * 0.08).toFixed(1)} C ${(cx + rx * 1.08).toFixed(1)} ${(cy + ry * 1.04).toFixed(1)}, ${(cx - rx * 0.96).toFixed(1)} ${(cy + ry * 1.12).toFixed(1)}, ${(cx - rx * 1.01).toFixed(1)} ${(cy + ry * 0.06).toFixed(1)} C ${(cx - rx * 1.03).toFixed(1)} ${(cy - ry * 0.42).toFixed(1)}, ${(cx - rx * 0.72).toFixed(1)} ${(cy - ry * 0.82).toFixed(1)}, ${(cx - rx * 0.36).toFixed(1)} ${(cy - ry * 0.94).toFixed(1)}`;
+          const halo = document.createElementNS(SVG_NS, "path");
+          halo.setAttribute("d", d);
+          halo.setAttribute("fill", "none");
+          halo.setAttribute("stroke", pal.bright);
+          halo.setAttribute("stroke-width", "6");
+          halo.setAttribute("stroke-linecap", "round");
+          halo.setAttribute("opacity", "0.34");
+          halo.setAttribute("filter", "url(#agAnnGlow)");
+          itemGroup.appendChild(halo);
+
+          const ring = document.createElementNS(SVG_NS, "path");
+          ring.setAttribute("d", d);
+          ring.setAttribute("fill", "none");
+          ring.setAttribute("stroke", pal.stroke);
+          ring.setAttribute("stroke-width", "2.6");
+          ring.setAttribute("stroke-linecap", "round");
+          ring.setAttribute("pathLength", "100");
+          ring.setAttribute("class", "ag-ann-draw");
+          itemGroup.appendChild(ring);
+        } else if (action === "underline") {
+          const x1 = rect.left - 2;
+          const x2 = rect.right + 2;
+          const y = rect.bottom + 4;
+          const midX = (x1 + x2) / 2;
+          const d = `M ${x1.toFixed(1)} ${(y + 1).toFixed(1)} Q ${midX.toFixed(1)} ${(y - 2.5).toFixed(1)} ${x2.toFixed(1)} ${(y + 0.5).toFixed(1)}`;
+          const glow = document.createElementNS(SVG_NS, "path");
+          glow.setAttribute("d", d);
+          glow.setAttribute("fill", "none");
+          glow.setAttribute("stroke", pal.bright);
+          glow.setAttribute("stroke-width", "6");
+          glow.setAttribute("stroke-linecap", "round");
+          glow.setAttribute("opacity", "0.38");
+          glow.setAttribute("filter", "url(#agAnnGlow)");
+          itemGroup.appendChild(glow);
+
+          const line = document.createElementNS(SVG_NS, "path");
+          line.setAttribute("d", d);
+          line.setAttribute("fill", "none");
+          line.setAttribute("stroke", pal.stroke);
+          line.setAttribute("stroke-width", "3");
+          line.setAttribute("stroke-linecap", "round");
+          line.setAttribute("pathLength", "100");
+          line.setAttribute("class", "ag-ann-draw");
+          itemGroup.appendChild(line);
+        } else if (action === "callout") {
+          const dot = document.createElementNS(SVG_NS, "circle");
+          dot.setAttribute("cx", String(rect.cx));
+          dot.setAttribute("cy", String(rect.cy));
+          dot.setAttribute("r", "5");
+          dot.setAttribute("fill", pal.stroke);
+          itemGroup.appendChild(dot);
+
+          const haloDot = document.createElementNS(SVG_NS, "circle");
+          haloDot.setAttribute("cx", String(rect.cx));
+          haloDot.setAttribute("cy", String(rect.cy));
+          haloDot.setAttribute("r", "12");
+          haloDot.setAttribute("fill", pal.soft);
+          haloDot.setAttribute("class", "ag-ann-pulse");
+          itemGroup.appendChild(haloDot);
+
+          const cardBox = placeCalloutCard(rect, {
+            label: item.label || "Note",
+            detail: item.detail,
+            badge: item.badge,
+            palette: pal,
+            placedCards,
+          });
+          if (cardBox) {
+            const pTarget = anchorPointOnRect(rect, "auto", { x: cardBox.cx, y: cardBox.cy });
+            const pCard = anchorPointOnRect(cardBox, "auto", pTarget);
+            const leader = document.createElementNS(SVG_NS, "line");
+            leader.setAttribute("x1", String(pCard.x));
+            leader.setAttribute("y1", String(pCard.y));
+            leader.setAttribute("x2", String(pTarget.x));
+            leader.setAttribute("y2", String(pTarget.y));
+            leader.setAttribute("stroke", pal.stroke);
+            leader.setAttribute("stroke-width", "1.6");
+            leader.setAttribute("stroke-dasharray", "3 3");
+            leader.setAttribute("opacity", "0.8");
+            itemGroup.appendChild(leader);
+          }
+          continue;
+        } else {
+          // spotlight or box
+          const pad = action === "spotlight" ? 6 : 3;
+          const aura = document.createElementNS(SVG_NS, "rect");
+          aura.setAttribute("x", String(rect.left - pad - 2));
+          aura.setAttribute("y", String(rect.top - pad - 2));
+          aura.setAttribute("width", String(rect.width + (pad + 2) * 2));
+          aura.setAttribute("height", String(rect.height + (pad + 2) * 2));
+          aura.setAttribute("rx", action === "spotlight" ? "12" : "9");
+          aura.setAttribute("fill", "none");
+          aura.setAttribute("stroke", pal.bright);
+          aura.setAttribute("stroke-width", action === "spotlight" ? "6" : "4");
+          aura.setAttribute("opacity", action === "spotlight" ? "0.46" : "0.30");
+          aura.setAttribute("filter", "url(#agAnnGlow)");
+          aura.setAttribute("class", "ag-ann-pulse");
+          itemGroup.appendChild(aura);
+
+          const boxRect = document.createElementNS(SVG_NS, "rect");
+          boxRect.setAttribute("x", String(rect.left - pad));
+          boxRect.setAttribute("y", String(rect.top - pad));
+          boxRect.setAttribute("width", String(rect.width + pad * 2));
+          boxRect.setAttribute("height", String(rect.height + pad * 2));
+          boxRect.setAttribute("rx", action === "spotlight" ? "10" : "8");
+          boxRect.setAttribute("fill", pal.soft);
+          boxRect.setAttribute("stroke", pal.stroke);
+          boxRect.setAttribute("stroke-width", "1.8");
+          itemGroup.appendChild(boxRect);
+        }
+
+        placeCalloutCard(rect, {
+          label: item.label,
+          detail: item.detail,
+          badge: item.badge,
+          palette: pal,
+          placedCards,
+        });
+      }
+
+      // Render minimal borderless bottom-center whisper bar
+      const dot = document.createElement("span");
+      dot.className = "ag-ann-whisper-dot";
+      ctrl.whisperBar.appendChild(dot);
+
+      if (ctrl.tour && ctrl.tour.steps.length > 0) {
+        const meta = document.createElement("span");
+        meta.className = "ag-ann-whisper-meta";
+        meta.textContent = `Step ${ctrl.tour.index + 1} of ${ctrl.tour.steps.length}`;
+        ctrl.whisperBar.appendChild(meta);
+
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button";
+        prevBtn.className = "ag-ann-whisper-btn";
+        prevBtn.textContent = "Back";
+        prevBtn.disabled = ctrl.tour.index <= 0;
+        prevBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (ctrl.tour && ctrl.tour.index > 0) {
+            ctrl.tour.index -= 1;
+            const st = ctrl.tour.steps[ctrl.tour.index];
+            const el = resolveElementRef(st);
+            if (el && st.scroll_into_view !== false) {
+              try {
+                el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+              } catch {}
+            }
+            ctrl.render();
+          }
+        });
+        ctrl.whisperBar.appendChild(prevBtn);
+
+        const nextBtn = document.createElement("button");
+        nextBtn.type = "button";
+        nextBtn.className = "ag-ann-whisper-btn";
+        nextBtn.textContent = ctrl.tour.index + 1 < ctrl.tour.steps.length ? "Next" : "Done";
+        nextBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (!ctrl.tour) return;
+          if (ctrl.tour.index + 1 < ctrl.tour.steps.length) {
+            ctrl.tour.index += 1;
+            const st = ctrl.tour.steps[ctrl.tour.index];
+            const el = resolveElementRef(st);
+            if (el && st.scroll_into_view !== false) {
+              try {
+                el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+              } catch {}
+            }
+            ctrl.render();
+          } else {
+            ctrl.clear(null);
+          }
+        });
+        ctrl.whisperBar.appendChild(nextBtn);
+      } else {
+        const escHint = document.createElement("span");
+        escHint.className = "ag-ann-whisper-meta";
+        escHint.textContent = "Esc";
+        ctrl.whisperBar.appendChild(escHint);
+      }
+
+      const sep = document.createElement("span");
+      sep.className = "ag-ann-whisper-sep";
+      sep.textContent = "·";
+      ctrl.whisperBar.appendChild(sep);
+
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "ag-ann-whisper-btn";
+      clearBtn.textContent = "Clear";
+      clearBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        ctrl.clear(null);
+      });
+      ctrl.whisperBar.appendChild(clearBtn);
+    };
+
+    attachListeners();
+    window.__agAnnotationCtrl = ctrl;
+    return ctrl;
+  };
+
+  try {
+    const spec = rawSpec && typeof rawSpec === "object" ? rawSpec : {};
+    const topAction = String(spec.action || spec.kind || spec.type || (Array.isArray(spec.items) ? "batch" : "spotlight")).toLowerCase();
+
+    if (topAction === "clear") {
+      const targetId = spec.id != null && String(spec.id).trim() ? String(spec.id).trim() : null;
+      const broadcastClearCmd = (cmd) => {
+        try {
+          document.documentElement?.setAttribute?.(
+            "data-ag-ann-cmd",
+            JSON.stringify({ ...cmd, source: "isolated" }),
+          );
+          if (typeof Event === "function" && typeof document.dispatchEvent === "function") {
+            document.dispatchEvent(new Event("__ag_annotation_cmd__"));
+          }
+        } catch {}
+      };
+      const existingCtrl = window.__agAnnotationCtrl;
+      if (existingCtrl && typeof existingCtrl.clear === "function") {
+        const res = existingCtrl.clear(targetId);
+        if (!targetId) {
+          broadcastClearCmd({ op: "clear_all" });
+          document.getElementById(HOST_ID)?.remove();
+        }
+        return res;
+      }
+      if (targetId) {
+        const foreignHost = document.getElementById(HOST_ID);
+        if (foreignHost) {
+          broadcastClearCmd({ op: "remove", id: targetId });
+          const remainingNodes = foreignHost.shadowRoot?.querySelectorAll?.("[data-ann-id]") || [];
+          const remainingIds = Array.from(remainingNodes)
+            .map((n) => n.getAttribute?.("data-ann-id"))
+            .filter(Boolean);
+          notifyCount(remainingIds.length);
+          return { ok: true, count: remainingIds.length, ids: remainingIds, activeTour: null, warnings: [] };
+        }
+        return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
+      }
+      broadcastClearCmd({ op: "clear_all" });
+      document.getElementById(HOST_ID)?.remove();
+      notifyCount(0);
+      return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
+    }
+
+    const ctrl = ensureController();
+    const warnings = [];
+    if (spec.clear_existing) {
+      for (const timer of ctrl.ttlTimers.values()) clearTimeout(timer);
+      ctrl.ttlTimers.clear();
+      ctrl.items = [];
+      ctrl.tour = null;
+    }
+
+    const rawEntries = Array.isArray(spec.items) && spec.items.length > 0 ? spec.items : [spec];
+    let didScroll = false;
+
+    for (const rawEntry of rawEntries) {
+      if (!rawEntry || typeof rawEntry !== "object") continue;
+      const entryAction = String(rawEntry.action || rawEntry.kind || rawEntry.type || "spotlight").toLowerCase();
+      if (entryAction === "clear") {
+        ctrl.clear(rawEntry.id ? String(rawEntry.id) : null);
+        continue;
+      }
+      const entryId = rawEntry.id ? String(rawEntry.id).trim() : `ann-${ctrl.seq++}`;
+      const color = getColorToken(rawEntry.color || spec.color);
+      const ttlMs = Number(rawEntry.ttl_ms ?? spec.ttl_ms ?? 0);
+
+      if (entryAction === "tour") {
+        const steps = Array.isArray(rawEntry.steps) ? rawEntry.steps.filter((s) => s && typeof s === "object") : [];
+        if (steps.length === 0) {
+          warnings.push("Tour requires at least one step.");
+          continue;
+        }
+        const startIdx = clamp(Math.floor(Number(rawEntry.start_index) || 0), 0, steps.length - 1);
+        ctrl.tour = {
+          id: entryId,
+          steps: steps.map((s) => ({ ...s, color: getColorToken(s.color || color) })),
+          index: startIdx,
+          advanceOnClick: Boolean(rawEntry.advance_on_click),
+        };
+        const firstEl = resolveElementRef(ctrl.tour.steps[startIdx]);
+        if (firstEl && ctrl.tour.steps[startIdx].scroll_into_view !== false && !didScroll) {
+          didScroll = true;
+          try {
+            firstEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+          } catch {}
+        }
+        continue;
+      }
+
+      const itemObj = {
+        ...rawEntry,
+        id: entryId,
+        action: entryAction,
+        color,
+        dim: Boolean(rawEntry.dim ?? spec.dim),
+      };
+
+      if (entryAction !== "freehand") {
+        const rect = resolveRectForTarget(itemObj.to || itemObj.target || itemObj);
+        if (!rect) {
+          warnings.push(`Could not locate target for annotation "${entryId}".`);
+          continue;
+        }
+        if (rect.el && itemObj.scroll_into_view !== false && spec.scroll_into_view !== false && !didScroll) {
+          const vw = window.innerWidth || 1280;
+          const vh = window.innerHeight || 800;
+          if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) {
+            didScroll = true;
+            try {
+              rect.el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+            } catch {}
+          }
+        }
+      }
+
+      ctrl.items = ctrl.items.filter((it) => it.id !== entryId);
+      ctrl.items.push(itemObj);
+      if (isFiniteNum(ttlMs) && ttlMs > 0) {
+        if (ctrl.ttlTimers.has(entryId)) clearTimeout(ctrl.ttlTimers.get(entryId));
+        const tId = setTimeout(() => {
+          ctrl.ttlTimers.delete(entryId);
+          ctrl.clear(entryId);
+        }, ttlMs);
+        ctrl.ttlTimers.set(entryId, tId);
+      }
+    }
+
+    const snap = ctrl.getSnapshot();
+    if (snap.count === 0) {
+      ctrl.destroy({ notify: true });
+      return { ok: warnings.length === 0, count: 0, ids: [], activeTour: null, warnings };
+    }
+    ctrl.render();
+    return { ...snap, warnings };
+  } catch (err) {
+    return { ok: false, count: 0, ids: [], activeTour: null, warnings: [err?.message || String(err)], error: err?.message || String(err) };
+  }
+}
+
+async function resolveTargetTabForAnnotation(tabId) {
+  let tid = Number.isInteger(Number(tabId)) && Number(tabId) > 0 ? Number(tabId) : null;
+  if (!tid && chrome.tabs?.query) {
+    try {
+      const candidates = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const active = (Array.isArray(candidates) ? candidates : []).find((t) => t?.active) || candidates?.[0];
+      if (active?.id) tid = active.id;
+    } catch {}
+  }
+  if (!tid) return null;
+  try {
+    return await chrome.tabs.get(tid);
+  } catch {
+    return null;
+  }
+}
+
+async function annotateTabFromSidePanel({ tabId, spec } = {}) {
+  await ensureLocalStateLoaded();
+  const tab = await resolveTargetTabForAnnotation(tabId);
+  if (!tab?.id) {
+    return { ok: false, count: 0, ids: [], warnings: [], error: "No active browser tab found to annotate." };
+  }
+  const rawUrl = tab.url || tab.pendingUrl || "";
+  if (rawUrl) setCachedTabUrl(tab.id, rawUrl);
+  const host = normalizeHostFromUrl(rawUrl);
+  if (host && getSitePolicyForHost(host) === "block") {
+    return {
+      ok: false,
+      blockedBySitePolicy: true,
+      code: -32021,
+      tabId: tab.id,
+      count: tabAnnotationCountByTabId.get(tab.id) || 0,
+      ids: [],
+      warnings: [],
+      error: `Site access is blocked for ${host}. Change Site Access to Allow or Ask to annotate this page.`,
+    };
+  }
+  if (!isSafeInjectableUrl(rawUrl)) {
+    return {
+      ok: false,
+      tabId: tab.id,
+      count: 0,
+      ids: [],
+      warnings: [],
+      error: "Live page annotations are only supported on http/https webpages.",
+    };
+  }
+  if (!chrome.scripting?.executeScript) {
+    return {
+      ok: false,
+      tabId: tab.id,
+      count: 0,
+      ids: [],
+      warnings: [],
+      error: "Scripting API unavailable in this browser context.",
+    };
+  }
+  const cleanSpec = spec && typeof spec === "object" ? spec : {};
+  try {
+    const execRes = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: runPageAnnotationEngineInTab,
+      args: [cleanSpec],
+    });
+    const result = execRes?.[0]?.result;
+    const count = Math.max(0, Math.floor(Number(result?.count) || 0));
+    const ok = result ? result.ok !== false : true;
+    setTabAnnotationCount(tab.id, count, { forceBroadcast: true });
+    return {
+      ok,
+      tabId: tab.id,
+      count,
+      ids: Array.isArray(result?.ids) ? result.ids : [],
+      activeTour: result?.activeTour ?? null,
+      warnings: Array.isArray(result?.warnings) ? result.warnings : [],
+      ...(result?.error ? { error: result.error } : {}),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      tabId: tab.id,
+      count: tabAnnotationCountByTabId.get(tab.id) || 0,
+      ids: [],
+      warnings: [],
+      error: err?.message || String(err) || "Failed to annotate tab.",
+    };
+  }
+}
+
+async function clearTabAnnotationsFromSidePanel({ tabId, id = null } = {}) {
+  await ensureLocalStateLoaded();
+  const tab = await resolveTargetTabForAnnotation(tabId);
+  if (!tab?.id) {
+    return { ok: true, tabId: null, count: 0, ids: [], warnings: [] };
+  }
+  const rawUrl = tab.url || tab.pendingUrl || "";
+  const host = normalizeHostFromUrl(rawUrl);
+  if ((host && getSitePolicyForHost(host) === "block") || !isSafeInjectableUrl(rawUrl) || !chrome.scripting?.executeScript) {
+    setTabAnnotationCount(tab.id, 0, { forceBroadcast: true });
+    return { ok: true, tabId: tab.id, count: 0, ids: [], warnings: [] };
+  }
+  try {
+    const execRes = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: clearPageAnnotationsInTab,
+      args: [id != null && String(id).trim() ? String(id).trim() : null],
+    });
+    const result = execRes?.[0]?.result;
+    const count = Math.max(0, Math.floor(Number(result?.count) || 0));
+    setTabAnnotationCount(tab.id, count, { forceBroadcast: true });
+    return {
+      ok: true,
+      tabId: tab.id,
+      count,
+      ids: Array.isArray(result?.ids) ? result.ids : [],
+      activeTour: result?.activeTour ?? null,
+      warnings: Array.isArray(result?.warnings) ? result.warnings : [],
+    };
+  } catch {
+    setTabAnnotationCount(tab.id, 0, { forceBroadcast: true });
+    return { ok: true, tabId: tab.id, count: 0, ids: [], warnings: [] };
+  }
 }
 
 async function startDemonstrationRecording({ tabId = null } = {}) {
@@ -4572,7 +6790,7 @@ const rpcHandlers = {
           id: g.id,
           windowId: g.windowId,
           title: g.title || "",
-          color: g.color || "cyan",
+          color: g.color || DEFAULT_WORKSPACE_GROUP_COLOR,
           collapsed: Boolean(g.collapsed),
         });
       } catch {
@@ -4784,6 +7002,13 @@ const rpcHandlers = {
       sessionMeta.clear();
     } else if (sessionId) {
       sessionMeta.delete(sessionId);
+    }
+    if (shouldCloseScratch) {
+      for (const winId of Array.from(workspaceGroupByWindow.keys())) {
+        if (!hasOpenSidePanelInWindow(winId) && !hasActiveAgentTurnInWindow(winId)) {
+          await tryDissolveWorkspaceGroupForWindow(winId).catch(() => {});
+        }
+      }
     }
     await persistSessionState();
     if (closedTabIds.length > 0 || detachedTabIds.length > 0) {
@@ -5240,6 +7465,9 @@ if (chrome.tabs?.onCreated?.addListener) {
     if (tab?.id) {
       removedTabIdsDuringRestore.delete(tab.id);
       eagerSessionOnlyTabIds.delete(tab.id);
+      if (typeof tab.windowId === "number" && tab.windowId >= 0) {
+        tabWindowIdCache.set(tab.id, tab.windowId);
+      }
       setCachedTabUrl(tab.id, tab.url || tab.pendingUrl || "");
       configureSidePanelForTab(tab.id).catch(() => {});
     }
@@ -5250,7 +7478,9 @@ if (chrome.tabs?.onReplaced?.addListener) {
   chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
     let migratedPanelState = false;
     let migratedOwnership = false;
+    let migratedWorkspace = false;
     let hadSelection = false;
+    let hadAnnotations = false;
     if (removedTabId) {
       removedTabIdsDuringRestore.add(removedTabId);
       eagerSessionOnlyTabIds.delete(removedTabId);
@@ -5260,6 +7490,25 @@ if (chrome.tabs?.onReplaced?.addListener) {
       selectionPopupInjectedTabIds.delete(removedTabId);
       selectionPopupInFlightByTabId.delete(removedTabId);
       tabUrlCache.delete(removedTabId);
+      const prevWinId = tabWindowIdCache.get(removedTabId);
+      tabWindowIdCache.delete(removedTabId);
+      if (addedTabId && prevWinId != null) {
+        tabWindowIdCache.set(addedTabId, prevWinId);
+      }
+      for (const [, anchorSet] of workspaceAnchorTabsByWindow.entries()) {
+        if (anchorSet.delete(removedTabId)) {
+          if (addedTabId) anchorSet.add(addedTabId);
+          migratedWorkspace = true;
+        }
+      }
+      if (userManuallyUngroupedTabs.delete(removedTabId)) {
+        if (addedTabId) userManuallyUngroupedTabs.add(addedTabId);
+        migratedWorkspace = true;
+      }
+      programmaticUngroupInFlight.delete(removedTabId);
+      if (tabAnnotationCountByTabId.delete(removedTabId)) {
+        hadAnnotations = true;
+      }
       hadSelection = liveSelectionByTabId.delete(removedTabId);
       const prevPanelState = tabPanelStateByTabId.get(removedTabId);
       if (tabPanelStateByTabId.delete(removedTabId)) {
@@ -5291,12 +7540,20 @@ if (chrome.tabs?.onReplaced?.addListener) {
       if (liveSelectionByTabId.delete(addedTabId)) {
         hadSelection = true;
       }
+      if (tabAnnotationCountByTabId.delete(addedTabId)) {
+        hadAnnotations = true;
+      }
       configureSidePanelForTab(addedTabId).catch(() => {});
       if (chrome.tabs?.get) {
         chrome.tabs
           .get(addedTabId)
           .then((t) => {
-            if (t?.id) setCachedTabUrl(t.id, t.url || t.pendingUrl || "");
+            if (t?.id) {
+              setCachedTabUrl(t.id, t.url || t.pendingUrl || "");
+              if (typeof t.windowId === "number" && t.windowId >= 0) {
+                tabWindowIdCache.set(t.id, t.windowId);
+              }
+            }
           })
           .catch(() => {});
       }
@@ -5304,8 +7561,16 @@ if (chrome.tabs?.onReplaced?.addListener) {
     if (migratedPanelState) {
       persistTabPanelStates().catch(() => {});
     }
-    if (migratedOwnership) {
+    if (migratedOwnership || migratedWorkspace) {
       persistSessionState().catch(() => {});
+    }
+    if (hadAnnotations) {
+      const targetTid = addedTabId || removedTabId;
+      broadcastToSidePanels(
+        { type: "sidepanel:annotationsChanged", tabId: targetTid, count: 0 },
+        { tabId: targetTid },
+      );
+      emitNotification("annotationsChanged", { tabId: targetTid, count: 0 });
     }
     if (hadSelection) {
       const targetTid = addedTabId || removedTabId;
@@ -5332,6 +7597,10 @@ if (chrome.tabs?.onReplaced?.addListener) {
 }
 
 chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
+  const prevWinId =
+    typeof removeInfo?.windowId === "number" && removeInfo.windowId >= 0
+      ? removeInfo.windowId
+      : tabWindowIdCache.get(tabId) ?? null;
   removedTabIdsDuringRestore.add(tabId);
   eagerSessionOnlyTabIds.delete(tabId);
   attachedTabs.delete(tabId);
@@ -5341,7 +7610,26 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
   selectionPopupInFlightByTabId.delete(tabId);
   liveSelectionByTabId.delete(tabId);
   tabUrlCache.delete(tabId);
+  tabWindowIdCache.delete(tabId);
   inlineSessionByTabId.delete(tabId);
+  programmaticUngroupInFlight.delete(tabId);
+
+  let workspaceChanged = userManuallyUngroupedTabs.delete(tabId);
+  for (const [wid, anchorSet] of Array.from(workspaceAnchorTabsByWindow.entries())) {
+    if (anchorSet.delete(tabId)) {
+      workspaceChanged = true;
+      if (anchorSet.size === 0) {
+        workspaceAnchorTabsByWindow.delete(wid);
+      }
+    }
+  }
+  if (tabAnnotationCountByTabId.delete(tabId)) {
+    broadcastToSidePanels(
+      { type: "sidepanel:annotationsChanged", tabId, count: 0 },
+      { tabId },
+    );
+    emitNotification("annotationsChanged", { tabId, count: 0 });
+  }
   for (const key of Array.from(lastCdpActivityByKey.keys())) {
     if (key.startsWith(`${tabId}:`)) {
       lastCdpActivityByKey.delete(key);
@@ -5358,8 +7646,25 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
       })
       .catch(() => {});
   }
-  if (tabOwnership.delete(tabId)) {
+  if (tabOwnership.delete(tabId) || workspaceChanged) {
     persistSessionState();
+  }
+  if (removeInfo?.isWindowClosing && prevWinId != null) {
+    cancelWorkspaceDissolveTimer(prevWinId);
+    const removedWs = workspaceGroupByWindow.delete(prevWinId);
+    workspaceAnchorTabsByWindow.delete(prevWinId);
+    if (removedWs) {
+      persistSessionState();
+    }
+  } else if (
+    !removeInfo?.isWindowClosing &&
+    prevWinId != null &&
+    workspaceGroupByWindow.has(prevWinId) &&
+    !hasOpenSidePanelInWindow(prevWinId) &&
+    !hasActiveAgentTurnInWindow(prevWinId)
+  ) {
+    // If Side Panel is already closed and the last agent-created tab in the workspace group closes, dissolve cleanly!
+    scheduleWorkspaceDissolveForWindow(prevWinId, WORKSPACE_LAST_AGENT_TAB_DISSOLVE_MS);
   }
   if (recordingState.active && Number(tabId) === Number(recordingState.tabId)) {
     recordingState.active = false;
@@ -5388,6 +7693,9 @@ chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (typeof tab?.windowId === "number" && tab.windowId >= 0) {
+    tabWindowIdCache.set(tabId, tab.windowId);
+  }
   const nextCachedUrl = changeInfo.url || tab?.url || tab?.pendingUrl || "";
   if (nextCachedUrl) {
     setCachedTabUrl(tabId, nextCachedUrl);
@@ -5407,6 +7715,9 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     selectionPopupInFlightByTabId.delete(tabId);
   }
   if (changeInfo.url || changeInfo.status === "loading") {
+    if (tabAnnotationCountByTabId.has(tabId)) {
+      setTabAnnotationCount(tabId, 0);
+    }
     if (liveSelectionByTabId.delete(tabId)) {
       broadcastToSidePanels(
         {
@@ -5417,6 +7728,35 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         },
         { tabId },
       );
+    }
+  }
+  if (changeInfo.groupId !== undefined) {
+    const winId =
+      typeof tab?.windowId === "number" && tab.windowId >= 0
+        ? tab.windowId
+        : tabWindowIdCache.get(tabId) ?? null;
+    const wsGid = winId != null ? workspaceGroupByWindow.get(winId) : null;
+    if (wsGid != null) {
+      const anchorSet = workspaceAnchorTabsByWindow.get(winId);
+      if (changeInfo.groupId !== wsGid) {
+        if (anchorSet?.has(tabId) && !programmaticUngroupInFlight.has(tabId)) {
+          anchorSet.delete(tabId);
+          if (anchorSet.size === 0) workspaceAnchorTabsByWindow.delete(winId);
+          userManuallyUngroupedTabs.add(tabId);
+          persistSessionState();
+        }
+      } else if (changeInfo.groupId === wsGid) {
+        if (userManuallyUngroupedTabs.delete(tabId)) {
+          if (!tabOwnership.get(tabId)?.createdByAgent) {
+            if (!anchorSet) {
+              workspaceAnchorTabsByWindow.set(winId, new Set([tabId]));
+            } else {
+              anchorSet.add(tabId);
+            }
+          }
+          persistSessionState();
+        }
+      }
     }
   }
   if (changeInfo.status || changeInfo.url || changeInfo.title || changeInfo.groupId !== undefined) {
@@ -5496,12 +7836,72 @@ if (chrome.tabs?.onActivated?.addListener) {
       lastFocusedWindowId = activeInfo.windowId;
     }
     if (activeInfo?.tabId) {
+      if (typeof activeInfo?.windowId === "number" && activeInfo.windowId >= 0) {
+        tabWindowIdCache.set(activeInfo.tabId, activeInfo.windowId);
+      }
       configureSidePanelForTab(activeInfo.tabId).catch(() => {});
       if (!selectionPopupInjectedTabIds.has(activeInfo.tabId)) {
         injectSelectionPopupIntoTab(activeInfo.tabId).catch(() => {});
       }
     }
     broadcastToSidePanels({ type: "sidepanel:tabsChanged", tabId: activeInfo.tabId, windowId: activeInfo?.windowId || null });
+  });
+}
+
+if (chrome.tabGroups?.onRemoved?.addListener) {
+  chrome.tabGroups.onRemoved.addListener((group) => {
+    const gid = Number(group?.id);
+    if (!Number.isInteger(gid) || gid < 0) return;
+    let matchedWinId = null;
+    for (const [wid, wsGid] of Array.from(workspaceGroupByWindow.entries())) {
+      if (wsGid === gid) {
+        matchedWinId = wid;
+        break;
+      }
+    }
+    let sessionPruned = false;
+    for (const m of sessionMeta.values()) {
+      for (const [wid, sgid] of Array.from(m.groupsByWindow.entries())) {
+        if (sgid === gid) {
+          m.groupsByWindow.delete(wid);
+          sessionPruned = true;
+        }
+      }
+    }
+    if (matchedWinId != null) {
+      cancelWorkspaceDissolveTimer(matchedWinId);
+      if (!programmaticGroupRemoveInFlight.has(gid)) {
+        const anchors = workspaceAnchorTabsByWindow.get(matchedWinId);
+        if (anchors) {
+          for (const tid of anchors) {
+            userManuallyUngroupedTabs.add(tid);
+          }
+        }
+      }
+      workspaceGroupByWindow.delete(matchedWinId);
+      workspaceAnchorTabsByWindow.delete(matchedWinId);
+      persistSessionState();
+      emitNotification("workspaceGroupUpdated", {
+        windowId: matchedWinId,
+        groupId: null,
+        title: DEFAULT_WORKSPACE_GROUP_TITLE,
+        color: DEFAULT_WORKSPACE_GROUP_COLOR,
+        dissolved: true,
+      });
+      broadcastToSidePanels({ type: "sidepanel:tabsChanged", windowId: matchedWinId });
+      buildPopupStatus().then((status) => broadcastToSidePanels({ type: "sidepanel:bridgeStatus", status }));
+    } else if (sessionPruned) {
+      persistSessionState();
+      buildPopupStatus().then((status) => broadcastToSidePanels({ type: "sidepanel:bridgeStatus", status }));
+    }
+  });
+}
+
+if (chrome.action?.onClicked?.addListener) {
+  chrome.action.onClicked.addListener((tab) => {
+    if (tab?.id) {
+      ensureWorkspaceGroupForTab(tab, { asAnchor: true }).catch(() => {});
+    }
   });
 }
 
@@ -5528,6 +7928,7 @@ if (chrome.contextMenus?.onClicked?.addListener) {
           chrome.sidePanel.open({ tabId: tab.id }).catch?.(() => {
             if (tab?.windowId) chrome.sidePanel.open({ windowId: tab.windowId }).catch?.(() => {});
           });
+          ensureWorkspaceGroupForTab(tab, { asAnchor: true }).catch(() => {});
         } else if (tab?.windowId) {
           chrome.sidePanel.open({ windowId: tab.windowId }).catch?.(() => {});
         }
@@ -5742,13 +8143,41 @@ chrome.runtime.onConnect.addListener((port) => {
       cleanTabId && tabPanelStateByTabId.get(cleanTabId)?.sessionId
         ? String(tabPanelStateByTabId.get(cleanTabId).sessionId)
         : null;
+    const initialWindowId = cleanTabId ? tabWindowIdCache.get(cleanTabId) ?? null : null;
     const meta = {
       tabId: cleanTabId,
+      windowId: initialWindowId,
       sessionId: initialSessionId,
       sessionExplicit: false,
     };
     sidepanelPorts.add(port);
     sidepanelPortMeta.set(port, meta);
+    if (initialWindowId != null) {
+      cancelWorkspaceDissolveTimer(initialWindowId);
+    }
+    (async () => {
+      try {
+        await restoreSessionState();
+        let targetTab = null;
+        if (cleanTabId) {
+          targetTab = await chrome.tabs.get(cleanTabId).catch(() => null);
+        } else if (chrome.tabs?.query) {
+          const candidates = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+          targetTab = (Array.isArray(candidates) ? candidates : []).find((t) => t?.active) || candidates?.[0] || null;
+        }
+        if (targetTab && Number.isInteger(targetTab.windowId) && targetTab.windowId >= 0) {
+          meta.windowId = targetTab.windowId;
+          tabWindowIdCache.set(targetTab.id, targetTab.windowId);
+          if (sidepanelPorts.has(port)) {
+            cancelWorkspaceDissolveTimer(targetTab.windowId);
+            await ensureWorkspaceGroupForTab(targetTab, { asAnchor: true });
+            if (!sidepanelPorts.has(port) && !hasOpenSidePanelInWindow(targetTab.windowId)) {
+              scheduleWorkspaceDissolveForWindow(targetTab.windowId, WORKSPACE_DISSOLVE_DEBOUNCE_MS);
+            }
+          }
+        }
+      } catch {}
+    })();
     if (port.onMessage?.addListener) {
       port.onMessage.addListener((msg) => {
         if (!msg || typeof msg !== "object") return;
@@ -5772,8 +8201,23 @@ chrome.runtime.onConnect.addListener((port) => {
       });
     }
     port.onDisconnect.addListener(() => {
+      const closingMeta = sidepanelPortMeta.get(port);
       sidepanelPorts.delete(port);
       sidepanelPortMeta.delete(port);
+      const winId =
+        closingMeta?.windowId ??
+        (closingMeta?.tabId ? tabWindowIdCache.get(closingMeta.tabId) ?? null : null);
+      if (winId != null && workspaceGroupByWindow.has(winId)) {
+        if (!hasOpenSidePanelInWindow(winId)) {
+          scheduleWorkspaceDissolveForWindow(winId, WORKSPACE_DISSOLVE_DEBOUNCE_MS);
+        }
+      } else {
+        for (const wid of Array.from(workspaceGroupByWindow.keys())) {
+          if (!hasOpenSidePanelInWindow(wid)) {
+            scheduleWorkspaceDissolveForWindow(wid, WORKSPACE_DISSOLVE_DEBOUNCE_MS);
+          }
+        }
+      }
     });
   }
 });
@@ -5823,22 +8267,44 @@ async function cancelActiveAgentTurns() {
 
 // Bridge & Side Panel Status Snapshot
 async function buildPopupStatus() {
-  await ensureLocalStateLoaded();
-  const [ident, scratchTabCount] = await Promise.all([detectBrowserIdentity(), countLiveAgentScratchTabs()]);
+  await Promise.all([restoreSessionState(), ensureLocalStateLoaded()]);
+  const [ident, scratchTabCount, allTabs] = await Promise.all([
+    detectBrowserIdentity(),
+    countLiveAgentScratchTabs(),
+    chrome.tabs?.query ? chrome.tabs.query({}).catch(() => []) : Promise.resolve([]),
+  ]);
+  const tabCountByGroupId = new Map();
+  for (const t of Array.isArray(allTabs) ? allTabs : []) {
+    if (t && typeof t.groupId === "number" && t.groupId >= 0) {
+      tabCountByGroupId.set(t.groupId, (tabCountByGroupId.get(t.groupId) || 0) + 1);
+    }
+  }
   const activeGroupIds = new Set();
+  const workspaceGroupIdSet = new Set();
   for (const m of sessionMeta.values()) {
     for (const gid of m.groupsByWindow.values()) {
       activeGroupIds.add(gid);
     }
   }
+  for (const gid of workspaceGroupByWindow.values()) {
+    activeGroupIds.add(gid);
+    workspaceGroupIdSet.add(gid);
+  }
   const sessionGroups = [];
   for (const gid of activeGroupIds) {
     try {
       const g = await chrome.tabGroups.get(gid);
+      const count = tabCountByGroupId.get(g.id) || 0;
+      if (count === 0 && Array.isArray(allTabs) && allTabs.length > 0 && workspaceGroupIdSet.has(g.id)) {
+        continue;
+      }
       sessionGroups.push({
         id: g.id,
-        title: g.title || "Antigravity",
-        color: g.color || "cyan",
+        windowId: g.windowId,
+        title: g.title || DEFAULT_WORKSPACE_GROUP_TITLE,
+        color: g.color || DEFAULT_WORKSPACE_GROUP_COLOR,
+        tabCount: count,
+        isWorkspaceGroup: workspaceGroupIdSet.has(g.id),
       });
     } catch {}
   }
@@ -6089,6 +8555,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             { tabId: targetTabId },
           );
         }
+        ensureWorkspaceGroupForTab(targetTabId, { asAnchor: true }).catch(() => {});
         sendResponse({ ok: true, tabId: targetTabId, sessionId: sid });
       } catch (err) {
         sendResponse({ ok: false, tabId: targetTabId, sessionId: sid, error: err?.message || String(err) });
@@ -6227,6 +8694,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         activityLog: browserActivityLog.slice(),
         recording: getRecordingSnapshot(),
         picker: scopedPicker,
+        annotationCount: reqTabId ? (tabAnnotationCountByTabId.get(reqTabId) || 0) : 0,
         activeTurns,
         pendingPermissions,
       });
@@ -6805,6 +9273,64 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       .groupTabs(msg.payload || {})
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
+  // Direct Side Panel <-> Live Webpage Annotation RPCs (Zero Debugger Banner, Strict Site Access Policy)
+  if (msg.type === "sidepanel:annotateTab") {
+    const reqTabId =
+      Number.isInteger(Number(msg.tabId)) && Number(msg.tabId) > 0
+        ? Number(msg.tabId)
+        : senderTabId;
+    const annSpec =
+      msg.spec && typeof msg.spec === "object"
+        ? msg.spec
+        : msg.payload && typeof msg.payload === "object"
+          ? msg.payload
+          : msg;
+    annotateTabFromSidePanel({ tabId: reqTabId, spec: annSpec })
+      .then((res) => sendResponse(res))
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          count: reqTabId ? (tabAnnotationCountByTabId.get(reqTabId) || 0) : 0,
+          ids: [],
+          warnings: [],
+          error: err?.message || String(err),
+        }),
+      );
+    return true;
+  }
+
+  if (msg.type === "sidepanel:clearAnnotations") {
+    const reqTabId =
+      Number.isInteger(Number(msg.tabId)) && Number(msg.tabId) > 0
+        ? Number(msg.tabId)
+        : senderTabId;
+    clearTabAnnotationsFromSidePanel({
+      tabId: reqTabId,
+      id: msg.id ?? msg.payload?.id ?? null,
+    })
+      .then((res) => sendResponse(res))
+      .catch((err) =>
+        sendResponse({
+          ok: false,
+          count: 0,
+          ids: [],
+          warnings: [],
+          error: err?.message || String(err),
+        }),
+      );
+    return true;
+  }
+
+  if (msg.type === "page:annotationsChanged") {
+    if (senderTabId) {
+      const count = setTabAnnotationCount(senderTabId, msg.count);
+      sendResponse({ ok: true, tabId: senderTabId, count });
+    } else {
+      sendResponse({ ok: false, count: 0, error: "Missing tabId" });
+    }
     return true;
   }
 
