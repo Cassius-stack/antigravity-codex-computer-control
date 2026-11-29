@@ -2792,6 +2792,8 @@ test("2026 New Gemini Devibed UI + Codex in Chrome Parity: Element Picker, Site 
     assert.match(recStyle, /-webkit-mask-composite:\s*source-over/);
     assert.match(recStyle, /filter:\s*blur\(28px\)/);
     assert.match(recStyle, /prefers-reduced-motion:\s*reduce/);
+    assert.match(recStyle, /animation:\s*none;/);
+    assert.doesNotMatch(recStyle, /@keyframes\s+(?:agRecorderEdgeShimmer|agRecorderAuraBreathe)|conic-gradient|inset\s+0\s+0\s+\d+px\s+[1-9]\d*px/i, "Recorder glow must be static with zero shimmer or bold positive-spread lines");
     assert.doesNotMatch(recStyle, /padding:\s*2\.5px|mask-composite:\s*exclude|border:\s*2px\s+solid|#38bdf8|#6366f1/i, "Recorder shimmer must use velvety emerald diffusive optics with zero hard lines");
     assert.equal(
       recHost.shadowRoot.children

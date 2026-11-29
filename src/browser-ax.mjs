@@ -2642,9 +2642,11 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
     let prevY = null;
     let prevTakenOver = false;
     const hasEmeraldOptics =
-      ctrl?.opticsVersion === "emerald-diffusive" ||
-      ctrl?.sessionChrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
-      Boolean(ctrl?.shadow?.querySelector?.('[data-ag-optics="emerald-diffusive"]'));
+      (ctrl?.opticsVersion === "emerald-diffusive" ||
+        ctrl?.sessionChrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
+        Boolean(ctrl?.shadow?.querySelector?.('[data-ag-optics="emerald-diffusive"]'))) &&
+      (ctrl?.opticsRevision === "static-diffuse-v3" ||
+        ctrl?.sessionChrome?.getAttribute?.("data-ag-optics-rev") === "static-diffuse-v3");
     if (!ctrl || !ctrl.host || !ctrl.host.isConnected || ctrl.overlayVersion !== 2 || !hasEmeraldOptics) {
       const oldHost = ctrl?.host;
       if (ctrl) {
@@ -2668,7 +2670,7 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
       host.id = "__ag_cua_cursor_host__";
       host.setAttribute("data-ag-cua-ignore", "true");
       host.setAttribute("aria-hidden", "true");
-      host.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none !important;z-index:2147483647;overflow:hidden;contain:layout style paint;margin:0;padding:0;border:0;background:transparent;";
+      host.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none !important;z-index:2147483647;overflow:hidden;contain:layout style paint;margin:0;padding:0;border:0;background:transparent;";
       const shadow = host.attachShadow({ mode: "open" });
 
       const style = document.createElement("style");
@@ -2692,15 +2694,6 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
           z-index: 2147483645;
           display: none;
         }
-        @keyframes agEdgeShimmer {
-          0% { transform: translate(-50%, -50%) rotate(0deg) scale(1); }
-          50% { transform: translate(-50%, -50%) rotate(180deg) scale(1.03); }
-          100% { transform: translate(-50%, -50%) rotate(360deg) scale(1); }
-        }
-        @keyframes agAuraBreathe {
-          0%, 100% { opacity: 0.72; }
-          50% { opacity: 1; }
-        }
         .ag-viewport-shimmer {
           position: fixed;
           inset: 0;
@@ -2708,66 +2701,54 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
           border: 0;
           pointer-events: none !important;
           overflow: hidden;
-          opacity: 0.92;
+          opacity: 0.78;
           -webkit-mask-image:
-            linear-gradient(to bottom, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-            linear-gradient(to top, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-            linear-gradient(to right, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-            linear-gradient(to left, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px);
+            linear-gradient(to bottom, rgba(0, 0, 0, 0.36) 0%, rgba(0, 0, 0, 0.27) 8px, rgba(0, 0, 0, 0.17) 18px, rgba(0, 0, 0, 0.09) 30px, rgba(0, 0, 0, 0.04) 44px, rgba(0, 0, 0, 0.012) 58px, transparent 74px),
+            linear-gradient(to top, rgba(0, 0, 0, 0.44) 0%, rgba(0, 0, 0, 0.33) 8px, rgba(0, 0, 0, 0.21) 18px, rgba(0, 0, 0, 0.11) 30px, rgba(0, 0, 0, 0.05) 44px, rgba(0, 0, 0, 0.015) 58px, transparent 74px),
+            linear-gradient(to right, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px),
+            linear-gradient(to left, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px);
           mask-image:
-            linear-gradient(to bottom, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-            linear-gradient(to top, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-            linear-gradient(to right, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-            linear-gradient(to left, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px);
+            linear-gradient(to bottom, rgba(0, 0, 0, 0.36) 0%, rgba(0, 0, 0, 0.27) 8px, rgba(0, 0, 0, 0.17) 18px, rgba(0, 0, 0, 0.09) 30px, rgba(0, 0, 0, 0.04) 44px, rgba(0, 0, 0, 0.012) 58px, transparent 74px),
+            linear-gradient(to top, rgba(0, 0, 0, 0.44) 0%, rgba(0, 0, 0, 0.33) 8px, rgba(0, 0, 0, 0.21) 18px, rgba(0, 0, 0, 0.11) 30px, rgba(0, 0, 0, 0.05) 44px, rgba(0, 0, 0, 0.015) 58px, transparent 74px),
+            linear-gradient(to right, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px),
+            linear-gradient(to left, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px);
           -webkit-mask-composite: source-over;
           mask-composite: add;
         }
         .ag-viewport-shimmer-sweep {
           position: absolute;
-          left: 50%;
-          top: 50%;
-          width: 170vmax;
-          height: 170vmax;
-          transform: translate(-50%, -50%) rotate(0deg) scale(1);
+          inset: -36px;
           filter: blur(28px);
-          background: conic-gradient(
-            from 0deg,
-            rgba(16, 185, 129, 0.42) 0deg,
-            rgba(52, 211, 153, 0.56) 52deg,
-            rgba(110, 231, 183, 0.34) 108deg,
-            rgba(5, 150, 105, 0.44) 168deg,
-            rgba(20, 184, 166, 0.40) 224deg,
-            rgba(52, 211, 153, 0.54) 288deg,
-            rgba(16, 185, 129, 0.42) 360deg
+          background: radial-gradient(
+            ellipse 88% 88% at 50% 50%,
+            rgba(52, 211, 153, 0.28) 0%,
+            rgba(16, 185, 129, 0.38) 58%,
+            rgba(5, 150, 105, 0.34) 100%
           );
-          will-change: transform;
-          animation: agEdgeShimmer 10s linear infinite;
+          animation: none;
         }
         .ag-viewport-aura {
           position: fixed;
           inset: 0;
           border: 0;
           pointer-events: none !important;
-          will-change: opacity;
-          animation: agAuraBreathe 4.6s ease-in-out infinite;
+          animation: none;
           box-shadow:
-            inset 0 0 22px 2px rgba(16, 185, 129, 0.24),
-            inset 0 0 54px 8px rgba(52, 211, 153, 0.14),
-            inset 0 0 104px 14px rgba(5, 150, 105, 0.08);
+            inset 0 0 38px -6px rgba(16, 185, 129, 0.24),
+            inset 0 0 76px -10px rgba(52, 211, 153, 0.15),
+            inset 0 0 120px -14px rgba(5, 150, 105, 0.09);
         }
         @media (prefers-reduced-motion: reduce) {
           .ag-viewport-shimmer {
-            opacity: 0.78;
+            opacity: 0.72;
             padding: 0;
             border: 0;
           }
           .ag-viewport-shimmer-sweep {
             animation: none !important;
-            opacity: 0.55;
           }
           .ag-viewport-aura {
             animation: none !important;
-            opacity: 0.88;
           }
         }
         .ag-layer { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; opacity: 0; transition: opacity 220ms ease; z-index: 2147483646; }
@@ -2851,6 +2832,7 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
       const sessionChrome = document.createElement("div");
       sessionChrome.className = "ag-session-chrome";
       sessionChrome.setAttribute("data-ag-optics", "emerald-diffusive");
+      sessionChrome.setAttribute("data-ag-optics-rev", "static-diffuse-v3");
       const viewportShimmer = document.createElement("div");
       viewportShimmer.className = "ag-viewport-shimmer";
       const shimmerSweep = document.createElement("div");
@@ -2945,6 +2927,7 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
       ctrl = {
         overlayVersion: 2,
         opticsVersion: "emerald-diffusive",
+        opticsRevision: "static-diffuse-v3",
         host,
         shadow,
         sessionChrome,
@@ -3515,9 +3498,11 @@ export function buildSetActiveTabIndicatorExpr(active = true) {
         ctrl.sessionChromeActive = false;
         if (ctrl.sessionChrome) ctrl.sessionChrome.style.display = "none";
         const hasEmerald =
-          ctrl.opticsVersion === "emerald-diffusive" ||
-          ctrl.sessionChrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
-          Boolean(ctrl.shadow?.querySelector?.('[data-ag-optics="emerald-diffusive"]'));
+          (ctrl.opticsVersion === "emerald-diffusive" ||
+            ctrl.sessionChrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
+            Boolean(ctrl.shadow?.querySelector?.('[data-ag-optics="emerald-diffusive"]'))) &&
+          (ctrl.opticsRevision === "static-diffuse-v3" ||
+            ctrl.sessionChrome?.getAttribute?.("data-ag-optics-rev") === "static-diffuse-v3");
         if (ctrl.overlayVersion !== 2 || !hasEmerald) {
           ctrl.destroyed = true;
           ctrl.visible = false;
@@ -3543,8 +3528,10 @@ export function buildSetActiveTabIndicatorExpr(active = true) {
         const chrome = sr?.querySelector?.(".ag-session-chrome");
         if (chrome) chrome.style.display = "none";
         const hasEmerald =
-          chrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
-          Boolean(sr?.querySelector?.('[data-ag-optics="emerald-diffusive"]'));
+          (chrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
+            Boolean(sr?.querySelector?.('[data-ag-optics="emerald-diffusive"]'))) &&
+          (chrome?.getAttribute?.("data-ag-optics-rev") === "static-diffuse-v3" ||
+            Boolean(sr?.querySelector?.('[data-ag-optics-rev="static-diffuse-v3"]')));
         if (legacyBtn || !sr?.querySelector?.(".ag-viewport-shimmer") || !hasEmerald) {
           if (legacyBtn && typeof legacyBtn.remove === "function") legacyBtn.remove();
           if (typeof existingHost.remove === "function") existingHost.remove();
@@ -3558,9 +3545,11 @@ export function buildSetActiveTabIndicatorExpr(active = true) {
   return `(() => {
     const existing = window.__agCuaCursorCtrl;
     const hasEmerald =
-      existing?.opticsVersion === "emerald-diffusive" ||
-      existing?.sessionChrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
-      Boolean(existing?.shadow?.querySelector?.('[data-ag-optics="emerald-diffusive"]'));
+      (existing?.opticsVersion === "emerald-diffusive" ||
+        existing?.sessionChrome?.getAttribute?.("data-ag-optics") === "emerald-diffusive" ||
+        Boolean(existing?.shadow?.querySelector?.('[data-ag-optics="emerald-diffusive"]'))) &&
+      (existing?.opticsRevision === "static-diffuse-v3" ||
+        existing?.sessionChrome?.getAttribute?.("data-ag-optics-rev") === "static-diffuse-v3");
     if (existing && existing.host && existing.host.isConnected && existing.overlayVersion === 2 && hasEmerald) {
       existing.takenOver = false;
       existing.sessionChromeActive = true;

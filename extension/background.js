@@ -3920,9 +3920,10 @@ async function injectRecorderIntoTab(tabId) {
         shimmerHost.id = "__ag-demo-recorder-shimmer";
         shimmerHost.setAttribute("data-ag-cua-ignore", "true");
         shimmerHost.setAttribute("data-ag-optics", "emerald-diffusive");
+        shimmerHost.setAttribute("data-ag-optics-rev", "static-diffuse-v3");
         shimmerHost.setAttribute("aria-hidden", "true");
         shimmerHost.style.cssText =
-          "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483647;pointer-events:none !important;user-select:none !important;overflow:hidden;margin:0;padding:0;border:0;background:transparent;";
+          "position:fixed;inset:0;width:100%;height:100%;z-index:2147483647;pointer-events:none !important;user-select:none !important;overflow:hidden;margin:0;padding:0;border:0;background:transparent;";
         const shadow = shimmerHost.attachShadow({ mode: "open" });
 
         const styleEl = document.createElement("style");
@@ -3936,26 +3937,16 @@ async function injectRecorderIntoTab(tabId) {
             user-select: none !important;
           }
           * { pointer-events: none !important; user-select: none !important; box-sizing: border-box; }
-          @keyframes agRecorderEdgeShimmer {
-            0% { transform: translate(-50%, -50%) rotate(0deg) scale(1); }
-            50% { transform: translate(-50%, -50%) rotate(180deg) scale(1.03); }
-            100% { transform: translate(-50%, -50%) rotate(360deg) scale(1); }
-          }
-          @keyframes agRecorderAuraBreathe {
-            0%, 100% { opacity: 0.72; }
-            50% { opacity: 1; }
-          }
           .ag-recorder-aura {
             position: fixed;
             inset: 0;
             border: 0;
             pointer-events: none !important;
-            will-change: opacity;
+            animation: none;
             box-shadow:
-              inset 0 0 22px 2px rgba(16, 185, 129, 0.24),
-              inset 0 0 54px 8px rgba(52, 211, 153, 0.14),
-              inset 0 0 104px 14px rgba(5, 150, 105, 0.08);
-            animation: agRecorderAuraBreathe 4.6s ease-in-out infinite;
+              inset 0 0 38px -6px rgba(16, 185, 129, 0.24),
+              inset 0 0 76px -10px rgba(52, 211, 153, 0.15),
+              inset 0 0 120px -14px rgba(5, 150, 105, 0.09);
           }
           .ag-recorder-edge {
             position: fixed;
@@ -3964,54 +3955,43 @@ async function injectRecorderIntoTab(tabId) {
             border: 0;
             pointer-events: none !important;
             overflow: hidden;
-            opacity: 0.92;
+            opacity: 0.78;
             -webkit-mask-image:
-              linear-gradient(to bottom, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to top, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to right, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to left, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px);
+              linear-gradient(to bottom, rgba(0, 0, 0, 0.36) 0%, rgba(0, 0, 0, 0.27) 8px, rgba(0, 0, 0, 0.17) 18px, rgba(0, 0, 0, 0.09) 30px, rgba(0, 0, 0, 0.04) 44px, rgba(0, 0, 0, 0.012) 58px, transparent 74px),
+              linear-gradient(to top, rgba(0, 0, 0, 0.44) 0%, rgba(0, 0, 0, 0.33) 8px, rgba(0, 0, 0, 0.21) 18px, rgba(0, 0, 0, 0.11) 30px, rgba(0, 0, 0, 0.05) 44px, rgba(0, 0, 0, 0.015) 58px, transparent 74px),
+              linear-gradient(to right, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px),
+              linear-gradient(to left, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px);
             -webkit-mask-composite: source-over;
             mask-image:
-              linear-gradient(to bottom, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to top, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to right, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to left, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px);
+              linear-gradient(to bottom, rgba(0, 0, 0, 0.36) 0%, rgba(0, 0, 0, 0.27) 8px, rgba(0, 0, 0, 0.17) 18px, rgba(0, 0, 0, 0.09) 30px, rgba(0, 0, 0, 0.04) 44px, rgba(0, 0, 0, 0.012) 58px, transparent 74px),
+              linear-gradient(to top, rgba(0, 0, 0, 0.44) 0%, rgba(0, 0, 0, 0.33) 8px, rgba(0, 0, 0, 0.21) 18px, rgba(0, 0, 0, 0.11) 30px, rgba(0, 0, 0, 0.05) 44px, rgba(0, 0, 0, 0.015) 58px, transparent 74px),
+              linear-gradient(to right, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px),
+              linear-gradient(to left, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px);
             mask-composite: add;
           }
           .ag-recorder-sweep {
             position: absolute;
-            top: 50%;
-            left: 50%;
-            width: 170vmax;
-            height: 170vmax;
+            inset: -36px;
             filter: blur(28px);
-            background: conic-gradient(
-              from 0deg,
-              rgba(16, 185, 129, 0.42) 0deg,
-              rgba(52, 211, 153, 0.56) 52deg,
-              rgba(110, 231, 183, 0.34) 108deg,
-              rgba(5, 150, 105, 0.44) 168deg,
-              rgba(20, 184, 166, 0.40) 224deg,
-              rgba(52, 211, 153, 0.54) 288deg,
-              rgba(16, 185, 129, 0.42) 360deg
+            background: radial-gradient(
+              ellipse 88% 88% at 50% 50%,
+              rgba(52, 211, 153, 0.28) 0%,
+              rgba(16, 185, 129, 0.38) 58%,
+              rgba(5, 150, 105, 0.34) 100%
             );
-            transform: translate(-50%, -50%) rotate(0deg) scale(1);
-            animation: agRecorderEdgeShimmer 10s linear infinite;
-            will-change: transform;
+            animation: none;
           }
           @media (prefers-reduced-motion: reduce) {
             .ag-recorder-edge {
-              opacity: 0.78;
+              opacity: 0.72;
               padding: 0;
               border: 0;
             }
             .ag-recorder-sweep {
               animation: none !important;
-              opacity: 0.55;
             }
             .ag-recorder-aura {
               animation: none !important;
-              opacity: 0.88;
             }
           }
         `;
@@ -4207,9 +4187,10 @@ async function injectElementPickerIntoTab(tabId) {
         root.id = "__ag-element-picker-root";
         root.setAttribute("data-ag-cua-ignore", "true");
         root.setAttribute("data-ag-optics", "emerald-diffusive");
+        root.setAttribute("data-ag-optics-rev", "static-diffuse-v3");
         root.setAttribute("aria-hidden", "true");
         root.style.cssText =
-          "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483646;pointer-events:none !important;user-select:none !important;overflow:hidden;margin:0;padding:0;border:0;background:transparent;";
+          "position:fixed;inset:0;width:100%;height:100%;z-index:2147483646;pointer-events:none !important;user-select:none !important;overflow:hidden;margin:0;padding:0;border:0;background:transparent;";
         const shadow = root.attachShadow({ mode: "open" });
 
         const styleEl = document.createElement("style");
@@ -4223,26 +4204,16 @@ async function injectElementPickerIntoTab(tabId) {
             user-select: none !important;
           }
           * { pointer-events: none !important; user-select: none !important; box-sizing: border-box; }
-          @keyframes agPickerEdgeShimmer {
-            0% { transform: translate(-50%, -50%) rotate(0deg) scale(1); }
-            50% { transform: translate(-50%, -50%) rotate(180deg) scale(1.03); }
-            100% { transform: translate(-50%, -50%) rotate(360deg) scale(1); }
-          }
-          @keyframes agPickerAuraBreathe {
-            0%, 100% { opacity: 0.72; }
-            50% { opacity: 1; }
-          }
           .ag-picker-aura {
             position: fixed;
             inset: 0;
             border: 0;
             pointer-events: none !important;
-            will-change: opacity;
+            animation: none;
             box-shadow:
-              inset 0 0 22px 2px rgba(16, 185, 129, 0.24),
-              inset 0 0 54px 8px rgba(52, 211, 153, 0.14),
-              inset 0 0 104px 14px rgba(5, 150, 105, 0.08);
-            animation: agPickerAuraBreathe 4.6s ease-in-out infinite;
+              inset 0 0 38px -6px rgba(16, 185, 129, 0.24),
+              inset 0 0 76px -10px rgba(52, 211, 153, 0.15),
+              inset 0 0 120px -14px rgba(5, 150, 105, 0.09);
           }
           .ag-picker-edge {
             position: fixed;
@@ -4251,40 +4222,31 @@ async function injectElementPickerIntoTab(tabId) {
             border: 0;
             pointer-events: none !important;
             overflow: hidden;
-            opacity: 0.92;
+            opacity: 0.78;
             -webkit-mask-image:
-              linear-gradient(to bottom, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to top, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to right, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to left, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px);
+              linear-gradient(to bottom, rgba(0, 0, 0, 0.36) 0%, rgba(0, 0, 0, 0.27) 8px, rgba(0, 0, 0, 0.17) 18px, rgba(0, 0, 0, 0.09) 30px, rgba(0, 0, 0, 0.04) 44px, rgba(0, 0, 0, 0.012) 58px, transparent 74px),
+              linear-gradient(to top, rgba(0, 0, 0, 0.44) 0%, rgba(0, 0, 0, 0.33) 8px, rgba(0, 0, 0, 0.21) 18px, rgba(0, 0, 0, 0.11) 30px, rgba(0, 0, 0, 0.05) 44px, rgba(0, 0, 0, 0.015) 58px, transparent 74px),
+              linear-gradient(to right, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px),
+              linear-gradient(to left, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px);
             -webkit-mask-composite: source-over;
             mask-image:
-              linear-gradient(to bottom, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to top, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to right, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
-              linear-gradient(to left, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px);
+              linear-gradient(to bottom, rgba(0, 0, 0, 0.36) 0%, rgba(0, 0, 0, 0.27) 8px, rgba(0, 0, 0, 0.17) 18px, rgba(0, 0, 0, 0.09) 30px, rgba(0, 0, 0, 0.04) 44px, rgba(0, 0, 0, 0.012) 58px, transparent 74px),
+              linear-gradient(to top, rgba(0, 0, 0, 0.44) 0%, rgba(0, 0, 0, 0.33) 8px, rgba(0, 0, 0, 0.21) 18px, rgba(0, 0, 0, 0.11) 30px, rgba(0, 0, 0, 0.05) 44px, rgba(0, 0, 0, 0.015) 58px, transparent 74px),
+              linear-gradient(to right, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px),
+              linear-gradient(to left, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.31) 8px, rgba(0, 0, 0, 0.20) 18px, rgba(0, 0, 0, 0.10) 30px, rgba(0, 0, 0, 0.045) 44px, rgba(0, 0, 0, 0.014) 58px, transparent 74px);
             mask-composite: add;
           }
           .ag-picker-sweep {
             position: absolute;
-            top: 50%;
-            left: 50%;
-            width: 170vmax;
-            height: 170vmax;
+            inset: -36px;
             filter: blur(28px);
-            background: conic-gradient(
-              from 0deg,
-              rgba(16, 185, 129, 0.42) 0deg,
-              rgba(52, 211, 153, 0.56) 52deg,
-              rgba(110, 231, 183, 0.34) 108deg,
-              rgba(5, 150, 105, 0.44) 168deg,
-              rgba(20, 184, 166, 0.40) 224deg,
-              rgba(52, 211, 153, 0.54) 288deg,
-              rgba(16, 185, 129, 0.42) 360deg
+            background: radial-gradient(
+              ellipse 88% 88% at 50% 50%,
+              rgba(52, 211, 153, 0.28) 0%,
+              rgba(16, 185, 129, 0.38) 58%,
+              rgba(5, 150, 105, 0.34) 100%
             );
-            transform: translate(-50%, -50%) rotate(0deg) scale(1);
-            animation: agPickerEdgeShimmer 10s linear infinite;
-            will-change: transform;
+            animation: none;
           }
           .ag-picker-box {
             position: fixed;
@@ -4298,17 +4260,15 @@ async function injectElementPickerIntoTab(tabId) {
           }
           @media (prefers-reduced-motion: reduce) {
             .ag-picker-edge {
-              opacity: 0.78;
+              opacity: 0.72;
               padding: 0;
               border: 0;
             }
             .ag-picker-sweep {
               animation: none !important;
-              opacity: 0.55;
             }
             .ag-picker-aura {
               animation: none !important;
-              opacity: 0.88;
             }
           }
         `;

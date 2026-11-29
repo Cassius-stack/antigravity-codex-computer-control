@@ -1736,10 +1736,12 @@ test("Codex Browser ShadowRoot Appearance & Physics: AgentCursor Bezier SVG, Fog
   assert.equal(sr.querySelector(".ag-badge"), null, "Zero .ag-badge pill elements may exist in ShadowRoot");
   assert.equal(sr.querySelector(".ag-takeover-btn"), null, "Zero .ag-takeover-btn pill elements may exist in ShadowRoot");
   assert.equal(sr.querySelector(".ag-session-chrome")?.getAttribute("data-ag-optics"), "emerald-diffusive");
+  assert.equal(sr.querySelector(".ag-session-chrome")?.getAttribute("data-ag-optics-rev"), "static-diffuse-v3");
   assert.ok(sr.querySelector(".ag-viewport-shimmer"), "Expected pill-free .ag-viewport-shimmer in ShadowRoot");
-  assert.ok(sr.querySelector(".ag-viewport-shimmer-sweep"), "Expected GPU-composited .ag-viewport-shimmer-sweep layer");
+  assert.ok(sr.querySelector(".ag-viewport-shimmer-sweep"), "Expected static .ag-viewport-shimmer-sweep diffusive veil");
   assert.ok(sr.querySelector(".ag-viewport-aura"), "Expected .ag-viewport-aura inset glow layer");
-  assert.match(styleEl.textContent, /@keyframes\s+agEdgeShimmer/, "Expected GPU @keyframes agEdgeShimmer animation");
+  assert.doesNotMatch(styleEl.textContent, /@keyframes\s+(?:agEdgeShimmer|agAuraBreathe)|conic-gradient/i, "Emerald diffusive glow must be static with zero shimmer/breathing/conic rotation");
+  assert.doesNotMatch(styleEl.textContent, /inset\s+0\s+0\s+\d+px\s+[1-9]\d*px/i, "Emerald diffusive aura must use zero/negative spread radius (no bold top line)");
   assert.match(styleEl.textContent, /\*\s*\{\s*pointer-events:\s*none\s*!important;\s*user-select:\s*none\s*!important;/, "100% of ShadowRoot elements must enforce pointer-events: none");
   assert.match(styleEl.textContent, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, "Expected prefers-reduced-motion static fallback");
   assert.doesNotMatch(styleEl.textContent, /padding:\s*2\.5px|border:\s*2px\s+solid|#38bdf8|#0ea5e9|#818cf8/i, "Emerald diffusive glow must contain zero hard cutouts, 2px borders, or legacy cyan-blue perimeter hexes");
@@ -2336,9 +2338,11 @@ test("MCP Schema Contract (2d), resolveViewportScrollAnchor (2b), Take Over __AG
   assert.equal(upgradedSr.querySelector(".ag-session-chrome").style.display, "block");
   const upgradedCss = upgradedSr.querySelector("style").textContent;
   assert.equal(upgradedSr.querySelector(".ag-session-chrome").getAttribute("data-ag-optics"), "emerald-diffusive");
+  assert.equal(upgradedSr.querySelector(".ag-session-chrome").getAttribute("data-ag-optics-rev"), "static-diffuse-v3");
   assert.match(upgradedCss, /\*\s*\{\s*pointer-events:\s*none\s*!important;\s*user-select:\s*none\s*!important;/);
-  assert.match(upgradedCss, /@keyframes\s+agEdgeShimmer/);
-  assert.match(upgradedCss, /@keyframes\s+agAuraBreathe/);
+  assert.doesNotMatch(upgradedCss, /@keyframes\s+(?:agEdgeShimmer|agAuraBreathe)|conic-gradient/i, "Emerald diffusive glow must remain static with zero shimmer/conic rotation");
+  assert.doesNotMatch(upgradedCss, /inset\s+0\s+0\s+\d+px\s+[1-9]\d*px/i, "Emerald diffusive aura must have zero positive spread-radius border bands");
+  assert.match(upgradedCss, /animation:\s*none;/);
   assert.match(upgradedCss, /overflow:\s*hidden;/);
   assert.match(upgradedCss, /-webkit-mask-composite:\s*source-over;/);
   assert.match(upgradedCss, /mask-composite:\s*add;/);

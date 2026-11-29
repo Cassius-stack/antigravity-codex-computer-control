@@ -1744,6 +1744,7 @@ test("v8 Emerald Diffusive Edge Glow, On-Page Annotation Engine (All 9 Primitive
   assert.ok(cursorSr.querySelector(".ag-viewport-shimmer-sweep"), "Expected .ag-viewport-shimmer-sweep");
   assert.ok(cursorSr.querySelector(".ag-viewport-aura"), "Expected .ag-viewport-aura");
   assert.equal(cursorSr.querySelector(".ag-session-chrome").getAttribute("data-ag-optics"), "emerald-diffusive");
+  assert.equal(cursorSr.querySelector(".ag-session-chrome").getAttribute("data-ag-optics-rev"), "static-diffuse-v3");
   assert.equal(cursorSr.querySelector(".ag-takeover-btn"), null);
   assert.equal(cursorSr.querySelector(".ag-badge"), null);
   const glowCss = cursorSr.querySelector("style").textContent;
@@ -1751,6 +1752,9 @@ test("v8 Emerald Diffusive Edge Glow, On-Page Annotation Engine (All 9 Primitive
   assert.match(glowCss, /#34d399/);
   assert.match(glowCss, /mask-composite:\s*add/);
   assert.match(glowCss, /filter:\s*blur\(28px\)/);
+  assert.match(glowCss, /animation:\s*none;/);
+  assert.doesNotMatch(glowCss, /@keyframes\s+(?:agEdgeShimmer|agAuraBreathe)|conic-gradient/i, "Emerald glow must be static with zero shimmer or rotating conic wedges");
+  assert.doesNotMatch(glowCss, /inset\s+0\s+0\s+\d+px\s+[1-9]\d*px/i, "Emerald aura must not use positive spread-radius bands that create a bold top line");
   assert.doesNotMatch(glowCss, /padding:\s*2\.5px/, "Emerald glow must have ZERO hard 2.5px cutout");
   assert.doesNotMatch(glowCss, /border:\s*2px\s+solid/i, "Emerald glow must have ZERO border: 2px solid even in reduced-motion");
   assert.doesNotMatch(glowCss, /#38bdf8|#0ea5e9|#818cf8|#bae6fd/i, "Emerald glow must contain ZERO cyan-blue perimeter hexes");
