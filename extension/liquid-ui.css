@@ -1,5 +1,6 @@
-/* Antigravity Liquid UI — Borderless, Shadow-Only Interactive Surfaces
-   100% aligned with sidepanel.css Alabaster Light & Obsidian Dark tokens */
+/* Antigravity Liquid UI — Swiss / Tufte Minimalist Single-Plane Lab
+   Zero CSS borders, zero fake outline rings, zero card-in-card clutter.
+   100% aligned with sidepanel.css Warm Archival Paper & Luminous Obsidian tokens. */
 
 :root,
 html[data-theme="light"] {
@@ -11,43 +12,63 @@ html[data-theme="light"] {
   --lui-series-5: #6B7280;
   --lui-emerald: #059669;
   --lui-emerald-strong: #047857;
-  --lui-emerald-soft: rgba(16, 185, 129, 0.13);
-  --lui-teal-soft: rgba(74, 124, 111, 0.14);
-  --lui-blue-soft: rgba(91, 116, 155, 0.14);
-  --lui-amber-soft: rgba(181, 132, 61, 0.14);
-  --lui-violet-soft: rgba(127, 106, 147, 0.14);
+  --lui-emerald-soft: rgba(16, 185, 129, 0.11);
+  --lui-teal-soft: rgba(74, 124, 111, 0.12);
+  --lui-blue-soft: rgba(91, 116, 155, 0.12);
+  --lui-amber-soft: rgba(181, 132, 61, 0.12);
+  --lui-violet-soft: rgba(127, 106, 147, 0.12);
   --lui-subsurface: #F5F2EB;
   --lui-canvas-opaque: #F5F2EB;
   --lui-subsurface-hover: #ECE8DF;
-  --lui-grid: rgba(31, 30, 29, 0.08);
-  --lui-skeleton-a: rgba(31, 30, 29, 0.05);
-  --lui-skeleton-b: rgba(31, 30, 29, 0.11);
-  --lui-slider-track: rgba(31, 30, 29, 0.11);
-  --lui-thumb-bg: #FFFFFF;
+  --lui-hairline: rgba(31, 30, 29, 0.085);
+  --lui-hairline-strong: rgba(31, 30, 29, 0.16);
+  --lui-grid: rgba(31, 30, 29, 0.06);
+  --lui-skeleton-a: rgba(31, 30, 29, 0.045);
+  --lui-skeleton-b: rgba(31, 30, 29, 0.10);
+  --lui-slider-track: rgba(31, 30, 29, 0.13);
+  --lui-slider-fill: rgba(31, 30, 29, 0.58);
+  --lui-thumb-bg: #1F1E1D;
+  --lui-thumb-shadow: 0 1px 3px rgba(28, 25, 21, 0.24);
+  --lui-checkbox-stroke: rgba(31, 30, 29, 0.28);
+  --lui-checkbox-stroke-hover: rgba(31, 30, 29, 0.54);
+  --lui-compare-hl-bg: rgba(201, 100, 66, 0.032);
+  --lui-node-active-bg: rgba(201, 100, 66, 0.055);
+  --lui-quiz-correct-bg: rgba(21, 128, 61, 0.055);
+  --lui-quiz-wrong-bg: rgba(200, 40, 40, 0.055);
 }
 
 html[data-theme="dark"] {
   --lui-series-0: #D97757;
   --lui-series-1: #63A392;
-  --lui-series-2: #7B98C4;
+  --lui-series-2: #8CAAD2;
   --lui-series-3: #D4A356;
   --lui-series-4: #A28CB8;
   --lui-series-5: #9CA3AF;
   --lui-emerald: #34D399;
   --lui-emerald-strong: #6EE7B7;
-  --lui-emerald-soft: rgba(52, 211, 153, 0.15);
-  --lui-teal-soft: rgba(99, 163, 146, 0.16);
-  --lui-blue-soft: rgba(123, 152, 196, 0.16);
-  --lui-amber-soft: rgba(212, 163, 86, 0.16);
-  --lui-violet-soft: rgba(162, 140, 184, 0.16);
+  --lui-emerald-soft: rgba(52, 211, 153, 0.13);
+  --lui-teal-soft: rgba(99, 163, 146, 0.14);
+  --lui-blue-soft: rgba(140, 170, 210, 0.14);
+  --lui-amber-soft: rgba(212, 163, 86, 0.14);
+  --lui-violet-soft: rgba(162, 140, 184, 0.14);
   --lui-subsurface: rgba(255, 255, 255, 0.045);
   --lui-canvas-opaque: #23242A;
   --lui-subsurface-hover: rgba(255, 255, 255, 0.08);
-  --lui-grid: rgba(255, 255, 255, 0.09);
-  --lui-skeleton-a: rgba(255, 255, 255, 0.055);
-  --lui-skeleton-b: rgba(255, 255, 255, 0.12);
-  --lui-slider-track: rgba(255, 255, 255, 0.14);
-  --lui-thumb-bg: #ECEEF5;
+  --lui-hairline: rgba(255, 255, 255, 0.09);
+  --lui-hairline-strong: rgba(255, 255, 255, 0.17);
+  --lui-grid: rgba(255, 255, 255, 0.065);
+  --lui-skeleton-a: rgba(255, 255, 255, 0.05);
+  --lui-skeleton-b: rgba(255, 255, 255, 0.11);
+  --lui-slider-track: rgba(255, 255, 255, 0.15);
+  --lui-slider-fill: rgba(244, 245, 248, 0.62);
+  --lui-thumb-bg: #F4F5F8;
+  --lui-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.48);
+  --lui-checkbox-stroke: rgba(236, 238, 245, 0.38);
+  --lui-checkbox-stroke-hover: rgba(236, 238, 245, 0.62);
+  --lui-compare-hl-bg: rgba(217, 119, 87, 0.055);
+  --lui-node-active-bg: rgba(217, 119, 87, 0.065);
+  --lui-quiz-correct-bg: rgba(74, 222, 128, 0.065);
+  --lui-quiz-wrong-bg: rgba(248, 113, 113, 0.065);
 }
 
 @keyframes luiReveal {
@@ -83,19 +104,20 @@ html[data-theme="dark"] {
   margin-bottom: 0;
 }
 
+/* Single Quiet Elevated Plane */
 .lui-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px 18px;
+  gap: 14px;
+  padding: 18px 20px;
   border: none;
-  border-radius: 16px;
+  border-radius: 14px;
   background: var(--surface-card);
   box-shadow: var(--shadow-card);
   font-family: var(--font-sans);
   font-size: 13px;
-  line-height: 1.48;
+  line-height: 1.52;
   color: var(--text-primary);
   min-width: 0;
   max-width: 100%;
@@ -104,8 +126,13 @@ html[data-theme="dark"] {
   animation: luiReveal 220ms var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
+.lui-card:focus-visible {
+  outline: 1.5px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
 .lui-card.lui-card-nested {
-  padding: 4px 0 0;
+  padding: 6px 0 0;
   margin: 0;
   border-radius: 0;
   background: transparent;
@@ -132,7 +159,7 @@ html[data-theme="dark"] {
 .lui-header-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
   flex: 1;
 }
@@ -141,18 +168,26 @@ html[data-theme="dark"] {
 .lui-card .lui-title {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: 15.5px;
-  font-weight: 460;
-  font-variation-settings: "opsz" 16, "wght" 460;
-  letter-spacing: -0.018em;
-  line-height: 1.28;
+  font-size: 16px;
+  font-weight: 450;
+  font-variation-settings: "opsz" 16, "wght" 450;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
   color: var(--text-strong);
+}
+
+.md-body .lui-card.lui-card-nested .lui-title,
+.lui-card.lui-card-nested .lui-title {
+  font-size: 14px;
+  font-weight: 450;
+  font-variation-settings: "opsz" 14, "wght" 450;
+  color: var(--text-secondary);
 }
 
 .lui-subtitle {
   margin: 0;
   font-size: 12px;
-  line-height: 1.42;
+  line-height: 1.44;
   color: var(--text-muted);
 }
 
@@ -167,11 +202,11 @@ html[data-theme="dark"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   height: 26px;
-  padding: 0 8px;
+  padding: 0 7px;
   border: none;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
@@ -189,25 +224,29 @@ html[data-theme="dark"] {
 }
 
 .lui-ghost-btn.is-active {
-  background: var(--accent-warm-soft);
+  background: transparent;
   color: var(--accent-warm-strong);
 }
 
 .lui-ghost-btn:disabled {
-  opacity: 0.38;
+  opacity: 0.44;
   cursor: default;
+}
+
+html[data-theme="dark"] .lui-ghost-btn:disabled {
+  opacity: 0.54;
 }
 
 .lui-tonal-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 29px;
-  padding: 0 11px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
   border: none;
-  border-radius: 8px;
-  background: var(--lui-subsurface);
+  border-radius: 7px;
+  background: var(--fill-subtle);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 12px;
@@ -220,7 +259,7 @@ html[data-theme="dark"] {
 }
 
 .lui-tonal-btn:hover:not(:disabled) {
-  background: var(--lui-subsurface-hover);
+  background: var(--fill-active-pill);
   color: var(--text-strong);
 }
 
@@ -228,40 +267,44 @@ html[data-theme="dark"] {
   transform: scale(0.97);
 }
 
+/* Monochrome Editorial Ink Primary CTA */
 .lui-tonal-btn.is-primary {
-  background: var(--accent-warm);
-  color: #FFFFFF;
-}
-
-html[data-theme="dark"] .lui-tonal-btn.is-primary {
-  color: #141312;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
 }
 
 .lui-tonal-btn.is-primary:hover:not(:disabled) {
-  background: var(--accent-warm-strong);
-  color: #FFFFFF;
-}
-
-html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
-  color: #141312;
+  background: var(--primary-hover-bg);
+  color: var(--primary-fg);
 }
 
 .lui-tonal-btn.is-success {
-  background: var(--tonal-green-bg);
-  color: var(--ok);
+  background: var(--lui-emerald-soft);
+  color: var(--lui-emerald-strong);
 }
 
 .lui-tonal-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.38;
   cursor: default;
 }
 
 .lui-footer {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 2px;
+  padding-top: 10px;
+}
+
+.lui-footer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 /* Streaming Placeholder Card */
@@ -301,7 +344,7 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 
 .lui-skeleton-line {
   height: 10px;
-  border-radius: 6px;
+  border-radius: 5px;
   background: linear-gradient(90deg, var(--lui-skeleton-a) 0%, var(--lui-skeleton-b) 50%, var(--lui-skeleton-a) 100%);
   background-size: 200% 100%;
   animation: luiShimmerSweep 1.8s ease-in-out infinite;
@@ -313,73 +356,104 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 
 .lui-skeleton-line.w-100 {
   width: 100%;
-  height: 28px;
-  border-radius: 10px;
+  height: 26px;
+  border-radius: 7px;
 }
 
 .lui-skeleton-line.w-54 {
   width: 54%;
 }
 
-/* Simulator / Calculator */
+/* ============================================================================
+   1. Simulator / Calculator — Bret Victor Ink Equations & Braun Sliders
+   ============================================================================ */
+
 .lui-hidden {
   display: none !important;
 }
 
 .lui-formula-strip {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 9px 11px;
-  border-radius: 10px;
-  background: var(--lui-subsurface);
+  gap: 4px;
+  padding: 10px 0;
+  border-radius: 0;
+  background: transparent;
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-strong);
   overflow-x: auto;
+}
+
+.lui-formula-strip::before,
+.lui-formula-strip::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-formula-strip::before {
+  top: 0;
+}
+
+.lui-formula-strip::after {
+  bottom: 0;
 }
 
 .lui-formula-symbolic {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
+  align-items: baseline;
+  gap: 1px;
+  line-height: 1.72;
   white-space: pre-wrap;
 }
 
 .lui-formula-live {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
+  align-items: baseline;
+  gap: 1px;
   font-size: 11px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: pre-wrap;
 }
 
+/* Bret Victor / ChatGPT Ink Variable (Zero Pastel Pill Box) */
 .lui-var-chip {
   display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  margin: 0 1px;
+  align-items: baseline;
+  padding: 0 2px;
+  margin: 0 0.5px;
   border: none;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--lui-var-accent, var(--accent-warm)) 14%, transparent);
+  border-radius: 3px;
+  background: transparent;
   color: var(--lui-var-accent, var(--accent-warm-strong));
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-thickness: 1.4px;
+  text-underline-offset: 4.5px;
+  text-decoration-skip-ink: none;
+  text-decoration-color: color-mix(in srgb, var(--lui-var-accent, var(--accent-warm)) 78%, transparent);
   cursor: pointer;
-  transition: background 130ms ease, transform 110ms var(--ease-spring, ease);
+  transition: background 130ms ease, text-decoration-color 130ms ease;
 }
 
 .lui-var-chip:hover,
 .lui-var-chip.is-linked-active {
-  background: color-mix(in srgb, var(--lui-var-accent, var(--accent-warm)) 24%, transparent);
-  transform: translateY(-0.5px);
+  background: color-mix(in srgb, var(--lui-var-accent, var(--accent-warm)) 8%, transparent);
+  text-decoration-style: solid;
+  text-decoration-color: var(--lui-var-accent, var(--accent-warm));
 }
 
 .lui-var-live-val {
@@ -388,89 +462,140 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 }
 
 .lui-formula-caption {
-  padding-top: 2px;
+  padding-top: 3px;
   font-family: var(--font-sans);
   font-size: 11.5px;
   line-height: 1.4;
   color: var(--text-muted);
 }
 
+/* Boxless Editorial Underline Preset Tabs */
 .lui-preset-row {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 16px;
+}
+
+.lui-preset-row::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-preset-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  height: 25px;
-  padding: 0 9px;
+  height: 26px;
+  padding: 0 1px 6px;
   border: none;
-  border-radius: 7px;
-  background: var(--lui-subsurface);
-  color: var(--text-secondary);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 450;
   cursor: pointer;
-  transition: background 130ms ease, color 130ms ease;
+  transition: color 130ms ease;
 }
 
 .lui-preset-btn:hover {
-  background: var(--lui-subsurface-hover);
+  background: transparent;
   color: var(--text-strong);
 }
 
 .lui-preset-btn.is-active {
-  background: var(--accent-warm-soft);
-  color: var(--accent-warm-strong);
+  background: transparent;
+  color: var(--text-strong);
+  font-weight: 500;
+}
+
+.lui-preset-btn.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  background: var(--accent-warm);
+  z-index: 1;
 }
 
 .lui-var-dot {
   display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
   flex-shrink: 0;
 }
 
+.lui-var-tick {
+  display: inline-block;
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  flex-shrink: 0;
+}
+
+/* Tufte Open Typographic Simulator Output Row */
 .lui-sim-outputs {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(82px, 1fr));
+  gap: 0;
+  padding: 2px 0;
 }
 
 .lui-sim-output-cell {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  background: var(--lui-subsurface);
+  justify-content: space-between;
+  gap: 3px;
+  padding: 4px 12px 4px 0;
+  border-radius: 0;
+  background: transparent;
   min-width: 0;
-  transition: background 150ms ease;
+}
+
+.lui-sim-output-cell + .lui-sim-output-cell {
+  padding-left: 14px;
+}
+
+.lui-sim-output-cell + .lui-sim-output-cell::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-sim-output-cell.is-highlight {
-  background: var(--accent-warm-soft);
+  background: transparent;
 }
 
 .lui-sim-output-label {
-  font-size: 11px;
+  font-size: 9.5px;
   font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
   color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
 }
 
 .lui-sim-output-value {
-  font-size: 19px;
-  font-weight: 600;
-  letter-spacing: -0.022em;
-  line-height: 1.22;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
   font-variant-numeric: tabular-nums;
   color: var(--text-strong);
   overflow: hidden;
@@ -482,19 +607,32 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   color: var(--accent-warm-strong);
 }
 
+/* Braun / Linear Precision Sliders */
 .lui-sim-controls {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
+  padding-top: 10px;
+}
+
+.lui-body > .lui-sim-controls:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-slider-row {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 4px 6px;
+  gap: 4px;
+  padding: 3px 6px;
   margin: 0 -6px;
-  border-radius: 9px;
+  border-radius: 6px;
   transition: background 130ms ease;
 }
 
@@ -512,7 +650,7 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 .lui-slider-label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   font-size: 12.5px;
   font-weight: 450;
   color: var(--text-primary);
@@ -525,17 +663,40 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   white-space: nowrap;
 }
 
+/* Naked Right-Aligned Tabular-Nums Readout (Boxless Until Hover/Focus) */
 .lui-slider-num-wrap {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px 7px;
-  border-radius: 7px;
-  background: var(--lui-subsurface);
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: transparent;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--text-strong);
   flex-shrink: 0;
+  transition: background 130ms ease;
+}
+
+.lui-slider-num-wrap:hover,
+.lui-slider-num-wrap:focus-within {
+  background: var(--fill-hover);
+}
+
+.lui-slider-num-wrap:hover::after,
+.lui-slider-num-wrap:focus-within::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 0;
+  height: 1px;
+  background: var(--lui-hairline-strong);
+}
+
+.lui-slider-num-wrap:focus-within::after {
+  background: var(--accent-warm);
 }
 
 .lui-slider-unit {
@@ -544,7 +705,7 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 }
 
 .lui-slider-num-input {
-  width: 58px;
+  width: 56px;
   padding: 0;
   border: none;
   background: transparent;
@@ -563,44 +724,67 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   margin: 0;
 }
 
+/* 2px Hairline Track with 18px Pointer Hit Zone & 11px Matte Ink Thumb */
 .lui-range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 5px;
+  height: 18px;
+  padding: 8px 0;
+  margin: -3px 0;
   border: none;
-  border-radius: 999px;
-  background: linear-gradient(
+  border-radius: 0;
+  background-color: transparent;
+  background-image: linear-gradient(
     to right,
-    var(--accent-warm) 0%,
-    var(--accent-warm) var(--lui-pct, 50%),
+    var(--lui-slider-fill) 0%,
+    var(--lui-slider-fill) var(--lui-pct, 50%),
     var(--lui-slider-track) var(--lui-pct, 50%),
     var(--lui-slider-track) 100%
   );
+  background-clip: content-box;
   outline: none;
   cursor: pointer;
+}
+
+.lui-slider-row:hover .lui-range,
+.lui-slider-row.is-linked-active .lui-range {
+  background-image: linear-gradient(
+    to right,
+    var(--lui-var-accent, var(--accent-warm)) 0%,
+    var(--lui-var-accent, var(--accent-warm)) var(--lui-pct, 50%),
+    var(--lui-slider-track) var(--lui-pct, 50%),
+    var(--lui-slider-track) 100%
+  );
+}
+
+.lui-range::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 999px;
+  background: transparent;
 }
 
 .lui-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 15px;
-  height: 15px;
+  width: 11px;
+  height: 11px;
+  margin-top: -4.5px;
   border: none;
   border-radius: 50%;
   background: var(--lui-thumb-bg);
-  box-shadow: var(--shadow-micro);
+  box-shadow: var(--lui-thumb-shadow);
   cursor: grab;
   transition: transform 140ms var(--ease-spring, ease);
 }
 
 .lui-range::-webkit-slider-thumb:hover {
-  transform: scale(1.12);
+  transform: scale(1.16);
 }
 
 .lui-range::-webkit-slider-thumb:active {
   cursor: grabbing;
-  transform: scale(1.06);
+  transform: scale(1.08);
 }
 
 .lui-range:focus-visible::-webkit-slider-thumb {
@@ -609,32 +793,49 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 }
 
 .lui-range::-moz-range-track {
-  height: 5px;
+  height: 2px;
   border: none;
   border-radius: 999px;
   background: transparent;
 }
 
 .lui-range::-moz-range-thumb {
-  width: 15px;
-  height: 15px;
+  width: 11px;
+  height: 11px;
   border: none;
   border-radius: 50%;
   background: var(--lui-thumb-bg);
-  box-shadow: var(--shadow-micro);
+  box-shadow: var(--lui-thumb-shadow);
   cursor: grab;
 }
 
-/* Simulator Plot & Pure SVG Charts */
+/* ============================================================================
+   2. Simulator Plot & Pure SVG Charts (Open Canvas on --surface-card)
+   ============================================================================ */
+
 .lui-chart-wrap {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 10px 8px;
-  border-radius: 12px;
-  background: var(--lui-subsurface);
+  gap: 3px;
+  padding: 2px 0 0;
+  border-radius: 0;
+  background: transparent;
   min-width: 0;
+}
+
+.lui-body > .lui-chart-wrap:not(:first-child) {
+  padding-top: 10px;
+}
+
+.lui-body > .lui-chart-wrap:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-chart-top {
@@ -642,13 +843,15 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 18px;
-  padding: 0 2px;
+  min-height: 14px;
+  padding: 0;
 }
 
 .lui-chart-caption {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
   color: var(--text-muted);
 }
 
@@ -678,6 +881,7 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   fill: var(--text-muted);
   font-family: var(--font-sans);
   font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .lui-svg-bar {
@@ -691,26 +895,37 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 }
 
 .lui-chart-legend {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 2px 2px 0;
+  gap: 12px;
+  padding: 8px 0 0;
+}
+
+.lui-chart-legend::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-legend-item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 4px;
+  padding: 2px 3px;
   border: none;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   font-family: var(--font-sans);
   font-size: 11.5px;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: opacity 140ms ease, background 140ms ease;
+  transition: opacity 140ms ease, background 140ms ease, color 140ms ease;
 }
 
 .lui-legend-item:hover {
@@ -719,28 +934,34 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 }
 
 .lui-legend-item.is-hidden {
-  opacity: 0.4;
+  opacity: 0.36;
 }
 
 .lui-legend-swatch {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 1.5px;
   flex-shrink: 0;
+}
+
+.lui-legend-swatch.is-line {
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
 }
 
 /* Donut Layout */
 .lui-donut-layout {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 18px;
   flex-wrap: wrap;
 }
 
 .lui-donut-svg-wrap {
   position: relative;
-  width: 148px;
-  height: 148px;
+  width: 146px;
+  height: 146px;
   flex-shrink: 0;
   margin: 0 auto;
 }
@@ -754,33 +975,36 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   justify-content: center;
   text-align: center;
   pointer-events: none;
-  padding: 18px;
+  padding: 22px;
 }
 
 .lui-donut-center-val {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
   color: var(--text-strong);
   line-height: 1.15;
 }
 
 .lui-donut-center-lbl {
-  font-size: 10.5px;
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--text-muted);
-  margin-top: 2px;
-  max-width: 88px;
+  margin-top: 3px;
+  max-width: 92px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .lui-donut-list {
-  flex: 1 1 150px;
+  flex: 1 1 148px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
   min-width: 0;
 }
 
@@ -789,25 +1013,33 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 6px;
+  padding: 7px 4px;
   border: none;
-  border-radius: 7px;
-  background: transparent;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: linear-gradient(var(--lui-hairline), var(--lui-hairline));
+  background-size: 100% 1px;
+  background-repeat: no-repeat;
+  background-position: bottom;
   width: 100%;
   text-align: left;
   cursor: pointer;
-  transition: background 130ms ease;
+  transition: background-color 130ms ease;
+}
+
+.lui-donut-row:last-child {
+  background-image: none;
 }
 
 .lui-donut-row:hover,
 .lui-donut-row.is-active {
-  background: var(--fill-hover);
+  background-color: var(--fill-hover);
 }
 
 .lui-donut-row-left {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   font-size: 12px;
   color: var(--text-primary);
@@ -827,22 +1059,27 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   flex-shrink: 0;
 }
 
-/* Progress Track (Quiz / Checklist) */
+/* ============================================================================
+   Shared Hairline Progress Rule (Quiz / Checklist / Guided Steps)
+   ============================================================================ */
+
 .lui-progress-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .lui-progress-track {
   width: 100%;
-  height: 3px;
+  height: 1.5px;
   border-radius: 999px;
-  background: var(--fill-subtle);
+  background: var(--lui-hairline);
   overflow: hidden;
 }
 
@@ -855,53 +1092,91 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 }
 
 .lui-progress-fill.is-complete {
-  background: var(--ok);
+  background: var(--lui-emerald);
 }
 
-/* Quiz */
+/* ============================================================================
+   3. Quiz — Open Hairline-Separated Rows & Editorial Margin Note
+   ============================================================================ */
+
 .lui-quiz-prompt {
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 450;
   line-height: 1.48;
+  letter-spacing: -0.012em;
   color: var(--text-strong);
 }
 
 .lui-quiz-hint-box {
-  padding: 8px 11px;
-  border-radius: 10px;
-  background: var(--lui-subsurface);
+  position: relative;
+  padding: 2px 0 2px 12px;
+  border-radius: 0;
+  background: transparent;
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--text-secondary);
 }
 
+.lui-quiz-hint-box::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--lui-hairline-strong);
+}
+
 .lui-quiz-options {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
+}
+
+.lui-quiz-options::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-quiz-opt {
+  position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  padding: 9px 11px;
+  padding: 10px 8px;
   border: none;
-  border-radius: 11px;
-  background: var(--lui-subsurface);
+  border-radius: 0;
+  background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 13px;
-  line-height: 1.4;
+  line-height: 1.44;
   text-align: left;
   cursor: pointer;
   transition: background 140ms ease, opacity 140ms ease, color 140ms ease;
 }
 
+.lui-quiz-opt::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
 .lui-quiz-opt:hover:not(:disabled) {
-  background: var(--lui-subsurface-hover);
+  background: var(--fill-hover);
   color: var(--text-strong);
 }
 
@@ -911,8 +1186,8 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 
 .lui-quiz-opt-left {
   display: flex;
-  align-items: flex-start;
-  gap: 9px;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
   flex: 1;
 }
@@ -920,45 +1195,71 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 .lui-quiz-letter {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  background: var(--fill-subtle);
+  justify-content: flex-start;
+  min-width: 18px;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
   color: var(--text-muted);
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
-  margin-top: 1px;
 }
 
 .lui-quiz-opt.is-correct {
-  background: var(--tonal-green-bg);
+  background: var(--lui-quiz-correct-bg);
   color: var(--text-strong);
 }
 
+.lui-quiz-opt.is-correct::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ok);
+}
+
 .lui-quiz-opt.is-correct .lui-quiz-letter {
-  background: transparent;
   color: var(--ok);
 }
 
 .lui-quiz-opt.is-wrong {
-  background: var(--tonal-coral-bg);
+  background: var(--lui-quiz-wrong-bg);
   color: var(--text-strong);
 }
 
+.lui-quiz-opt.is-wrong::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--danger);
+}
+
 .lui-quiz-opt.is-wrong .lui-quiz-letter {
-  background: transparent;
   color: var(--danger);
 }
 
 .lui-quiz-opt.is-dimmed {
+  opacity: 0.48;
+}
+
+html[data-theme="dark"] .lui-quiz-opt.is-dimmed {
   opacity: 0.56;
 }
 
 .lui-quiz-opt-icon {
   flex-shrink: 0;
   display: inline-flex;
+  margin-top: 2px;
 }
 
 .lui-quiz-opt.is-correct .lui-quiz-opt-icon {
@@ -970,67 +1271,125 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 }
 
 .lui-quiz-explanation {
-  padding: 10px 12px;
-  border-radius: 11px;
-  background: var(--lui-subsurface);
+  position: relative;
+  padding: 2px 0 2px 12px;
+  border-radius: 0;
+  background: transparent;
   font-size: 12.5px;
-  line-height: 1.5;
+  line-height: 1.52;
   color: var(--text-secondary);
 }
 
+.lui-quiz-explanation::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--lui-hairline-strong);
+}
+
 .lui-quiz-nav {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding-top: 12px;
+}
+
+.lui-quiz-nav::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-quiz-nav > .lui-ghost-btn:first-child {
+  padding-left: 0;
 }
 
 .lui-quiz-summary {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px;
-  border-radius: 12px;
-  background: var(--lui-subsurface);
+  padding: 12px 0 2px;
+  border-radius: 0;
+  background: transparent;
+}
+
+.lui-quiz-summary::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-quiz-score-big {
   font-size: 24px;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: -0.028em;
   font-variant-numeric: tabular-nums;
   color: var(--text-strong);
 }
 
-/* Flashcards */
+/* ============================================================================
+   4. Flashcards — Hairline-Bounded Editorial Index Stage + Single-Row Footer
+   ============================================================================ */
+
 .lui-flashcard-surface {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 142px;
-  padding: 18px 18px 14px;
+  gap: 14px;
+  min-height: 150px;
+  padding: 16px 4px;
+  margin: 0 -4px;
+  width: calc(100% + 8px);
   border: none;
-  border-radius: 13px;
-  background: var(--lui-subsurface);
+  border-radius: 4px;
+  background: transparent;
   text-align: left;
-  width: 100%;
   cursor: pointer;
-  transition: background 150ms ease, transform 180ms var(--ease-spring, ease);
+  transition: background 150ms ease;
+}
+
+.lui-flashcard-surface::before,
+.lui-flashcard-surface::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-flashcard-surface::before {
+  top: 0;
+}
+
+.lui-flashcard-surface::after {
+  bottom: 0;
 }
 
 .lui-flashcard-surface:hover {
-  background: var(--lui-subsurface-hover);
-}
-
-.lui-flashcard-surface:active {
-  transform: scale(0.99);
+  background: var(--fill-hover);
 }
 
 .lui-flashcard-side-tag {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.07em;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-muted);
 }
@@ -1041,9 +1400,11 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
 
 .lui-flashcard-body-front {
   font-family: var(--font-serif);
-  font-size: 18px;
-  font-weight: 420;
-  line-height: 1.42;
+  font-size: 18.5px;
+  font-weight: 400;
+  font-variation-settings: "opsz" 20, "wght" 400;
+  letter-spacing: -0.015em;
+  line-height: 1.38;
   color: var(--text-strong);
 }
 
@@ -1067,17 +1428,33 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  padding-top: 2px;
+}
+
+.lui-flashcard-controls .lui-tonal-btn {
+  height: 27px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+
+.lui-flashcard-icon-btn {
+  width: 26px;
+  padding: 0;
 }
 
 .lui-btn-group {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
-/* Compare Matrix */
+/* ============================================================================
+   5. Compare Matrix — Tufte Horizontal Hairline Ledger (Zero Zebra / Zero Slabs)
+   ============================================================================ */
+
 .lui-compare-scroll {
   width: 100%;
   max-width: 100%;
@@ -1092,34 +1469,53 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   border-spacing: 0;
   font-family: var(--font-sans);
   font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .lui-card .lui-compare-table th,
 .lui-card .lui-compare-table td {
-  padding: 8px 10px;
+  padding: 9px 10px;
   border: none;
+  border-radius: 0;
   text-align: left;
   vertical-align: top;
-  word-break: break-word;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.lui-card .lui-compare-table th:first-child,
+.lui-card .lui-compare-table td:first-child {
+  padding-left: 0;
+}
+
+.lui-card .lui-compare-table th:last-child:not(.is-highlight),
+.lui-card .lui-compare-table td:last-child:not(.is-highlight) {
+  padding-right: 0;
 }
 
 .lui-card .lui-compare-table th {
-  padding-top: 4px;
+  position: relative;
+  padding-top: 8px;
   padding-bottom: 8px;
-  background: transparent;
+  background-color: transparent;
+  background-image: linear-gradient(var(--lui-hairline-strong), var(--lui-hairline-strong));
+  background-size: 100% 1px;
+  background-repeat: no-repeat;
+  background-position: bottom;
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
   text-transform: none;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.005em;
   color: var(--text-strong);
 }
 
 .lui-card .lui-compare-table th.is-feature-col {
   color: var(--text-muted);
   font-weight: 500;
-  font-size: 11px;
+  font-size: 10.5px;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
 }
 
 .lui-compare-col-sub {
@@ -1129,40 +1525,41 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   color: var(--text-muted);
 }
 
-.lui-card .lui-compare-table th.is-highlight,
-.lui-card .lui-compare-table td.is-highlight {
-  background: var(--accent-warm-soft);
+.lui-card .lui-compare-table tbody tr td {
+  background-color: transparent;
+  background-image: linear-gradient(var(--lui-hairline), var(--lui-hairline));
+  background-size: 100% 1px;
+  background-repeat: no-repeat;
+  background-position: bottom;
+}
+
+.lui-card .lui-compare-table tbody tr:last-child td {
+  background-image: none;
 }
 
 .lui-card .lui-compare-table th.is-highlight {
+  background-color: var(--lui-compare-hl-bg);
   color: var(--accent-warm-strong);
-  border-radius: 9px 9px 0 0;
 }
 
-.lui-card .lui-compare-table tbody tr:last-child td.is-highlight {
-  border-radius: 0 0 9px 9px;
+.lui-card .lui-compare-table th.is-highlight::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent-warm);
 }
 
-.lui-card .lui-compare-table tbody tr:nth-child(odd) td:not(.is-highlight) {
-  background: var(--fill-subtle);
-}
-
-.lui-card .lui-compare-table tbody tr:nth-child(even) td:not(.is-highlight) {
-  background: transparent;
+.lui-card .lui-compare-table td.is-highlight {
+  background-color: var(--lui-compare-hl-bg);
+  color: var(--text-strong);
 }
 
 .lui-card .lui-compare-table tbody tr td:first-child {
   font-weight: 500;
   color: var(--text-secondary);
-  border-radius: 8px 0 0 8px;
-}
-
-.lui-card .lui-compare-table tbody tr td:last-child:not(.is-highlight) {
-  border-radius: 0 8px 8px 0;
-}
-
-.lui-card .lui-compare-table tbody tr td:first-child:not(.is-highlight) {
-  border-radius: 8px 0 0 8px;
 }
 
 .lui-empty-note {
@@ -1172,21 +1569,50 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   text-align: center;
 }
 
-/* Checklist / Steps */
+/* ============================================================================
+   6. Checklist / Steps — Open Hairline Rows & Crisp Visible SVG Checkboxes
+   ============================================================================ */
+
 .lui-checklist {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 0;
+}
+
+.lui-checklist::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-check-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 6px 8px;
-  margin: 0 -8px;
-  border-radius: 10px;
+  padding: 8px 4px;
+  margin: 0 -4px;
+  border-radius: 4px;
   transition: background 130ms ease;
+}
+
+.lui-check-item::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-check-item:last-child::after {
+  display: none;
 }
 
 .lui-check-item:hover {
@@ -1208,25 +1634,26 @@ html[data-theme="dark"] .lui-tonal-btn.is-primary:hover:not(:disabled) {
   margin-top: 2px;
   padding: 0;
   border: none;
-  border-radius: 5px;
-  background: var(--fill-active-pill);
-  color: transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--lui-checkbox-stroke);
   flex-shrink: 0;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, transform 120ms var(--ease-spring, ease);
+  transition: color 140ms ease, transform 120ms var(--ease-spring, ease);
 }
 
 .lui-checkbox-btn:hover {
-  background: var(--fill-active-pill-hover);
+  background: transparent;
+  color: var(--lui-checkbox-stroke-hover);
+}
+
+.lui-checkbox-btn:active {
+  transform: scale(0.92);
 }
 
 .lui-checkbox-btn[aria-checked="true"] {
-  background: var(--accent-warm);
-  color: #FFFFFF;
-}
-
-html[data-theme="dark"] .lui-checkbox-btn[aria-checked="true"] {
-  color: #141312;
+  background: transparent;
+  color: var(--primary-bg);
 }
 
 .lui-check-label-btn {
@@ -1238,7 +1665,7 @@ html[data-theme="dark"] .lui-checkbox-btn[aria-checked="true"] {
   text-align: left;
   font-family: var(--font-sans);
   font-size: 13px;
-  line-height: 1.44;
+  line-height: 1.46;
   color: var(--text-primary);
   cursor: pointer;
   transition: color 140ms ease, opacity 140ms ease;
@@ -1247,40 +1674,87 @@ html[data-theme="dark"] .lui-checkbox-btn[aria-checked="true"] {
 .lui-check-item.is-checked .lui-check-label-btn {
   color: var(--text-muted);
   text-decoration: line-through;
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
 .lui-check-detail {
   padding-left: 25px;
   font-size: 12px;
-  line-height: 1.46;
+  line-height: 1.48;
   color: var(--text-secondary);
 }
 
-/* Metrics Strip */
+/* ============================================================================
+   7. Metrics Strip — Open Tufte Ruled Ledger (Zero Beige KPI Tiles)
+   ============================================================================ */
+
 .lui-metrics-grid {
+  position: relative;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+}
+
+.lui-metrics-grid::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-metric-cell {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 11px 13px;
-  border-radius: 12px;
-  background: var(--lui-subsurface);
+  padding: 12px 12px 11px 0;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: linear-gradient(var(--lui-hairline), var(--lui-hairline));
+  background-size: 100% 1px;
+  background-repeat: no-repeat;
+  background-position: bottom;
   min-width: 0;
+}
+
+.lui-metrics-grid > .lui-metric-cell:nth-child(even) {
+  padding-left: 14px;
+  padding-right: 0;
+}
+
+.lui-metrics-grid > .lui-metric-cell:nth-child(even)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-metrics-grid > .lui-metric-cell:last-child:nth-child(odd) {
   grid-column: 1 / -1;
 }
 
+.lui-metrics-grid > .lui-metric-cell:last-child:nth-child(odd) {
+  padding-left: 0;
+  padding-right: 0;
+  background-image: none;
+}
+
+.lui-metrics-grid > .lui-metric-cell:nth-last-child(1):nth-child(even),
+.lui-metrics-grid > .lui-metric-cell:nth-last-child(2):nth-child(odd) {
+  background-image: none;
+}
+
 .lui-metric-label {
-  font-size: 11.5px;
-  font-weight: 450;
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -1288,10 +1762,10 @@ html[data-theme="dark"] .lui-checkbox-btn[aria-checked="true"] {
 }
 
 .lui-metric-value {
-  font-size: 20px;
-  font-weight: 600;
+  font-size: 23px;
+  font-weight: 500;
   letter-spacing: -0.025em;
-  line-height: 1.2;
+  line-height: 1.18;
   font-variant-numeric: tabular-nums;
   color: var(--text-strong);
   overflow: hidden;
@@ -1317,45 +1791,72 @@ html[data-theme="dark"] .lui-checkbox-btn[aria-checked="true"] {
   color: var(--danger);
 }
 
-/* Tabs */
+/* ============================================================================
+   8. Tabs — Stripe / Linear Underline Ink Tabs on 1px Hairline Rail
+   ============================================================================ */
+
 .lui-tablist {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 18px;
   padding: 0;
   border-radius: 0;
   background: transparent;
   overflow-x: auto;
 }
 
+.lui-tablist::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
 .lui-tab-btn {
+  position: relative;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 27px;
-  padding: 0 11px;
+  height: 30px;
+  padding: 0 1px 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: 0;
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 12.5px;
+  font-weight: 450;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 140ms ease, color 140ms ease;
+  transition: color 140ms ease;
 }
 
 .lui-tab-btn:hover {
-  background: var(--fill-hover);
+  background: transparent;
   color: var(--text-primary);
 }
 
 .lui-tab-btn[aria-selected="true"] {
-  background: var(--fill-active-pill);
+  background: transparent;
   color: var(--text-strong);
+  font-weight: 500;
   box-shadow: none;
+}
+
+.lui-tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  background: var(--text-strong);
+  z-index: 1;
 }
 
 .lui-tabpanel {
@@ -1367,7 +1868,7 @@ html[data-theme="dark"] .lui-checkbox-btn[aria-checked="true"] {
 .lui-tab-summary {
   margin: 0;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.52;
   color: var(--text-primary);
 }
 
@@ -1375,15 +1876,13 @@ html[data-theme="dark"] .lui-checkbox-btn[aria-checked="true"] {
   margin: 0;
   padding-left: 18px;
   font-size: 12.5px;
-  line-height: 1.5;
+  line-height: 1.52;
   color: var(--text-secondary);
 }
 
-/* Guided Steps / Walkthrough */
-.lui-card:focus-visible {
-  outline: 1.5px solid var(--border-focus);
-  outline-offset: 2px;
-}
+/* ============================================================================
+   9. Guided Steps — Boxless Index Stepper, Open Body & Single-Row Footer
+   ============================================================================ */
 
 .lui-guided-stage {
   display: flex;
@@ -1392,53 +1891,129 @@ html[data-theme="dark"] .lui-checkbox-btn[aria-checked="true"] {
   min-width: 0;
 }
 
+.lui-guided-stepper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.lui-guided-stepper::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-step-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: auto;
+  height: 24px;
+  padding: 0 2px 6px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-disabled);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: color 130ms ease;
+}
+
+.lui-step-pill:hover {
+  background: transparent;
+  color: var(--text-strong);
+}
+
+html[data-theme="dark"] .lui-step-pill:not(.is-active):not(.is-visited) {
+  color: rgba(236, 238, 245, 0.44);
+}
+
+.lui-step-pill.is-visited {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.lui-step-pill.is-active {
+  background: transparent;
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.lui-step-pill.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  background: var(--text-strong);
+  z-index: 1;
+}
+
 .lui-guided-step {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  padding: 13px 14px;
-  border-radius: 12px;
-  background: var(--lui-subsurface);
+  padding: 2px 0 0;
+  border-radius: 0;
+  background: transparent;
   min-width: 0;
 }
 
 .lui-guided-step-title {
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
-  line-height: 1.38;
-  letter-spacing: -0.01em;
+  line-height: 1.36;
+  letter-spacing: -0.012em;
   color: var(--text-strong);
 }
 
 .lui-guided-step-body {
   font-family: var(--font-sans);
   font-size: 13px;
-  line-height: 1.56;
+  line-height: 1.54;
   color: var(--text-primary);
   white-space: pre-line;
   word-break: break-word;
 }
 
+/* Single Quiet Recessed Code Slab (Zero Drop-Shadow) */
 .lui-guided-code {
-  border-radius: 10px;
-  background: var(--surface-card);
-  box-shadow: var(--shadow-micro);
+  border-radius: 8px;
+  background: var(--surface-code);
+  box-shadow: none;
   overflow: hidden;
   min-width: 0;
 }
 
-html[data-theme="dark"] .lui-guided-code {
-  background: var(--surface-code);
-  box-shadow: none;
-}
-
 .lui-guided-code-bar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px 2px 11px;
+  padding: 6px 8px 5px 11px;
+}
+
+.lui-guided-code-bar::after {
+  content: "";
+  position: absolute;
+  left: 11px;
+  right: 11px;
+  bottom: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-guided-code-lang {
@@ -1450,25 +2025,31 @@ html[data-theme="dark"] .lui-guided-code {
 
 .lui-guided-copy-btn {
   height: 22px;
-  padding: 0 7px;
+  padding: 0 6px;
   font-size: 11px;
 }
 
 .lui-guided-copy-btn.is-copied {
-  color: var(--ok);
+  color: var(--lui-emerald-strong);
 }
 
 .lui-guided-code-pre {
   margin: 0;
-  padding: 4px 11px 10px;
-  overflow-x: auto;
+  padding: 8px 11px 10px;
+  overflow-x: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--text-primary);
 }
 
+html[data-theme="dark"] .md-body .lui-guided-code code,
+html[data-theme="light"] .md-body .lui-guided-code code,
 .md-body .lui-guided-code-pre code,
+.lui-guided-code code,
 .lui-guided-code-pre code {
   padding: 0;
   border: none;
@@ -1480,26 +2061,23 @@ html[data-theme="dark"] .lui-guided-code {
 
 .lui-guided-hint-btn {
   align-self: flex-start;
-  margin-left: -6px;
+  margin-left: -7px;
 }
 
 .lui-guided-hint-box {
-  background: var(--surface-card);
-}
-
-html[data-theme="dark"] .lui-guided-hint-box {
-  background: rgba(255, 255, 255, 0.055);
+  background: transparent;
 }
 
 .lui-guided-done-banner {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 11px;
-  border-radius: 10px;
-  background: var(--tonal-green-bg);
-  color: var(--ok);
+  padding: 7px 10px 7px 12px;
+  border-radius: 6px;
+  background: var(--lui-emerald-soft);
+  color: var(--lui-emerald-strong);
   font-size: 12px;
   font-weight: 500;
 }
@@ -1510,62 +2088,58 @@ html[data-theme="dark"] .lui-guided-hint-box {
   gap: 6px;
 }
 
+/* Single-Row Non-Wrapping Footer at 360px */
 .lui-guided-nav {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding-top: 10px;
+  min-width: 0;
+}
+
+.lui-guided-nav::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-guided-nav-left {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  min-width: 0;
 }
 
 .lui-guided-actions {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 4px;
   margin-left: auto;
+  flex-shrink: 0;
 }
 
-.lui-guided-stepper {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
+.lui-guided-nav .lui-ghost-btn {
+  padding: 0 5px;
+  font-size: 11.5px;
 }
 
-.lui-step-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  height: 22px;
-  padding: 0 7px;
-  border: none;
-  border-radius: 6px;
-  background: var(--lui-subsurface);
-  color: var(--text-muted);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition: background 130ms ease, color 130ms ease;
+.lui-guided-nav .lui-guided-back-btn {
+  margin-left: -5px;
 }
 
-.lui-step-pill:hover {
-  background: var(--lui-subsurface-hover);
-  color: var(--text-strong);
-}
-
-.lui-step-pill.is-visited {
-  background: var(--fill-active-pill);
-  color: var(--text-primary);
-}
-
-.lui-step-pill.is-active {
-  background: var(--accent-warm-soft);
-  color: var(--accent-warm-strong);
-  font-weight: 600;
+.lui-guided-nav .lui-guided-next-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
 }
 
 .lui-guided-nested {
@@ -1573,11 +2147,14 @@ html[data-theme="dark"] .lui-guided-hint-box {
   min-width: 0;
 }
 
-/* Interactive Concept / Process Diagram */
+/* ============================================================================
+   10. Interactive Concept / Process Diagram (Open Plane & Flat Architectural Nodes)
+   ============================================================================ */
+
 .lui-diagram-canvas {
-  padding: 8px;
-  border-radius: 12px;
-  background: var(--lui-subsurface);
+  padding: 4px 0;
+  border-radius: 0;
+  background: transparent;
   overflow-x: auto;
   min-width: 0;
 }
@@ -1597,9 +2174,10 @@ html[data-theme="dark"] .lui-guided-hint-box {
   transition: opacity 150ms ease;
 }
 
+/* Seamlessly hides edge-label cutouts onto open --surface-card plane while preserving JS attr */
 .lui-diagram-edge-label-bg,
 .lui-visual-label-bg {
-  fill: var(--lui-canvas-opaque);
+  fill: var(--surface-card);
 }
 
 .lui-diagram-edge-label {
@@ -1613,6 +2191,10 @@ html[data-theme="dark"] .lui-guided-hint-box {
   cursor: pointer;
   outline: none;
   transition: opacity 150ms ease;
+}
+
+.lui-diagram-node-rect {
+  transition: fill 150ms ease, stroke 150ms ease, stroke-width 150ms ease;
 }
 
 .lui-diagram-node.is-dimmed {
@@ -1638,15 +2220,25 @@ html[data-theme="dark"] .lui-guided-hint-box {
 }
 
 .lui-diagram-inspector {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  background: var(--lui-subsurface);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 0 0;
+  border-radius: 0;
+  background: transparent;
   min-width: 0;
+}
+
+.lui-diagram-inspector::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-diagram-inspector-empty {
@@ -1658,13 +2250,12 @@ html[data-theme="dark"] .lui-guided-hint-box {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  flex: 1 1 180px;
   min-width: 0;
 }
 
 .lui-diagram-inspector-title {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 6px;
   font-size: 12.5px;
@@ -1680,7 +2271,7 @@ html[data-theme="dark"] .lui-guided-hint-box {
 
 .lui-diagram-inspector-detail {
   font-size: 12.5px;
-  line-height: 1.48;
+  line-height: 1.5;
   color: var(--text-primary);
 }
 
@@ -1689,18 +2280,32 @@ html[data-theme="dark"] .lui-guided-hint-box {
   color: var(--text-muted);
 }
 
+html[data-theme="dark"] .lui-diagram-inspector-flow {
+  color: rgba(236, 238, 245, 0.58);
+}
+
 .lui-diagram-ask-btn {
   margin-left: auto;
   flex-shrink: 0;
 }
 
 .lui-inspector-actions {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-left: auto;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 8px;
+  width: 100%;
+  margin-left: 0;
   flex-shrink: 0;
+}
+
+.lui-inspector-actions > .lui-ghost-btn:first-child {
+  padding-left: 0;
+}
+
+.lui-inspector-actions > .lui-ghost-btn:last-child:not(:only-child) {
+  padding-right: 0;
 }
 
 .lui-inspector-actions .lui-diagram-ask-btn {
@@ -1714,73 +2319,110 @@ html[data-theme="dark"] .lui-guided-hint-box {
   flex-shrink: 0;
 }
 
+/* Quiet Ghost Show-on-Page (Emerald Ink ONLY when active/shown — Zero Chunky Mint Pill) */
+.lui-show-on-page-btn {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.lui-show-on-page-btn:hover:not(:disabled) {
+  background: var(--fill-hover);
+  color: var(--lui-emerald-strong);
+}
+
 .lui-show-on-page-btn.is-shown {
-  background: var(--lui-emerald-soft);
+  background: transparent;
   color: var(--lui-emerald-strong);
 }
 
 .lui-show-on-page-btn.is-error {
+  background: transparent;
   color: var(--danger);
 }
 
-/* Declarative Interactive Visual / Illustration SVG Scene */
+/* ============================================================================
+   11. Declarative Interactive Visual / Illustration SVG Scene
+   ============================================================================ */
+
 .lui-visual-layers {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 14px;
 }
 
 .lui-visual-layer-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 9px;
+  gap: 5px;
+  height: 22px;
+  padding: 0 1px;
   border: none;
-  border-radius: 7px;
+  border-radius: 0;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-disabled);
   font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, opacity 140ms ease;
+  transition: color 140ms ease, opacity 140ms ease;
+}
+
+.lui-visual-layer-btn:not(.is-active) .lui-visual-layer-label {
+  text-decoration: line-through;
+  text-decoration-color: var(--lui-hairline-strong);
 }
 
 .lui-visual-layer-btn:hover {
-  background: var(--fill-hover);
+  background: transparent;
   color: var(--text-primary);
 }
 
 .lui-visual-layer-btn.is-active {
-  background: var(--lui-subsurface);
+  background: transparent;
   color: var(--text-strong);
 }
 
-.lui-visual-layer-btn.is-active:hover {
-  background: var(--lui-subsurface-hover);
-}
-
-.lui-visual-layer-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-disabled);
+.lui-visual-layer-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  color: var(--text-disabled);
   flex-shrink: 0;
-  transition: background 140ms ease, transform 140ms ease;
 }
 
-.lui-visual-layer-btn.is-active .lui-visual-layer-dot {
-  background: var(--lui-emerald);
+.lui-visual-layer-btn.is-active .lui-visual-layer-icon {
+  color: var(--lui-emerald);
 }
 
 .lui-visual-canvas {
-  padding: 10px;
-  border-radius: 12px;
-  background: var(--lui-subsurface);
+  position: relative;
+  padding: 10px 0;
+  border-radius: 0;
+  background: transparent;
   overflow-x: auto;
   min-width: 0;
+}
+
+.lui-visual-canvas::before,
+.lui-visual-canvas::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-visual-canvas::before {
+  top: 0;
+}
+
+.lui-visual-canvas::after {
+  bottom: 0;
 }
 
 .lui-visual-svg {
@@ -1810,15 +2452,33 @@ html[data-theme="dark"] .lui-guided-hint-box {
 }
 
 .lui-visual-el.is-dimmed {
-  opacity: 0.54;
+  opacity: 0.56;
+}
+
+html[data-theme="dark"] .lui-visual-el.is-dimmed {
+  opacity: 0.62;
 }
 
 .lui-visual-el.lui-visual-kind-zone.is-dimmed {
-  opacity: 0.72;
+  opacity: 0.78;
+}
+
+html[data-theme="dark"] .lui-visual-el.lui-visual-kind-zone.is-dimmed {
+  opacity: 0.84;
+}
+
+html[data-theme="dark"] .lui-visual-zone-rect {
+  stroke-opacity: 0.34;
+}
+
+.lui-visual-shape-rect {
+  transition: fill 150ms ease, stroke 150ms ease, stroke-width 150ms ease;
 }
 
 .lui-visual-el.is-stage-highlight .lui-visual-shape-rect {
-  stroke-opacity: 0.78;
+  stroke: var(--lui-emerald);
+  stroke-width: 1.4;
+  stroke-opacity: 0.88;
 }
 
 .lui-visual-el.is-stage-highlight .lui-visual-pin-halo {
@@ -1827,15 +2487,17 @@ html[data-theme="dark"] .lui-guided-hint-box {
 
 .lui-visual-el.is-active .lui-visual-shape-rect,
 .lui-visual-el.is-selected .lui-visual-shape-rect {
-  fill: var(--accent-warm-soft);
-  stroke-opacity: 0.85;
+  fill: var(--lui-node-active-bg);
+  stroke: var(--accent-warm);
+  stroke-width: 1.5;
+  stroke-opacity: 1;
 }
 
 .lui-visual-el.is-active .lui-visual-shape-circle,
 .lui-visual-el.is-active .lui-visual-shape-ellipse,
 .lui-visual-el.is-selected .lui-visual-shape-circle,
 .lui-visual-el.is-selected .lui-visual-shape-ellipse {
-  stroke-width: 2.2;
+  stroke-width: 2;
 }
 
 .lui-visual-el.is-active .lui-visual-arrow,
@@ -1844,9 +2506,10 @@ html[data-theme="dark"] .lui-guided-hint-box {
 .lui-visual-el.is-selected .lui-visual-arrow,
 .lui-visual-el.is-selected .lui-visual-line,
 .lui-visual-el.is-selected .lui-visual-curve {
-  stroke-width: 2.4;
+  stroke-width: 2.1;
 }
 
+.lui-visual-el:hover .lui-visual-pin-halo,
 .lui-visual-el.is-active .lui-visual-pin-halo,
 .lui-visual-el.is-selected .lui-visual-pin-halo {
   opacity: 1;
@@ -1858,15 +2521,16 @@ html[data-theme="dark"] .lui-guided-hint-box {
 .lui-visual-el:focus-visible .lui-visual-pin-dot,
 .lui-visual-el:focus-visible .lui-visual-zone-rect {
   stroke: var(--border-focus);
-  stroke-width: 2;
+  stroke-width: 1.8;
 }
 
 .lui-visual-zone-label {
   font-family: var(--font-sans);
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
+  opacity: 0.84;
 }
 
 .lui-visual-node-label {
@@ -1900,7 +2564,7 @@ html[data-theme="dark"] .lui-guided-hint-box {
 }
 
 .lui-visual-pin-halo {
-  opacity: 0.72;
+  opacity: 0;
   transition: opacity 160ms ease;
 }
 
@@ -1910,8 +2574,8 @@ html[data-theme="dark"] .lui-guided-hint-box {
 
 .lui-visual-pin-num {
   fill: #FFFFFF;
-  font-family: var(--font-sans);
-  font-size: 10px;
+  font-family: var(--font-mono);
+  font-size: 9px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
@@ -1921,93 +2585,129 @@ html[data-theme="dark"] .lui-visual-pin-num {
   fill: #111214;
 }
 
+/* Editorial Indexed Underline Stage Tabs */
 .lui-visual-stages-wrap {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
 }
 
 .lui-visual-stages {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 16px;
+}
+
+.lui-visual-stages::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--lui-hairline);
 }
 
 .lui-visual-stage-btn {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  align-items: baseline;
+  gap: 5px;
   height: 26px;
-  padding: 0 10px 0 6px;
+  padding: 0 1px 6px;
   border: none;
-  border-radius: 8px;
-  background: var(--lui-subsurface);
-  color: var(--text-secondary);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: 12px;
+  font-weight: 450;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease;
+  transition: color 140ms ease;
 }
 
 .lui-visual-stage-btn:hover {
-  background: var(--lui-subsurface-hover);
+  background: transparent;
   color: var(--text-strong);
 }
 
 .lui-visual-stage-btn.is-active {
-  background: var(--lui-emerald-soft);
-  color: var(--lui-emerald-strong);
+  background: transparent;
+  color: var(--text-strong);
+  font-weight: 500;
+}
+
+.lui-visual-stage-btn.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  background: var(--lui-emerald);
+  z-index: 1;
 }
 
 .lui-visual-stage-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--fill-subtle);
-  color: var(--text-muted);
-  font-size: 10px;
-  font-weight: 600;
+  display: inline;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-disabled);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
-.lui-visual-stage-btn.is-active .lui-visual-stage-num {
-  background: var(--lui-emerald);
-  color: #FFFFFF;
+html[data-theme="dark"] .lui-visual-stage-btn:not(.is-active) .lui-visual-stage-num {
+  color: rgba(236, 238, 245, 0.46);
 }
 
-html[data-theme="dark"] .lui-visual-stage-btn.is-active .lui-visual-stage-num {
-  color: #111214;
+.lui-visual-stage-btn.is-active .lui-visual-stage-num {
+  background: transparent;
+  color: var(--lui-emerald-strong);
 }
 
 .lui-visual-stage-caption {
   font-size: 12px;
-  line-height: 1.46;
+  line-height: 1.48;
   color: var(--text-secondary);
-  padding: 0 2px;
+  padding: 0;
 }
 
 .lui-visual-inspector {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  background: var(--lui-subsurface);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 0 0;
+  border-radius: 0;
+  background: transparent;
   min-width: 0;
 }
 
+.lui-visual-inspector::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
 .lui-visual-inspector-badge {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--lui-emerald-strong);
 }
 
@@ -2015,8 +2715,8 @@ html[data-theme="dark"] .lui-visual-stage-btn.is-active .lui-visual-stage-num {
 .lui-fallback-pre {
   margin: 0;
   padding: 9px 11px;
-  border-radius: 10px;
-  background: var(--lui-subsurface);
+  border-radius: 8px;
+  background: var(--surface-code);
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.45;
@@ -2027,7 +2727,10 @@ html[data-theme="dark"] .lui-visual-stage-btn.is-active .lui-visual-stage-num {
   overflow-y: auto;
 }
 
-/* Markdown Auto-Enhancements: Sortable Tables & Interactive Checkboxes */
+/* ============================================================================
+   Markdown Auto-Enhancements: Sortable Tables & Interactive Task Lists
+   ============================================================================ */
+
 .md-body th.lui-sortable-th {
   cursor: pointer;
   user-select: none;
@@ -2046,13 +2749,18 @@ html[data-theme="dark"] .lui-visual-stage-btn.is-active .lui-visual-stage-num {
 .lui-th-inner {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  white-space: nowrap;
 }
 
 .lui-sort-icon {
   opacity: 0.32;
   flex-shrink: 0;
   transition: transform 150ms ease, opacity 150ms ease;
+}
+
+html[data-theme="dark"] .lui-sort-icon {
+  opacity: 0.52;
 }
 
 .md-body th.lui-sortable-th:hover .lui-sort-icon {
@@ -2083,13 +2791,13 @@ html[data-theme="dark"] .lui-visual-stage-btn.is-active .lui-visual-stage-num {
 }
 
 .md-body li.lui-task-item .lui-checkbox-btn {
-  margin-top: 5px;
+  margin-top: 4px;
 }
 
 .md-body li.lui-task-item.is-checked .lui-task-text {
   color: var(--text-muted);
   text-decoration: line-through;
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
 .md-body li.lui-task-item.is-checked .lui-task-text code {
@@ -2114,7 +2822,9 @@ html[data-theme="dark"] .lui-visual-stage-btn.is-active .lui-visual-stage-num {
   .lui-diagram-edge,
   .lui-diagram-edge-label-group,
   .lui-diagram-node,
+  .lui-diagram-node-rect,
   .lui-visual-el,
+  .lui-visual-shape-rect,
   .lui-visual-pin-halo,
   .lui-visual-layer-btn,
   .lui-visual-stage-btn,

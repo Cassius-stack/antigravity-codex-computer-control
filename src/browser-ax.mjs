@@ -2710,15 +2710,15 @@ export function buildBrowserCursorOverlayExpr(spec = {}) {
           overflow: hidden;
           opacity: 0.92;
           -webkit-mask-image:
-            linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
-            linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
-            linear-gradient(to right, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
-            linear-gradient(to left, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px);
+            linear-gradient(to bottom, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
+            linear-gradient(to top, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
+            linear-gradient(to right, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
+            linear-gradient(to left, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px);
           mask-image:
-            linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
-            linear-gradient(to top, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
-            linear-gradient(to right, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px),
-            linear-gradient(to left, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.42) 16px, rgba(0, 0, 0, 0.08) 38px, transparent 62px);
+            linear-gradient(to bottom, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
+            linear-gradient(to top, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
+            linear-gradient(to right, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px),
+            linear-gradient(to left, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.34) 16px, rgba(0, 0, 0, 0.06) 38px, transparent 64px);
           -webkit-mask-composite: source-over;
           mask-composite: add;
         }
@@ -4034,47 +4034,64 @@ export function buildAnnotatePageExpr(spec = {}) {
     const CMD_ATTR = "data-ag-ann-cmd";
 
     const PALETTES = {
-      emerald: {
-        stroke: "#10b981",
-        strokeLight: "#34d399",
-        strokeDeep: "#059669",
-        fillSoft: "rgba(16, 185, 129, 0.12)",
-        haloSoft: "rgba(52, 211, 153, 0.24)",
-        badgeBg: "#059669",
-        badgeFg: "#ffffff",
+      light: {
+        emerald: {
+          ink: "#0F7656",
+          inkSoft: "#1D9470",
+          hlFill: "rgba(52, 184, 134, 0.30)",
+          washOpacity: 0.06,
+        },
+        terracotta: {
+          ink: "#C04A2B",
+          inkSoft: "#D96B4C",
+          hlFill: "rgba(224, 114, 82, 0.28)",
+          washOpacity: 0.06,
+        },
+        amber: {
+          ink: "#B36B0E",
+          inkSoft: "#D48A22",
+          hlFill: "rgba(244, 198, 68, 0.44)",
+          washOpacity: 0.06,
+        },
+        slate: {
+          ink: "#36393F",
+          inkSoft: "#5C616B",
+          hlFill: "rgba(110, 118, 129, 0.22)",
+          washOpacity: 0.05,
+        },
       },
-      amber: {
-        stroke: "#f59e0b",
-        strokeLight: "#fbbf24",
-        strokeDeep: "#d97706",
-        fillSoft: "rgba(245, 158, 11, 0.13)",
-        haloSoft: "rgba(251, 191, 36, 0.24)",
-        badgeBg: "#d97706",
-        badgeFg: "#ffffff",
-      },
-      terracotta: {
-        stroke: "#e06d53",
-        strokeLight: "#f08c74",
-        strokeDeep: "#c2533b",
-        fillSoft: "rgba(224, 109, 83, 0.13)",
-        haloSoft: "rgba(240, 140, 116, 0.24)",
-        badgeBg: "#c2533b",
-        badgeFg: "#ffffff",
-      },
-      slate: {
-        stroke: "#64748b",
-        strokeLight: "#94a3b8",
-        strokeDeep: "#475569",
-        fillSoft: "rgba(100, 116, 139, 0.13)",
-        haloSoft: "rgba(148, 163, 184, 0.22)",
-        badgeBg: "#334155",
-        badgeFg: "#ffffff",
+      dark: {
+        emerald: {
+          ink: "#4CD4A3",
+          inkSoft: "#2EAE82",
+          hlFill: "rgba(68, 224, 168, 0.30)",
+          washOpacity: 0.09,
+        },
+        terracotta: {
+          ink: "#E88264",
+          inkSoft: "#C96442",
+          hlFill: "rgba(232, 130, 100, 0.25)",
+          washOpacity: 0.09,
+        },
+        amber: {
+          ink: "#E8B24D",
+          inkSoft: "#C9922E",
+          hlFill: "rgba(255, 212, 78, 0.42)",
+          washOpacity: 0.09,
+        },
+        slate: {
+          ink: "#C4C8D0",
+          inkSoft: "#8E95A2",
+          hlFill: "rgba(180, 188, 202, 0.20)",
+          washOpacity: 0.08,
+        },
       },
     };
 
-    const pickPalette = (colorName) => {
+    const pickPalette = (colorName, theme = "light") => {
+      const t = theme === "dark" ? "dark" : "light";
       const k = String(colorName || "emerald").trim().toLowerCase();
-      return PALETTES[k] || PALETTES.emerald;
+      return PALETTES[t][k] || PALETTES[t].emerald;
     };
 
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -4084,6 +4101,91 @@ export function buildAnnotatePageExpr(spec = {}) {
       width: window.innerWidth || document.documentElement?.clientWidth || 1280,
       height: window.innerHeight || document.documentElement?.clientHeight || 800,
     });
+
+    const parseOpaqueBgLuminance = (el) => {
+      if (!el || el.nodeType !== 1) return null;
+      let bg = "";
+      try {
+        bg = String(window.getComputedStyle?.(el)?.backgroundColor || "").trim();
+      } catch {
+        return null;
+      }
+      if (!bg || bg === "transparent") return null;
+      let r;
+      let g;
+      let b;
+      let a = 1;
+      const srgbM = bg.match(/color\\(\\s*srgb\\s+([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)(?:\\s*\\/\\s*([\\d.]+%?))?\\s*\\)/i);
+      if (srgbM) {
+        r = Number(srgbM[1]);
+        g = Number(srgbM[2]);
+        b = Number(srgbM[3]);
+        if (srgbM[4] !== undefined) {
+          a = srgbM[4].endsWith("%") ? parseFloat(srgbM[4]) / 100 : Number(srgbM[4]);
+        }
+      } else {
+        const rgbM = bg.match(/rgba?\\(\\s*([\\d.]+)[,\\s]+([\\d.]+)[,\\s]+([\\d.]+)(?:[,\\s\\/]+([\\d.]+%?))?\\s*\\)/i);
+        if (!rgbM) return null;
+        r = Number(rgbM[1]) / 255;
+        g = Number(rgbM[2]) / 255;
+        b = Number(rgbM[3]) / 255;
+        if (rgbM[4] !== undefined) {
+          a = rgbM[4].endsWith("%") ? parseFloat(rgbM[4]) / 100 : Number(rgbM[4]);
+        }
+      }
+      if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || !Number.isFinite(a) || a < 0.18) {
+        return null;
+      }
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+
+    const detectPageTheme = () => {
+      try {
+        const bodyLum = parseOpaqueBgLuminance(document.body);
+        if (bodyLum !== null) return bodyLum < 0.44 ? "dark" : "light";
+        const htmlLum = parseOpaqueBgLuminance(document.documentElement);
+        if (htmlLum !== null) return htmlLum < 0.44 ? "dark" : "light";
+        if (typeof document.elementFromPoint === "function") {
+          const vp = getViewport();
+          let cur = document.elementFromPoint(vp.width * 0.5, vp.height * 0.5);
+          let depth = 0;
+          while (cur && depth < 14) {
+            if (cur.id !== HOST_ID && !cur.closest?.('[data-ag-cua-ignore="true"]')) {
+              const lum = parseOpaqueBgLuminance(cur);
+              if (lum !== null) return lum < 0.44 ? "dark" : "light";
+            }
+            cur = cur.parentElement;
+            depth++;
+          }
+        }
+        if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)")?.matches) {
+          return "dark";
+        }
+      } catch {}
+      return "light";
+    };
+
+    // Deterministic seeded PRNG (FNV-1a 32-bit -> mulberry32) keyed on semantic ID, never viewport (x, y)
+    const hashSeed = (str) => {
+      let h = 2166136261 >>> 0;
+      const s = String(str || "");
+      for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return h >>> 0;
+    };
+
+    const createRng = (seedStr) => {
+      let a = hashSeed(seedStr) || 1;
+      const rand = () => {
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      return (lo = 0, hi = 1) => lo + rand() * (hi - lo);
+    };
 
     const emitChangedCount = (count) => {
       try {
@@ -4121,12 +4223,13 @@ export function buildAnnotatePageExpr(spec = {}) {
       return el;
     };
 
-    const catmullRomToSvgPath = (pts, closed = false) => {
+    const catmullRomToSvgPath = (pts, closed = false, tension = 1) => {
       if (!Array.isArray(pts) || pts.length < 2) return "";
       if (pts.length === 2) {
         return \`M \${round1(pts[0].x)} \${round1(pts[0].y)} L \${round1(pts[1].x)} \${round1(pts[1].y)}\`;
       }
       const n = pts.length;
+      const k = (Number.isFinite(tension) ? tension : 1) / 6;
       const get = (i) => {
         if (closed) return pts[((i % n) + n) % n];
         return pts[Math.max(0, Math.min(n - 1, i))];
@@ -4138,10 +4241,10 @@ export function buildAnnotatePageExpr(spec = {}) {
         const p1 = get(i);
         const p2 = get(i + 1);
         const p3 = get(i + 2);
-        const c1x = p1.x + (p2.x - p0.x) / 6;
-        const c1y = p1.y + (p2.y - p0.y) / 6;
-        const c2x = p2.x - (p3.x - p1.x) / 6;
-        const c2y = p2.y - (p3.y - p1.y) / 6;
+        const c1x = p1.x + (p2.x - p0.x) * k;
+        const c1y = p1.y + (p2.y - p0.y) * k;
+        const c2x = p2.x - (p3.x - p1.x) * k;
+        const c2y = p2.y - (p3.y - p1.y) * k;
         parts.push(
           \`C \${round1(c1x)} \${round1(c1y)}, \${round1(c2x)} \${round1(c2y)}, \${round1(p2.x)} \${round1(p2.y)}\`
         );
@@ -4150,26 +4253,297 @@ export function buildAnnotatePageExpr(spec = {}) {
       return parts.join(" ");
     };
 
-    const buildOrganicCirclePath = (cx, cy, rx, ry) => {
-      const steps = 18;
-      const startAng = -Math.PI * 0.44;
-      const sweep = Math.PI * 2.08;
-      const tilt = -0.045;
+    const buildRoughLine = (x1, y1, x2, y2, rng, opts = {}) => {
+      const bowing = opts.bowing ?? 1.15;
+      const roughness = opts.roughness ?? 0.95;
+      const overrunStart = opts.overrunStart ?? 2.0;
+      const overrunEnd = opts.overrunEnd ?? 3.4;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const L = Math.hypot(dx, dy);
+      if (L < 0.5) return \`M \${round1(x1)} \${round1(y1)} L \${round1(x2)} \${round1(y2)}\`;
+      const ux = dx / L;
+      const uy = dy / L;
+      const nx = -uy;
+      const ny = ux;
+      const amp = Math.min(3.2, roughness * (0.55 + L / 240));
+      const sx = x1 - ux * overrunStart + rng(-amp * 0.4, amp * 0.4);
+      const sy = y1 - uy * overrunStart + rng(-amp * 0.4, amp * 0.4);
+      const ex = x2 + ux * overrunEnd + rng(-amp * 0.4, amp * 0.4);
+      const ey = y2 + uy * overrunEnd + rng(-amp * 0.4, amp * 0.4);
+      const bow = rng(-1, 1) * bowing * Math.min(5.2, L * 0.022);
+      const t1 = 0.44 + rng(-0.08, 0.08);
+      const t2 = 0.74 + rng(-0.07, 0.07);
+      const c1x = sx + (ex - sx) * t1 + nx * bow + rng(-amp * 0.35, amp * 0.35);
+      const c1y = sy + (ey - sy) * t1 + ny * bow + rng(-amp * 0.35, amp * 0.35);
+      const c2x = sx + (ex - sx) * t2 + nx * (bow * 0.82) + rng(-amp * 0.35, amp * 0.35);
+      const c2y = sy + (ey - sy) * t2 + ny * (bow * 0.82) + rng(-amp * 0.35, amp * 0.35);
+      return \`M \${round1(sx)} \${round1(sy)} C \${round1(c1x)} \${round1(c1y)}, \${round1(c2x)} \${round1(c2y)}, \${round1(ex)} \${round1(ey)}\`;
+    };
+
+    const buildHandCircle = (cx, cy, radX, radY, rng, opts = {}) => {
+      const isSecondPass = Boolean(opts.isSecondPass);
+      const steps = clamp(Math.round((radX + radY) * 0.14), 10, 16);
+      const rScale = clamp(Math.hypot(radX, radY) / 70, 0.55, 1.35);
+      const spiralScale = opts.spiralScale ?? (clamp(Math.min(radX, radY) / 16, 0.28, 1) * (isSecondPass ? 0.55 : 1));
+      const jitterAmp = opts.jitter ?? 0.042;
+      const startAng = -Math.PI * (0.58 + rng(-0.14, 0.14));
+      const overshoot = ((16 + rng(0, 10)) * Math.PI) / 180;
+      const sweep = opts.sweep ?? (isSecondPass ? Math.PI * 1.94 : Math.PI * 2 + overshoot);
+      const tilt = rng(-0.075, 0.045);
+      const flatX = 1 + rng(-0.04, 0.04);
+      const flatY = 1 + rng(-0.04, 0.04);
+      const rx = (radX + (isSecondPass ? 1.4 : 0)) * flatX;
+      const ry = (radY + (isSecondPass ? 1.4 : 0)) * flatY;
       const cosT = Math.cos(tilt);
       const sinT = Math.sin(tilt);
       const pts = [];
       for (let i = 0; i <= steps; i++) {
         const t = i / steps;
         const a = startAng + t * sweep;
-        const wobble = 1 + 0.032 * Math.sin(2 * a + 0.55) - 0.02 * Math.cos(3 * a - 0.4);
-        const lx = Math.cos(a) * rx * wobble;
-        const ly = Math.sin(a) * ry * wobble;
+        const rj = 1 + rng(-jitterAmp, jitterAmp) * rScale;
+        const entryR = t < 0.14 ? -3.0 * spiralScale * (1 - t / 0.14) : 0;
+        const exitR = t > 0.86 ? 4.4 * spiralScale * ((t - 0.86) / 0.14) : 0;
+        const lx = Math.cos(a) * (rx * rj + entryR + exitR);
+        const ly = Math.sin(a) * (ry * rj + entryR + exitR * 1.15);
         pts.push({
           x: cx + lx * cosT - ly * sinT,
           y: cy + lx * sinT + ly * cosT,
         });
       }
-      return catmullRomToSvgPath(pts, false);
+      return catmullRomToSvgPath(pts, false, 0.85);
+    };
+
+    const lerpPt = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+
+    const splitCubicAt = (p0, c1, c2, p3, t) => {
+      const q0 = lerpPt(p0, c1, t);
+      const q1 = lerpPt(c1, c2, t);
+      const q2 = lerpPt(c2, p3, t);
+      const r0 = lerpPt(q0, q1, t);
+      const r1 = lerpPt(q1, q2, t);
+      const s = lerpPt(r0, r1, t);
+      return {
+        left: [p0, q0, r0, s],
+        right: [s, r1, q2, p3],
+      };
+    };
+
+    const subdivideCubic = (p0, c1, c2, p3, tA, tB) => {
+      const first = splitCubicAt(p0, c1, c2, p3, tB).left;
+      const u = tB > 0 ? tA / tB : 0;
+      return splitCubicAt(first[0], first[1], first[2], first[3], u).right;
+    };
+
+    const evalCubic = (p0, c1, c2, p3, t) => {
+      const mt = 1 - t;
+      const mt2 = mt * mt;
+      const t2 = t * t;
+      return {
+        x: mt2 * mt * p0.x + 3 * mt2 * t * c1.x + 3 * mt * t2 * c2.x + t2 * t * p3.x,
+        y: mt2 * mt * p0.y + 3 * mt2 * t * c1.y + 3 * mt * t2 * c2.y + t2 * t * p3.y,
+      };
+    };
+
+    const evalCubicTangent = (p0, c1, c2, p3, t) => {
+      const mt = 1 - t;
+      return {
+        x: 3 * mt * mt * (c1.x - p0.x) + 6 * mt * t * (c2.x - c1.x) + 3 * t * t * (p3.x - c2.x),
+        y: 3 * mt * mt * (c1.y - p0.y) + 6 * mt * t * (c2.y - c1.y) + 3 * t * t * (p3.y - c2.y),
+      };
+    };
+
+    const buildChiselHighlighterPath = (r, rng) => {
+      const hBand = clamp(r.height * 0.44, 9, 15);
+      const xLeft = r.left - 4;
+      const xRight = r.right + 4;
+      const wSpan = Math.max(12, xRight - xLeft);
+      const yBot = r.bottom + 1;
+      const yTop = yBot - hBand;
+      const cx = (xLeft + xRight) / 2;
+      const cy = (yTop + yBot) / 2;
+      const tilt = (rng(-1.1, 0.8) * Math.PI) / 180;
+      const cosT = Math.cos(tilt);
+      const sinT = Math.sin(tilt);
+      const dxNib = hBand * 0.34;
+      const rot = (x, y) => {
+        const lx = x - cx;
+        const ly = y - cy;
+        return { x: cx + lx * cosT - ly * sinT, y: cy + lx * sinT + ly * cosT };
+      };
+      const topPts = [];
+      const botPts = [];
+      const nodes = 5;
+      for (let i = 0; i < nodes; i++) {
+        const u = i / (nodes - 1);
+        topPts.push(rot(xLeft + dxNib * 0.5 + u * wSpan, yTop + rng(-1.1, 1.1)));
+      }
+      for (let i = nodes - 1; i >= 0; i--) {
+        const u = i / (nodes - 1);
+        botPts.push(rot(xLeft - dxNib * 0.5 + u * wSpan, yBot + rng(-1.1, 1.1)));
+      }
+      const appendSmoothChain = (pts, parts) => {
+        for (let i = 1; i < pts.length - 1; i++) {
+          const mx = (pts[i].x + pts[i + 1].x) / 2;
+          const my = (pts[i].y + pts[i + 1].y) / 2;
+          parts.push(\`Q \${round1(pts[i].x)} \${round1(pts[i].y)} \${round1(mx)} \${round1(my)}\`);
+        }
+        const last = pts[pts.length - 1];
+        parts.push(\`L \${round1(last.x)} \${round1(last.y)}\`);
+      };
+      const parts = [\`M \${round1(topPts[0].x)} \${round1(topPts[0].y)}\`];
+      appendSmoothChain(topPts, parts);
+      parts.push(\`L \${round1(botPts[0].x)} \${round1(botPts[0].y)}\`);
+      appendSmoothChain(botPts, parts);
+      parts.push("Z");
+      return parts.join(" ");
+    };
+
+    const buildFreehandRibbon = (rawPts, strokeWidth, closed = false) => {
+      if (!Array.isArray(rawPts) || rawPts.length < 2) return null;
+      const nOrig = rawPts.length;
+      const getOrig = (i) => {
+        if (closed) return rawPts[((i % nOrig) + nOrig) % nOrig];
+        return rawPts[clamp(i, 0, nOrig - 1)];
+      };
+      const origSegs = closed ? nOrig : nOrig - 1;
+      let totalOrigLen = 0;
+      const segLens = [];
+      for (let i = 0; i < origSegs; i++) {
+        const a = getOrig(i);
+        const b = getOrig(i + 1);
+        const L = Math.hypot(b.x - a.x, b.y - a.y);
+        segLens.push(L);
+        totalOrigLen += L;
+      }
+      const avgOrigLen = Math.max(4, totalOrigLen / Math.max(1, origSegs));
+      const samples = [];
+      for (let i = 0; i < origSegs; i++) {
+        const p0 = getOrig(i - 1);
+        const p1 = getOrig(i);
+        const p2 = getOrig(i + 1);
+        const p3 = getOrig(i + 2);
+        const c1 = { x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6 };
+        const c2 = { x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6 };
+        const sub = clamp(Math.ceil(segLens[i] / 4), 2, 24);
+        const segSpeed = segLens[i] / avgOrigLen;
+        for (let j = 0; j < sub; j++) {
+          if (i > 0 && j === 0) continue;
+          const pt = evalCubic(p1, c1, c2, p2, j / sub);
+          const prev = samples[samples.length - 1];
+          if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 0.8) {
+            samples.push({ x: pt.x, y: pt.y, segSpeed });
+          }
+        }
+      }
+      if (!closed) {
+        const last = rawPts[nOrig - 1];
+        const prev = samples[samples.length - 1];
+        if (!prev || Math.hypot(last.x - prev.x, last.y - prev.y) >= 0.5) {
+          samples.push({ x: last.x, y: last.y, segSpeed: segLens[origSegs - 1] / avgOrigLen });
+        }
+      }
+      if (samples.length < 2) return null;
+      let pts = samples;
+      if (pts.length > 180) {
+        const thinned = [];
+        for (let i = 0; i < 180; i++) {
+          const idx = Math.round((i * (pts.length - 1)) / 179);
+          thinned.push(pts[idx]);
+        }
+        pts = thinned;
+      }
+      const m = pts.length;
+      const sArr = new Array(m).fill(0);
+      for (let i = 1; i < m; i++) {
+        sArr[i] = sArr[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+      }
+      const totalS = sArr[m - 1] || 1;
+      const r0 = clamp(Number(strokeWidth) || 3, 2, 8) * 0.62;
+      const taperStart = Math.min(28, totalS * 0.18);
+      const taperEnd = Math.min(36, totalS * 0.22);
+
+      const getTangent = (i) => {
+        const prev = closed ? pts[(i - 1 + m) % m] : pts[Math.max(0, i - 1)];
+        const curr = pts[i];
+        const next = closed ? pts[(i + 1) % m] : pts[Math.min(m - 1, i + 1)];
+        let ix = curr.x - prev.x;
+        let iy = curr.y - prev.y;
+        const il = Math.hypot(ix, iy);
+        if (il > 1e-4) { ix /= il; iy /= il; } else { ix = 0; iy = 0; }
+        let ox = next.x - curr.x;
+        let oy = next.y - curr.y;
+        const ol = Math.hypot(ox, oy);
+        if (ol > 1e-4) { ox /= ol; oy /= ol; } else { ox = ix; oy = iy; }
+        if (il <= 1e-4) { ix = ox; iy = oy; }
+        let tx = ix + ox;
+        let ty = iy + oy;
+        const tl = Math.hypot(tx, ty);
+        if (tl > 1e-4) { tx /= tl; ty /= tl; } else { tx = ox || 1; ty = oy || 0; }
+        const turnDot = clamp(ix * ox + iy * oy, -1, 1);
+        return { tx, ty, nx: -ty, ny: tx, turnDot };
+      };
+
+      const leftPts = [];
+      const rightPts = [];
+      let vSmooth = 0.55;
+      let startTang = null;
+      let endTang = null;
+      let startRad = r0;
+      let endRad = r0;
+
+      for (let i = 0; i < m; i++) {
+        const tang = getTangent(i);
+        const turnSlow = clamp((1 - tang.turnDot) * 2.2, 0, 0.55);
+        const vRaw = clamp(pts[i].segSpeed * 0.62 - turnSlow * 0.45, 0.08, 1.2);
+        vSmooth = i === 0 ? vRaw : vSmooth * 0.68 + vRaw * 0.32;
+        const pSim = clamp(1 - 0.42 * (vSmooth - 0.5), 0.64, 1.30);
+        const s = sArr[i];
+        const tStart = taperStart > 0.5 && s < taperStart ? Math.pow(s / taperStart, 0.55) : 1;
+        const tEnd = taperEnd > 0.5 && totalS - s < taperEnd ? Math.pow((totalS - s) / taperEnd, 0.62) : 1;
+        const taper = Math.min(tStart, tEnd);
+        const taperFloor = closed ? 0.65 : 0.20;
+        const rad = Math.max(0.7, r0 * pSim * Math.max(taperFloor, taper));
+        if (i === 0) { startTang = tang; startRad = rad; }
+        if (i === m - 1) { endTang = tang; endRad = rad; }
+        leftPts.push({ x: pts[i].x + tang.nx * rad, y: pts[i].y + tang.ny * rad });
+        rightPts.push({ x: pts[i].x - tang.nx * rad, y: pts[i].y - tang.ny * rad });
+      }
+
+      const endCap = [];
+      const startCap = [];
+      if (!closed) {
+        const lastP = pts[m - 1];
+        const endAng = Math.atan2(endTang.ty, endTang.tx);
+        for (const off of [Math.PI * 0.25, 0, -Math.PI * 0.25]) {
+          endCap.push({ x: lastP.x + Math.cos(endAng + off) * endRad, y: lastP.y + Math.sin(endAng + off) * endRad });
+        }
+        const firstP = pts[0];
+        const startAng = Math.atan2(-startTang.ty, -startTang.tx);
+        for (const off of [Math.PI * 0.25, 0, -Math.PI * 0.25]) {
+          startCap.push({ x: firstP.x + Math.cos(startAng + off) * startRad, y: firstP.y + Math.sin(startAng + off) * startRad });
+        }
+      }
+
+      const outline = [...leftPts, ...endCap, ...rightPts.reverse(), ...startCap];
+      if (outline.length < 3) return null;
+      const len = outline.length;
+      const avg = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      const mStart = avg(outline[len - 1], outline[0]);
+      const parts = [\`M \${round1(mStart.x)} \${round1(mStart.y)}\`];
+      for (let i = 0; i < len; i++) {
+        const curr = outline[i];
+        const next = outline[(i + 1) % len];
+        const mid = avg(curr, next);
+        parts.push(\`Q \${round1(curr.x)} \${round1(curr.y)} \${round1(mid.x)} \${round1(mid.y)}\`);
+      }
+      parts.push("Z");
+      const centerlineD = catmullRomToSvgPath(rawPts, closed, 1);
+      return {
+        ribbonD: parts.join(" "),
+        centerlineD,
+        maskWidth: round1(r0 * 2.9 + 6),
+      };
     };
 
     const normalizePoints = (rawPts, normalizedFlag) => {
@@ -4422,7 +4796,268 @@ export function buildAnnotatePageExpr(spec = {}) {
       return { x: measured.cx, y: measured.cy };
     };
 
-    const computeAutoArrowPlan = (toMeasured, vp, placedCards = [], rawCurv = 0.26, hasExplicitCurvature = false) => {
+    const collectPageLandmarks = (vp) => {
+      const out = [];
+      try {
+        const nodes = document.querySelectorAll?.(
+          'h1, h2, h3, h4, [role="heading"], button, [role="button"], p, label, strong, b, code, li, a, hr, canvas, img, table, svg, div, span'
+        ) || [];
+        let scanned = 0;
+        for (const el of nodes) {
+          if (out.length >= 96 || ++scanned > 640) break;
+          if (!el || el.nodeType !== 1 || el.id === HOST_ID || el.id === "__ag_cua_cursor_host__") continue;
+          try {
+            if (el.closest?.('[data-ag-cua-ignore="true"]')) continue;
+          } catch {}
+          const tag = String(el.tagName || "").toUpperCase();
+          const role = String(el.getAttribute?.("role") || "").toLowerCase();
+          const r = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+          if (!r || !Number.isFinite(r.width) || !Number.isFinite(r.height)) continue;
+          if (r.bottom < 0 || r.top > vp.height || r.right < 0 || r.left > vp.width) continue;
+
+          if (tag === "HR") {
+            if (r.width < 80) continue;
+            out.push({
+              left: r.left,
+              top: r.top - 4,
+              right: r.left + r.width,
+              bottom: r.top + Math.max(4, r.height) + 4,
+              width: r.width,
+              height: Math.max(8, r.height + 8),
+              bandTop: r.top - 4,
+              bandBottom: r.top + Math.max(4, r.height) + 4,
+              weight: 1.2,
+              isRule: true,
+              isPanel: false,
+              isGraphic: false,
+            });
+            continue;
+          }
+
+          const st = window.getComputedStyle?.(el);
+          if (st && (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0)) continue;
+
+          const isMedia = /^(CANVAS|IMG|TABLE|SVG)$/.test(tag);
+          if (isMedia) {
+            if (r.width < 16 || r.height < 16 || r.width > vp.width * 0.85 || r.height > 420) continue;
+            const largeMedia = r.width >= 80 && r.height >= 72;
+            out.push({
+              left: r.left,
+              top: r.top,
+              right: r.left + r.width,
+              bottom: r.top + r.height,
+              width: r.width,
+              height: r.height,
+              bandTop: r.top,
+              bandBottom: r.top + r.height,
+              weight: 1.15,
+              isRule: false,
+              isPanel: largeMedia,
+              isGraphic: !largeMedia,
+            });
+            continue;
+          }
+
+          const isHeading = /^H[1-4]$/.test(tag) || role === "heading";
+          const isControl = tag === "BUTTON" || role === "button";
+          const isSemanticText = /^(P|LABEL|STRONG|B|CODE|LI|A)$/.test(tag);
+
+          if (!isHeading && !isControl && !isSemanticText) {
+            const hasDirectText =
+              r.height <= 92 &&
+              r.width >= 16 &&
+              r.width <= vp.width * 0.92 &&
+              Array.from(el.childNodes || []).some(
+                (n) => n && n.nodeType === 3 && String(n.textContent || "").trim().length >= 2
+              );
+            if (!hasDirectText) {
+              if (tag === "DIV") {
+                const bgStr = String(st?.backgroundColor || "").trim();
+                const hasBg = Boolean(bgStr && bgStr !== "transparent" && !/^rgba\\(\\s*0\\s*,\\s*0\\s*,\\s*0\\s*,\\s*0\\s*\\)$/i.test(bgStr));
+                if (r.width >= 80 && r.width <= vp.width * 0.65 && r.height >= 72 && r.height <= 360) {
+                  const hasBorder = st && parseFloat(st.borderTopWidth || "0") > 0 && st.borderTopStyle !== "none";
+                  const hasShadow = Boolean(st?.boxShadow && st.boxShadow !== "none");
+                  if (hasBorder || hasBg || hasShadow) {
+                    out.push({
+                      left: r.left,
+                      top: r.top,
+                      right: r.left + r.width,
+                      bottom: r.top + r.height,
+                      width: r.width,
+                      height: r.height,
+                      bandTop: r.top,
+                      bandBottom: r.top + r.height,
+                      weight: 0.75,
+                      isRule: false,
+                      isPanel: true,
+                      isGraphic: false,
+                    });
+                  }
+                } else if (hasBg && r.width >= 10 && r.width <= 120 && r.height >= 12 && r.height <= 160 && r.width * r.height >= 140) {
+                  // Small filled visual blocks (e.g. chart bars, icon tiles, badges) so arrows route cleanly clear of them
+                  out.push({
+                    left: r.left,
+                    top: r.top,
+                    right: r.left + r.width,
+                    bottom: r.top + r.height,
+                    width: r.width,
+                    height: r.height,
+                    bandTop: r.top,
+                    bandBottom: r.top + r.height,
+                    weight: 1.15,
+                    isRule: false,
+                    isPanel: false,
+                    isGraphic: true,
+                  });
+                }
+              }
+              continue;
+            }
+          }
+
+          if (r.width < 16 || r.height < 10 || r.width > vp.width * 0.92 || r.height > 140) continue;
+
+          let bandTop = r.top;
+          let bandBottom = r.top + r.height;
+          try {
+            const pEl = el.parentElement;
+            if (pEl && pEl.tagName !== "BODY" && pEl.tagName !== "HTML" && typeof pEl.getBoundingClientRect === "function") {
+              const pr = pEl.getBoundingClientRect();
+              if (pr && pr.height > r.height && pr.height <= 104 && pr.bottom - (r.top + r.height) <= 34) {
+                bandTop = pr.top;
+                bandBottom = pr.top + pr.height;
+              }
+            }
+          } catch {}
+
+          const isCompactLeafTitle = !isHeading && !isControl && !isSemanticText && r.height <= 28;
+          const weight = isHeading ? 2.4 : isControl ? 1.6 : isSemanticText ? 1.6 : isCompactLeafTitle ? 1.8 : 1.5;
+          const isTopBarPill = !isHeading && !isControl && r.top < 100 && r.height <= 40 && r.width <= 320;
+          const cand = {
+            left: r.left,
+            top: r.top,
+            right: r.left + r.width,
+            bottom: r.top + r.height,
+            width: r.width,
+            height: r.height,
+            bandTop,
+            bandBottom,
+            weight,
+            isRule: false,
+            isPanel: false,
+            isGraphic: false,
+            isTopBarPill,
+          };
+          const dupIdx = out.findIndex(
+            (e) =>
+              !e.isRule &&
+              !e.isPanel &&
+              !e.isGraphic &&
+              Math.abs(e.left - cand.left) < 4 &&
+              Math.abs(e.top - cand.top) < 4 &&
+              Math.abs(e.right - cand.right) < 4 &&
+              Math.abs(e.bottom - cand.bottom) < 4
+          );
+          if (dupIdx >= 0) {
+            if (cand.weight > out[dupIdx].weight) out[dupIdx] = cand;
+          } else {
+            out.push(cand);
+          }
+        }
+      } catch {}
+      return out;
+    };
+
+    const rectsOverlapArea = (a, b) => {
+      const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+      const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+      return ix * iy;
+    };
+
+    const padBox = (box, pad) => ({
+      left: box.left - pad,
+      top: box.top - pad,
+      right: box.right + pad,
+      bottom: box.bottom + pad,
+    });
+
+    const pointInPaddedBox = (pt, box, pad) =>
+      pt.x >= box.left - pad && pt.x <= box.right + pad && pt.y >= box.top - pad && pt.y <= box.bottom + pad;
+
+    const scoreArrowCurve = (
+      p1,
+      p2,
+      qCtrl,
+      vp,
+      placedCards,
+      landmarks,
+      fromRect,
+      toRect,
+      allTargetRects,
+    ) => {
+      let penalty = 0;
+      const isConnecting = Boolean(fromRect);
+      const fromArea = fromRect ? Math.max(1, fromRect.width * fromRect.height) : 1;
+      const toArea = toRect ? Math.max(1, toRect.width * toRect.height) : 1;
+      const steps = 16;
+      for (let s = 0; s < steps; s++) {
+        const t = s / steps;
+        const omt = 1 - t;
+        const pt = {
+          x: omt * omt * p1.x + 2 * omt * t * qCtrl.x + t * t * p2.x,
+          y: omt * omt * p1.y + 2 * omt * t * qCtrl.y + t * t * p2.y,
+        };
+        if (pt.x < 14 || pt.x > vp.width - 14 || pt.y < 14 || pt.y > vp.height - 72) {
+          penalty += 1600;
+        }
+        if (s > 0 && toRect && pointInPaddedBox(pt, toRect, 3)) penalty += 2200;
+        if (s > 0 && fromRect && pointInPaddedBox(pt, fromRect, 3)) penalty += 2200;
+        for (const cb of placedCards) {
+          if (pointInPaddedBox(pt, cb, 14)) penalty += 5000;
+        }
+        for (const ar of allTargetRects) {
+          if (toRect && rectsOverlapArea(ar, toRect) > Math.max(1, toRect.width * toRect.height) * 0.5) continue;
+          if (fromRect && rectsOverlapArea(ar, fromRect) > Math.max(1, fromRect.width * fromRect.height) * 0.5) continue;
+          if (pointInPaddedBox(pt, ar, 5)) penalty += 900;
+        }
+        for (const lm of landmarks) {
+          const lmArea = Math.max(1, lm.width * lm.height);
+          if (toRect && rectsOverlapArea(lm, toRect) > Math.min(lmArea, toArea) * 0.45) continue;
+          if (fromRect && rectsOverlapArea(lm, fromRect) > Math.min(lmArea, fromArea) * 0.45) continue;
+          if (lm.isPanel) {
+            if (isConnecting) {
+              if (s === 0 && pointInPaddedBox(pt, lm, 8)) penalty += 6000;
+              else if (s > 0 && pointInPaddedBox(pt, lm, 3)) penalty += 1200;
+            } else if (pointInPaddedBox(pt, lm, 2)) {
+              penalty += 25;
+            }
+            continue;
+          }
+          if (lm.isGraphic) {
+            if (pointInPaddedBox(pt, lm, 5)) penalty += 1800;
+            continue;
+          }
+          if (lm.isRule) {
+            if (pointInPaddedBox(pt, lm, 2)) penalty += 180;
+            continue;
+          }
+          if (pointInPaddedBox(pt, lm, 5)) {
+            penalty += 2600 * (lm.weight || 1);
+          }
+        }
+      }
+      return penalty;
+    };
+
+    const computeAutoArrowPlan = (
+      toMeasured,
+      vp,
+      placedCards = [],
+      landmarks = [],
+      allTargetRects = [],
+      rawCurv = 0.26,
+      hasExplicitCurvature = false,
+    ) => {
       const r = toMeasured.rect;
       const gap = 11;
       const marginX = 32;
@@ -4430,23 +5065,30 @@ export function buildAnnotatePageExpr(spec = {}) {
       const marginBottom = 86;
       const toCenter = { x: toMeasured.cx, y: toMeasured.cy };
       const vpCenter = { x: vp.width * 0.5, y: vp.height * 0.46 };
+      const isTall = r.height >= 96;
+      const upperY = r.top + Math.min(58, r.height * 0.36);
+      const lowerY = r.bottom - Math.min(48, r.height * 0.30);
 
       const candidates = [
-        { from: { x: r.left - 122, y: toCenter.y - 16 }, to: { x: r.left - gap, y: toCenter.y }, bias: 0 },
-        { from: { x: r.left - 108, y: r.top - 58 }, to: { x: r.left - gap, y: toCenter.y - 2 }, bias: 4 },
-        { from: { x: r.right + 122, y: toCenter.y - 16 }, to: { x: r.right + gap, y: toCenter.y }, bias: 0 },
-        { from: { x: r.right + 108, y: r.top - 58 }, to: { x: r.right + gap, y: toCenter.y - 2 }, bias: 4 },
-        { from: { x: toCenter.x - 68, y: r.top - 96 }, to: { x: toCenter.x, y: r.top - gap }, bias: 8 },
-        { from: { x: toCenter.x + 68, y: r.top - 96 }, to: { x: toCenter.x, y: r.top - gap }, bias: 8 },
-        { from: { x: r.left - 110, y: r.bottom + 54 }, to: { x: r.left - gap, y: toCenter.y + 4 }, bias: 10 },
-        { from: { x: r.right + 110, y: r.bottom + 54 }, to: { x: r.right + gap, y: toCenter.y + 4 }, bias: 10 },
-        { from: { x: toCenter.x - 62, y: r.bottom + 98 }, to: { x: toCenter.x, y: r.bottom + gap }, bias: 14 },
+        { from: { x: r.left - 96, y: toCenter.y - 12 }, to: { x: r.left - gap, y: toCenter.y }, bias: 0 },
+        { from: { x: r.right + 96, y: toCenter.y - 12 }, to: { x: r.right + gap, y: toCenter.y }, bias: 0 },
+        ...(isTall ? [
+          { from: { x: r.right + 94, y: upperY - 4 }, to: { x: r.right + gap, y: upperY + 4 }, bias: 2 },
+          { from: { x: r.left - 94, y: upperY - 4 }, to: { x: r.left - gap, y: upperY + 4 }, bias: 2 },
+          { from: { x: r.right + 92, y: lowerY + 4 }, to: { x: r.right + gap, y: lowerY - 4 }, bias: 6 },
+          { from: { x: r.left - 92, y: lowerY + 4 }, to: { x: r.left - gap, y: lowerY - 4 }, bias: 6 },
+        ] : []),
+        { from: { x: r.left - 86, y: r.top - 36 }, to: { x: r.left - gap, y: toCenter.y - 2 }, bias: 5 },
+        { from: { x: r.right + 86, y: r.top - 36 }, to: { x: r.right + gap, y: toCenter.y - 2 }, bias: 5 },
+        { from: { x: toCenter.x - 48, y: r.top - 78 }, to: { x: toCenter.x, y: r.top - gap }, bias: 8 },
+        { from: { x: toCenter.x + 48, y: r.top - 78 }, to: { x: toCenter.x, y: r.top - gap }, bias: 8 },
+        { from: { x: r.left - 86, y: r.bottom + 24 }, to: { x: r.left - gap, y: toCenter.y + 4 }, bias: 12 },
+        { from: { x: r.right + 86, y: r.bottom + 24 }, to: { x: r.right + gap, y: toCenter.y + 4 }, bias: 12 },
+        { from: { x: toCenter.x - 46, y: r.bottom + 78 }, to: { x: toCenter.x, y: r.bottom + gap }, bias: 14 },
       ];
 
-      const pointInPaddedBox = (pt, box, pad) =>
-        pt.x >= box.left - pad && pt.x <= box.right + pad && pt.y >= box.top - pad && pt.y <= box.bottom + pad;
-
-      const curv = clamp(Number.isFinite(rawCurv) ? rawCurv : 0.26, -1, 1);
+      const baseCurv = clamp(Number.isFinite(rawCurv) ? rawCurv : 0.26, -1, 1);
+      const autoCurv = hasExplicitCurvature ? baseCurv : Math.min(0.18, Math.abs(baseCurv));
       let best = null;
       let bestPenalty = Infinity;
 
@@ -4459,109 +5101,473 @@ export function buildAnnotatePageExpr(spec = {}) {
           ? toCenter
           : (toMeasured.side && toMeasured.side !== "auto" ? pickEdgePoint(toMeasured, p1, gap) : c.to);
 
-        let penalty = c.bias;
-        // Penalize candidates whose ideal origin clipped offscreen or ended up too short
-        penalty += (Math.abs(c.from.x - p1.x) + Math.abs(c.from.y - p1.y)) * 18;
+        const basePen = c.bias + (Math.abs(c.from.x - p1.x) + Math.abs(c.from.y - p1.y)) * 18;
         const dx = p2.x - p1.x;
         const dy = p2.y - p1.y;
         const dist = Math.hypot(dx, dy) || 1;
-        if (dist < 64) penalty += (64 - dist) * 40;
+        const shortPen = dist < 64 ? (64 - dist) * 40 : 0;
+        const distPen = Math.hypot(p1.x - vpCenter.x, p1.y - vpCenter.y) * 0.04;
+        const nx0 = -dy / dist;
+        const ny0 = dx / dist;
+        const signs = hasExplicitCurvature ? [1] : [1, -1];
 
-        let nx = -dy / dist;
-        let ny = dx / dist;
-        if (!hasExplicitCurvature && ny > 0.25) {
-          nx = -nx;
-          ny = -ny;
+        for (const sign of signs) {
+          const curv = hasExplicitCurvature ? autoCurv : Math.abs(autoCurv);
+          const nx = nx0 * sign;
+          const ny = ny0 * sign;
+          const qCtrl = { x: (p1.x + p2.x) / 2 + nx * dist * curv, y: (p1.y + p2.y) / 2 + ny * dist * curv };
+          let penalty = basePen + shortPen + distPen + (!hasExplicitCurvature && ny > 0.25 ? 28 : 0);
+          penalty += scoreArrowCurve(p1, p2, qCtrl, vp, placedCards, landmarks, null, r, allTargetRects);
+          if (penalty < bestPenalty) {
+            bestPenalty = penalty;
+            best = { from: p1, to: p2, nx, ny, curv, qCtrl };
+          }
         }
-        const cx = (p1.x + p2.x) / 2 + nx * dist * curv;
-        const cy = (p1.y + p2.y) / 2 + ny * dist * curv;
+      }
 
-        // Sample quadratic Bezier curve to avoid every placed editorial card and the target rect interior
-        for (let s = 0; s <= 8; s++) {
-          const t = s / 8;
-          const omt = 1 - t;
-          const pt = {
-            x: omt * omt * p1.x + 2 * omt * t * cx + t * t * p2.x,
-            y: omt * omt * p1.y + 2 * omt * t * cy + t * t * p2.y,
-          };
-          if (pt.x < 16 || pt.x > vp.width - 16 || pt.y < 16 || pt.y > vp.height - 74) {
-            penalty += 1200;
+      if (best) return best;
+      const fbFrom = { x: clamp(r.left - 96, marginX, vp.width - marginX), y: clamp(toCenter.y - 16, marginTop, vp.height - marginBottom) };
+      const fbTo = pickEdgePoint(toMeasured, vpCenter, gap);
+      const fdx = fbTo.x - fbFrom.x;
+      const fdy = fbTo.y - fbFrom.y;
+      const fdist = Math.hypot(fdx, fdy) || 1;
+      const fnx = -fdy / fdist;
+      const fny = fdx / fdist;
+      return {
+        from: fbFrom,
+        to: fbTo,
+        nx: fnx,
+        ny: fny,
+        curv: autoCurv,
+        qCtrl: { x: (fbFrom.x + fbTo.x) / 2 + fnx * fdist * autoCurv, y: (fbFrom.y + fbTo.y) / 2 + fny * fdist * autoCurv },
+      };
+    };
+
+    const chooseArrowGeometry = (
+      fromM,
+      toM,
+      vp,
+      placedCards,
+      landmarks,
+      allTargetRects,
+      rawCurv,
+      hasExplicitCurvature,
+    ) => {
+      const baseCurv = clamp(Number.isFinite(rawCurv) ? rawCurv : 0.26, -1, 1);
+      if (!fromM) {
+        return computeAutoArrowPlan(toM, vp, placedCards, landmarks, allTargetRects, baseCurv, hasExplicitCurvature);
+      }
+      const fr = fromM.rect;
+      const tr = toM.rect;
+      const gapFrom = 6;
+      const gapTo = 14;
+      const fromSide = fromM.side || "auto";
+      const toSide = toM.side || "auto";
+
+      const buildEdgeCands = (m, otherCenter, side, gap, allowSlide) => {
+        if (m.kind === "point" || side === "center") return [{ x: m.cx, y: m.cy, bias: 0 }];
+        const r = m.rect;
+        const list = [];
+        const addSide = (s, baseBias) => {
+          if (s === "top") {
+            list.push({ x: m.cx, y: r.top - gap, bias: baseBias });
+            if (allowSlide && r.width > 120) {
+              list.push({ x: r.right - 24, y: r.top - Math.min(4, gap), bias: baseBias + 1 });
+              list.push({ x: r.right - 14, y: r.top - Math.min(5, gap), bias: baseBias + 2 });
+              list.push({ x: r.left + r.width * 0.80, y: r.top - gap, bias: baseBias + 4 });
+              list.push({ x: r.left + r.width * 0.22, y: r.top - gap, bias: baseBias + 6 });
+            }
+          } else if (s === "bottom") {
+            list.push({ x: m.cx, y: r.bottom + gap, bias: baseBias });
+            if (allowSlide && r.width > 120) {
+              list.push({ x: r.right - 24, y: r.bottom + Math.min(4, gap), bias: baseBias + 1 });
+              list.push({ x: r.right - 14, y: r.bottom + Math.min(5, gap), bias: baseBias + 2 });
+              list.push({ x: r.left + r.width * 0.22, y: r.bottom + gap, bias: baseBias + 6 });
+            }
+          } else if (s === "right") {
+            list.push({ x: r.right + gap, y: m.cy, bias: baseBias });
+            if (allowSlide && r.height > 70) {
+              list.push({ x: r.right + gap, y: r.top + Math.min(34, r.height * 0.24), bias: baseBias + 3 });
+              list.push({ x: r.right + gap, y: r.bottom - Math.min(34, r.height * 0.24), bias: baseBias + 6 });
+            }
+          } else if (s === "left") {
+            list.push({ x: r.left - gap, y: m.cy, bias: baseBias });
+            if (allowSlide && r.height > 70) {
+              list.push({ x: r.left - gap, y: r.top + Math.min(34, r.height * 0.24), bias: baseBias + 3 });
+              list.push({ x: r.left - gap, y: r.bottom - Math.min(34, r.height * 0.24), bias: baseBias + 6 });
+            }
           }
-          if (s > 0 && s < 8 && pointInPaddedBox(pt, r, 4)) {
-            penalty += 1800;
+        };
+        if (side && side !== "auto") {
+          addSide(side, 0);
+          if (allowSlide && r.width > 160 && (side === "top" || side === "bottom")) {
+            addSide(otherCenter.x >= m.cx ? "right" : "left", 22);
+          } else if (allowSlide && r.width > 160 && (side === "right" || side === "left")) {
+            addSide(otherCenter.y <= m.cy ? "top" : "bottom", 22);
           }
-          for (const cardBox of placedCards) {
-            if (pointInPaddedBox(pt, cardBox, 16)) {
-              penalty += 5000;
+        } else {
+          const dx = otherCenter.x - m.cx;
+          const dy = otherCenter.y - m.cy;
+          const prefH = dx >= 0 ? "right" : "left";
+          const prefV = dy >= 0 ? "bottom" : "top";
+          addSide(prefV, 0);
+          addSide(prefH, 2);
+        }
+        return list;
+      };
+
+      const fromCands = buildEdgeCands(fromM, { x: toM.cx, y: toM.cy }, fromSide, gapFrom, true);
+      const toCands = buildEdgeCands(toM, { x: fromM.cx, y: fromM.cy }, toSide, gapTo, false);
+      if (toSide === "auto" && toM.kind !== "point" && tr.width > 90) {
+        toCands.push({ x: tr.left + tr.width * 0.28, y: tr.bottom + gapTo, bias: 6 });
+      }
+
+      const curvOptions = hasExplicitCurvature
+        ? [
+            { mag: baseCurv, bias: 0 },
+            { mag: baseCurv * 0.45, bias: 28 },
+            { mag: -baseCurv * 0.65, bias: 48 },
+            { mag: -baseCurv, bias: 64 },
+          ]
+        : [
+            { mag: Math.abs(baseCurv), bias: 0 },
+            { mag: -Math.abs(baseCurv), bias: 2 },
+            { mag: Math.abs(baseCurv) * 0.68, bias: 10 },
+            { mag: -Math.abs(baseCurv) * 0.68, bias: 12 },
+          ];
+      let best = null;
+      let bestPenalty = Infinity;
+
+      for (const p1 of fromCands) {
+        for (const p2 of toCands) {
+          const dx = p2.x - p1.x;
+          const dy = p2.y - p1.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 28) continue;
+          const nx0 = -dy / dist;
+          const ny0 = dx / dist;
+          for (const opt of curvOptions) {
+            const sign = opt.mag >= 0 ? 1 : -1;
+            const absMag = Math.abs(opt.mag);
+            const nx = nx0 * sign;
+            const ny = ny0 * sign;
+            const qCtrl = {
+              x: (p1.x + p2.x) / 2 + nx * dist * absMag,
+              y: (p1.y + p2.y) / 2 + ny * dist * absMag,
+            };
+            let pen = (p1.bias || 0) + (p2.bias || 0) + (opt.bias || 0) + dist * 0.08;
+            pen += scoreArrowCurve(p1, p2, qCtrl, vp, placedCards, landmarks, fr, tr, allTargetRects);
+            if (pen < bestPenalty) {
+              bestPenalty = pen;
+              best = { from: p1, to: p2, nx, ny, curv: absMag, qCtrl };
+            }
+          }
+        }
+      }
+
+      if (best) return best;
+      const p2 = pickEdgePoint(toM, { x: fromM.cx, y: fromM.cy }, gapTo);
+      const p1 = pickEdgePoint(fromM, p2, gapFrom);
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const nx = -dy / dist;
+      const ny = dx / dist;
+      return {
+        from: p1,
+        to: p2,
+        nx,
+        ny,
+        curv: baseCurv,
+        qCtrl: { x: (p1.x + p2.x) / 2 + nx * dist * baseCurv, y: (p1.y + p2.y) / 2 + ny * dist * baseCurv },
+      };
+    };
+
+    const measureCardSize = (cardEl, fallbackW = 228, fallbackH = 58) => {
+      const measuredRect = typeof cardEl.getBoundingClientRect === "function" ? cardEl.getBoundingClientRect() : null;
+      const cw = measuredRect && measuredRect.width >= 30 ? measuredRect.width : fallbackW;
+      const ch = measuredRect && measuredRect.height >= 16 ? measuredRect.height : fallbackH;
+      return { cw, ch };
+    };
+
+    const placeEditorialCard = (
+      targetRect,
+      cardEl,
+      placedCards,
+      vp,
+      preferSide = "auto",
+      landmarks = [],
+      avoidRects = [],
+      fallbackW = 228,
+      fallbackH = 58,
+      gap = 14,
+    ) => {
+      const { cw, ch } = measureCardSize(cardEl, fallbackW, fallbackH);
+      const margin = 14;
+      const bottomEdgeReserve = 20;
+      const cx = (targetRect.left + targetRect.right) / 2;
+      const cy = (targetRect.top + targetRect.bottom) / 2;
+      const maxLeft = Math.max(margin, vp.width - cw - margin);
+      const maxTop = Math.max(margin, vp.height - ch - bottomEdgeReserve);
+      const whisperBox = {
+        left: vp.width / 2 - 140,
+        top: vp.height - 56,
+        right: vp.width / 2 + 140,
+        bottom: vp.height,
+      };
+
+      const cands = [
+        { side: "bottom", left: clamp(cx - cw / 2, margin, maxLeft), top: targetRect.bottom + gap, bias: 0 },
+        { side: "top", left: clamp(cx - cw / 2, margin, maxLeft), top: targetRect.top - ch - gap, bias: 3 },
+        { side: "right", left: targetRect.right + gap, top: clamp(cy - ch / 2, margin, maxTop), bias: 5 },
+        { side: "left", left: targetRect.left - cw - gap, top: clamp(cy - ch / 2, margin, maxTop), bias: 7 },
+        { side: "bottom", left: clamp(targetRect.left, margin, maxLeft), top: targetRect.bottom + gap, bias: 9 },
+        { side: "bottom", left: clamp(targetRect.right - cw, margin, maxLeft), top: targetRect.bottom + gap, bias: 11 },
+        { side: "top", left: clamp(targetRect.left, margin, maxLeft), top: targetRect.top - ch - gap, bias: 12 },
+        { side: "top", left: clamp(targetRect.right - cw, margin, maxLeft), top: targetRect.top - ch - gap, bias: 13 },
+      ];
+
+      // Thin-banner clearance candidates: step cleanly below an obstructing thin banner (e.g. standby strip)
+      const bottomProbe = {
+        left: clamp(targetRect.left, margin, maxLeft),
+        top: targetRect.bottom + gap,
+        right: Math.min(vp.width - margin, targetRect.right),
+        bottom: targetRect.bottom + gap + ch,
+      };
+      let obstructBottom = 0;
+      for (const lm of landmarks) {
+        if (lm.isRule || lm.isPanel || lm.isGraphic) continue;
+        const lmArea = Math.max(1, lm.width * lm.height);
+        if (rectsOverlapArea(lm, targetRect) > lmArea * 0.45) continue;
+        const bandH = (lm.bandBottom ?? lm.bottom) - (lm.bandTop ?? lm.top);
+        if (bandH <= 112 && rectsOverlapArea(bottomProbe, lm) > 0) {
+          obstructBottom = Math.max(obstructBottom, lm.bandBottom ?? lm.bottom);
+        }
+      }
+      if (obstructBottom > targetRect.bottom + gap && obstructBottom + 14 + ch <= vp.height - bottomEdgeReserve) {
+        const clearTop = obstructBottom + 14;
+        const extraDist = Math.max(0, clearTop - targetRect.bottom);
+        const distBias = extraDist * 0.2;
+        cands.push({ side: "bottom", left: clamp(targetRect.left, margin, maxLeft), top: clearTop, bias: 10 + distBias });
+        cands.push({ side: "bottom", left: clamp(cx - cw / 2, margin, maxLeft), top: clearTop, bias: 12 + distBias });
+        cands.push({ side: "bottom", left: clamp(targetRect.right - cw, margin, maxLeft), top: clearTop, bias: 14 + distBias });
+      }
+
+      const targetArea = Math.max(1, targetRect.width * targetRect.height);
+      const targetProtect = padBox(targetRect, 6);
+
+      let bestBox = null;
+      let bestPenalty = Infinity;
+      for (const c of cands) {
+        const rawOutPenalty =
+          (c.left < margin ? (margin - c.left) * 24 : 0) +
+          (c.left + cw > vp.width - margin ? (c.left + cw - (vp.width - margin)) * 24 : 0) +
+          (c.top < margin ? (margin - c.top) * 24 : 0) +
+          (c.top + ch > vp.height - bottomEdgeReserve ? (c.top + ch - (vp.height - bottomEdgeReserve)) * 28 : 0);
+
+        // Score the ACTUAL post-clamp final box so viewport clamping can NEVER slide a card onto its target!
+        const finalLeft = clamp(c.left, margin, maxLeft);
+        const finalTop = clamp(c.top, margin, maxTop);
+        const box = {
+          left: finalLeft,
+          top: finalTop,
+          right: finalLeft + cw,
+          bottom: finalTop + ch,
+          cx: finalLeft + cw / 2,
+          cy: finalTop + ch / 2,
+        };
+
+        let penalty = c.bias + rawOutPenalty;
+        if (preferSide === c.side) penalty -= 18;
+
+        // Post-clamp HARD VETO against overlapping targetRect (protecting brackets/circles)
+        const targetOv = rectsOverlapArea(box, targetProtect);
+        if (targetOv > 0) penalty += 1000000 + targetOv * 10;
+
+        // Post-clamp HARD VETO against overlapping whisper bar
+        const whisperOv = rectsOverlapArea(box, whisperBox);
+        if (whisperOv > 0) penalty += 500000 + whisperOv * 10;
+
+        // Post-clamp HARD VETO against overlapping other active annotation targets
+        for (const ar of avoidRects) {
+          const arArea = Math.max(1, ar.width * ar.height);
+          if (rectsOverlapArea(ar, targetRect) > Math.min(arArea, targetArea) * 0.45) continue;
+          const arOv = rectsOverlapArea(box, padBox(ar, 10));
+          if (arOv > 0) penalty += 1000000 + arOv * 10;
+        }
+
+        for (const p of placedCards) {
+          const pOv = rectsOverlapArea(box, padBox(p, 8));
+          if (pOv > 0) penalty += 50000 + pOv * 8;
+        }
+
+        for (const lm of landmarks) {
+          if (lm.isRule) continue; // Keep <hr> penalty only on arrow micro-captions
+          const lmArea = Math.max(1, lm.width * lm.height);
+          const minArea = Math.max(1, Math.min(lmArea, targetArea));
+          if (rectsOverlapArea(lm, targetRect) > minArea * 0.45) continue;
+          const ov = rectsOverlapArea(box, padBox(lm, 3));
+          if (ov > 0) {
+            if (lm.isTopBarPill) {
+              penalty += 40;
+            } else {
+              penalty += ov * 1.1 * (lm.weight || 1);
             }
           }
         }
 
-        // Gentle preference for approaching from the open interior side of the viewport
-        const distToCenter = Math.hypot(p1.x - vpCenter.x, p1.y - vpCenter.y);
-        penalty += distToCenter * 0.04;
-
         if (penalty < bestPenalty) {
           bestPenalty = penalty;
-          best = { from: p1, to: p2 };
+          bestBox = box;
         }
       }
 
-      return best || {
-        from: { x: clamp(r.left - 110, marginX, vp.width - marginX), y: clamp(toCenter.y - 20, marginTop, vp.height - marginBottom) },
-        to: pickEdgePoint(toMeasured, vpCenter, gap),
+      const finalBox = bestBox || {
+        left: margin,
+        top: margin,
+        right: margin + cw,
+        bottom: margin + ch,
+        cx: margin + cw / 2,
+        cy: margin + ch / 2,
       };
+      cardEl.style.left = \`\${round1(finalBox.left)}px\`;
+      cardEl.style.top = \`\${round1(finalBox.top)}px\`;
+      placedCards.push(finalBox);
+      return finalBox;
     };
 
-    const rectsOverlapArea = (a, b) => {
-      const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
-      const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
-      return ix * iy;
-    };
+    const placeArrowMicroCaption = (
+      p1,
+      c1,
+      c2,
+      shaftEnd,
+      cardEl,
+      placedCards,
+      vp,
+      landmarks = [],
+      avoidRects = [],
+    ) => {
+      const { cw, ch } = measureCardSize(cardEl, 132, 28);
+      const margin = 12;
+      const bottomReserve = 72;
+      const maxLeft = Math.max(margin, vp.width - cw - margin);
+      const maxTop = Math.max(margin, vp.height - ch - bottomReserve);
+      const whisperBox = {
+        left: vp.width / 2 - 140,
+        top: vp.height - 56,
+        right: vp.width / 2 + 140,
+        bottom: vp.height,
+      };
 
-    const placeEditorialCard = (targetRect, cardEl, placedCards, vp, preferSide = "auto") => {
-      const measuredRect = typeof cardEl.getBoundingClientRect === "function" ? cardEl.getBoundingClientRect() : null;
-      const cw = measuredRect && measuredRect.width >= 30 ? measuredRect.width : 244;
-      const ch = measuredRect && measuredRect.height >= 20 ? measuredRect.height : 64;
-      const gap = 14;
-      const margin = 14;
-      const bottomReserve = 74;
-      const cx = (targetRect.left + targetRect.right) / 2;
-      const cy = (targetRect.top + targetRect.bottom) / 2;
+      const curvePts = [];
+      for (let i = 0; i <= 18; i++) {
+        curvePts.push(evalCubic(p1, c1, c2, shaftEnd, i / 18));
+      }
+      const chordMid = { x: (p1.x + shaftEnd.x) / 2, y: (p1.y + shaftEnd.y) / 2 };
+      const apex = evalCubic(p1, c1, c2, shaftEnd, 0.5);
+      const tangRaw = evalCubicTangent(p1, c1, c2, shaftEnd, 0.5);
+      const tLen = Math.hypot(tangRaw.x, tangRaw.y) || 1;
+      const tx = tangRaw.x / tLen;
+      const ty = tangRaw.y / tLen;
+      let onx = apex.x - chordMid.x;
+      let ony = apex.y - chordMid.y;
+      const oLen = Math.hypot(onx, ony);
+      if (oLen > 2) {
+        onx /= oLen;
+        ony /= oLen;
+      } else {
+        onx = -ty;
+        ony = tx;
+        if (ony > 0) { onx = -onx; ony = -ony; }
+      }
 
-      const cands = [
-        { side: "bottom", left: clamp(cx - cw / 2, margin, Math.max(margin, vp.width - cw - margin)), top: targetRect.bottom + gap },
-        { side: "top", left: clamp(cx - cw / 2, margin, Math.max(margin, vp.width - cw - margin)), top: targetRect.top - ch - gap },
-        { side: "right", left: targetRect.right + gap, top: clamp(cy - ch / 2, margin, Math.max(margin, vp.height - ch - bottomReserve)) },
-        { side: "left", left: targetRect.left - cw - gap, top: clamp(cy - ch / 2, margin, Math.max(margin, vp.height - ch - bottomReserve)) },
-      ];
-
-      let best = cands[0];
-      let bestPenalty = Infinity;
-      for (let i = 0; i < cands.length; i++) {
-        const c = cands[i];
-        const box = { left: c.left, top: c.top, right: c.left + cw, bottom: c.top + ch };
-        let penalty = i * 4;
-        if (preferSide === c.side) penalty -= 15;
-        if (box.left < margin) penalty += (margin - box.left) * 20;
-        if (box.right > vp.width - margin) penalty += (box.right - (vp.width - margin)) * 20;
-        if (box.top < margin) penalty += (margin - box.top) * 20;
-        if (box.bottom > vp.height - bottomReserve) penalty += (box.bottom - (vp.height - bottomReserve)) * 25;
-        penalty += rectsOverlapArea(box, targetRect) * 0.4;
-        for (const p of placedCards) {
-          penalty += rectsOverlapArea(box, p) * 0.6;
-        }
-        if (penalty < bestPenalty) {
-          bestPenalty = penalty;
-          best = c;
+      const cands = [];
+      const addCand = (tCurve, sign, normDist, tangShift, bias) => {
+        const pt = evalCubic(p1, c1, c2, shaftEnd, tCurve);
+        const cx = pt.x + onx * sign * (normDist + ch * 0.54) + tx * tangShift;
+        const cy = pt.y + ony * sign * (normDist + ch * 0.54) + ty * tangShift;
+        cands.push({ left: cx - cw / 2, top: cy - ch / 2, bias });
+      };
+      const tSamples = [0.5, 0.42, 0.58, 0.34, 0.66, 0.74];
+      const normDists = [14, 22, 32, 42];
+      const tangShifts = [0, -24, 24, -44, 44];
+      for (const tc of tSamples) {
+        for (const sign of [1, -1]) {
+          for (const nd of normDists) {
+            for (const ts of tangShifts) {
+              const bias =
+                Math.abs(tc - 0.5) * 28 +
+                (nd - 14) * 0.65 +
+                Math.abs(ts) * 0.28 +
+                (sign < 0 ? 3 : 0);
+              addCand(tc, sign, nd, ts, bias);
+            }
+          }
         }
       }
 
-      const finalLeft = clamp(best.left, margin, Math.max(margin, vp.width - cw - margin));
-      const finalTop = clamp(best.top, margin, Math.max(margin, vp.height - ch - bottomReserve));
-      cardEl.style.left = \`\${round1(finalLeft)}px\`;
-      cardEl.style.top = \`\${round1(finalTop)}px\`;
-      const finalBox = { left: finalLeft, top: finalTop, right: finalLeft + cw, bottom: finalTop + ch };
+      let bestBox = null;
+      let bestPenalty = Infinity;
+      for (const c of cands) {
+        const finalLeft = clamp(c.left, margin, maxLeft);
+        const finalTop = clamp(c.top, margin, maxTop);
+        const box = {
+          left: finalLeft,
+          top: finalTop,
+          right: finalLeft + cw,
+          bottom: finalTop + ch,
+          cx: finalLeft + cw / 2,
+          cy: finalTop + ch / 2,
+        };
+        let penalty = c.bias;
+        if (c.left < margin) penalty += (margin - c.left) * 26;
+        if (c.left + cw > vp.width - margin) penalty += (c.left + cw - (vp.width - margin)) * 26;
+        if (c.top < margin) penalty += (margin - c.top) * 26;
+        if (c.top + ch > vp.height - bottomReserve) penalty += (c.top + ch - (vp.height - bottomReserve)) * 30;
+        let curveHits = 0;
+        for (const pt of curvePts) {
+          if (pointInPaddedBox(pt, box, 9)) {
+            curveHits++;
+            penalty += 4000;
+          }
+        }
+        if (curveHits > 0) penalty += 20000;
+        const wOv = rectsOverlapArea(box, whisperBox);
+        if (wOv > 0) penalty += 50000 + wOv * 10;
+        for (const p of placedCards) {
+          const pOv = rectsOverlapArea(box, padBox(p, 8));
+          if (pOv > 0) penalty += 25000 + pOv * 6;
+        }
+        for (const ar of avoidRects) {
+          const arOv = rectsOverlapArea(box, padBox(ar, 8));
+          if (arOv > 0) penalty += 25000 + arOv * 6;
+        }
+        for (const lm of landmarks) {
+          const pad = lm.isPanel ? 8 : lm.isRule ? 4 : 6;
+          const ov = rectsOverlapArea(box, padBox(lm, pad));
+          if (ov > 0) {
+            if (lm.isRule) penalty += 1800 + ov * 2;
+            else if (lm.isPanel) penalty += 1200 + ov * 1.6;
+            else if (lm.isGraphic) penalty += 1400 + ov * 1.8;
+            else penalty += 3200 + ov * 2.4 * (lm.weight || 1);
+          }
+        }
+        if (penalty < bestPenalty) {
+          bestPenalty = penalty;
+          bestBox = box;
+        }
+      }
+
+      const finalBox = bestBox || {
+        left: margin,
+        top: margin,
+        right: margin + cw,
+        bottom: margin + ch,
+        cx: margin + cw / 2,
+        cy: margin + ch / 2,
+      };
+      cardEl.style.left = \`\${round1(finalBox.left)}px\`;
+      cardEl.style.top = \`\${round1(finalBox.top)}px\`;
       placedCards.push(finalBox);
       return finalBox;
     };
@@ -4588,7 +5594,7 @@ export function buildAnnotatePageExpr(spec = {}) {
       host.setAttribute("aria-hidden", "true");
       host.setAttribute("data-ag-world-token", worldToken);
       host.style.cssText =
-        "position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none !important;z-index:2147483646;overflow:hidden;contain:layout style paint;margin:0;padding:0;border:0;background:transparent;";
+        "position:static;width:0;height:0;overflow:visible;pointer-events:none !important;user-select:none !important;margin:0;padding:0;border:0;background:transparent;";
 
       const shadow = host.attachShadow({ mode: "open" });
 
@@ -4598,6 +5604,7 @@ export function buildAnnotatePageExpr(spec = {}) {
           pointer-events: none !important;
           user-select: none !important;
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+          -webkit-font-smoothing: antialiased;
         }
         * {
           box-sizing: border-box;
@@ -4605,29 +5612,65 @@ export function buildAnnotatePageExpr(spec = {}) {
           user-select: none !important;
         }
         .ag-ann-root {
+          position: static;
+          width: 0;
+          height: 0;
+          overflow: visible;
+          pointer-events: none !important;
+          --ann-card-bg: rgba(252, 250, 245, 0.95);
+          --ann-card-fg: #1B1917;
+          --ann-card-muted: #5E5951;
+          --ann-card-shadow: 0 1px 2px rgba(28, 25, 21, 0.08), 0 8px 24px -4px rgba(28, 25, 21, 0.14), 0 2px 6px -1px rgba(28, 25, 21, 0.06);
+          --ann-card-blur: blur(14px) saturate(120%);
+          --ann-whisper-bg: rgba(252, 250, 245, 0.94);
+          --ann-whisper-fg: #1B1917;
+          --ann-whisper-muted: #6E6960;
+          --ann-whisper-sep: rgba(28, 25, 21, 0.12);
+          --ann-whisper-hover: rgba(28, 25, 21, 0.07);
+        }
+        .ag-ann-root[data-theme="dark"] {
+          --ann-card-bg: rgba(31, 34, 42, 0.94);
+          --ann-card-fg: #F2EFE9;
+          --ann-card-muted: #A5A199;
+          --ann-card-shadow: 0 4px 14px rgba(0, 0, 0, 0.48), 0 16px 36px -6px rgba(0, 0, 0, 0.68);
+          --ann-card-blur: blur(14px) saturate(135%);
+          --ann-whisper-bg: rgba(31, 34, 42, 0.94);
+          --ann-whisper-fg: #F2EFE9;
+          --ann-whisper-muted: #9A968E;
+          --ann-whisper-sep: rgba(255, 255, 255, 0.14);
+          --ann-whisper-hover: rgba(255, 255, 255, 0.09);
+        }
+        .ag-ann-hl-svg {
           position: fixed;
           inset: 0;
-          width: 100%;
-          height: 100%;
+          width: 100vw;
+          height: 100vh;
+          overflow: visible;
           pointer-events: none !important;
-          overflow: hidden;
+          z-index: 2147483645;
+          mix-blend-mode: multiply;
+        }
+        .ag-ann-root[data-theme="dark"] .ag-ann-hl-svg {
+          mix-blend-mode: screen;
         }
         .ag-ann-svg {
           position: fixed;
           inset: 0;
-          width: 100%;
-          height: 100%;
+          width: 100vw;
+          height: 100vh;
           overflow: visible;
           pointer-events: none !important;
+          z-index: 2147483646;
         }
         .ag-ann-cards {
           position: fixed;
           inset: 0;
-          width: 100%;
-          height: 100%;
+          width: 100vw;
+          height: 100vh;
           pointer-events: none !important;
+          z-index: 2147483646;
         }
-        @keyframes agAnnBloomPulse {
+        @keyframes agAnnWashBreathe {
           0%, 100% { opacity: 0.78; }
           50% { opacity: 1; }
         }
@@ -4635,113 +5678,149 @@ export function buildAnnotatePageExpr(spec = {}) {
           0% { stroke-dashoffset: 100; }
           100% { stroke-dashoffset: 0; }
         }
+        @keyframes agAnnHlWipe {
+          0% { clip-path: inset(0 100% 0 0); }
+          100% { clip-path: inset(0 0 0 0); }
+        }
         @keyframes agAnnCardIn {
           0% { opacity: 0; transform: translate3d(0, 4px, 0); }
           100% { opacity: 1; transform: translate3d(0, 0, 0); }
         }
-        @keyframes agAnnBeacon {
-          0%, 100% { transform: scale(1); opacity: 0.72; }
-          50% { transform: scale(1.24); opacity: 0.34; }
-        }
-        .ag-ann-bloom {
-          animation: agAnnBloomPulse 3.2s ease-in-out infinite;
+        .ag-ann-wash {
+          animation: agAnnWashBreathe 4.8s ease-in-out infinite;
         }
         .ag-ann-draw {
           stroke-dasharray: 100;
           stroke-dashoffset: 0;
-          animation: agAnnStrokeDraw 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+          animation: agAnnStrokeDraw 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .ag-ann-hl-wipe {
+          clip-path: inset(0 0 0 0);
+          animation: agAnnHlWipe 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
         }
         .ag-ann-root.ag-ann-settled .ag-ann-draw,
-        .ag-ann-root.ag-ann-settled .ag-ann-card {
+        .ag-ann-root.ag-ann-settled .ag-ann-hl-wipe,
+        .ag-ann-root.ag-ann-settled .ag-ann-card,
+        .ag-ann-root.ag-ann-settled .ag-ann-wash {
           animation: none !important;
+        }
+        .ag-ann-root.ag-ann-settled .ag-ann-draw {
           stroke-dashoffset: 0 !important;
         }
-        .ag-ann-beacon-ring {
-          transform-box: fill-box;
-          transform-origin: center;
-          animation: agAnnBeacon 2.4s ease-in-out infinite;
+        .ag-ann-root.ag-ann-settled .ag-ann-hl-wipe {
+          clip-path: none !important;
+        }
+        .ag-ann-root.ag-ann-settled .ag-ann-card {
+          opacity: 1 !important;
+          transform: none !important;
         }
         .ag-ann-card {
           position: fixed;
           left: 0;
           top: 0;
           width: max-content;
-          max-width: 280px;
-          padding: 10px 14px;
-          border-radius: 12px;
-          background: rgba(13, 21, 19, 0.92);
-          -webkit-backdrop-filter: blur(14px) saturate(140%);
-          backdrop-filter: blur(14px) saturate(140%);
-          border: 1px solid rgba(255, 255, 255, 0.11);
-          box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.16);
-          color: #f8fafc;
+          max-width: 264px;
+          padding: 10px 14px 10px 16px;
+          border-radius: 9px;
+          border: 0;
+          background: var(--ann-card-bg);
+          -webkit-backdrop-filter: var(--ann-card-blur);
+          backdrop-filter: var(--ann-card-blur);
+          box-shadow: var(--ann-card-shadow);
+          color: var(--ann-card-fg);
           pointer-events: none !important;
-          animation: agAnnCardIn 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+          animation: agAnnCardIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .ag-ann-rule {
+          position: absolute;
+          left: 5px;
+          top: 9px;
+          bottom: 9px;
+          width: 2.5px;
+          border-radius: 2px;
+          opacity: 0.85;
         }
         .ag-ann-card-row {
           display: flex;
           align-items: flex-start;
-          gap: 9px;
+          gap: 8px;
         }
-        .ag-ann-badge {
+        .ag-ann-badge-num {
           flex: 0 0 auto;
-          min-width: 20px;
-          height: 20px;
-          padding: 0 6px;
-          border-radius: 999px;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 11px;
-          font-weight: 700;
-          line-height: 1;
-          letter-spacing: 0.01em;
+          font-family: "Newsreader", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+          font-style: italic;
+          font-weight: 500;
+          font-size: 13px;
+          line-height: 1.25;
+          font-variant-numeric: tabular-nums;
+          letter-spacing: -0.01em;
           margin-top: 1px;
         }
-        .ag-ann-dot {
-          flex: 0 0 auto;
-          width: 7px;
-          height: 7px;
-          border-radius: 50%;
-          margin-top: 5px;
+        .ag-ann-badge-text {
+          font-size: 10px;
+          font-weight: 500;
+          line-height: 1.2;
+          letter-spacing: 0.08em;
+          text-transform: uppercase;
         }
         .ag-ann-copy {
           min-width: 0;
           display: flex;
           flex-direction: column;
-          gap: 3px;
+          gap: 2px;
         }
         .ag-ann-label {
           font-size: 13px;
           font-weight: 600;
           line-height: 1.32;
-          letter-spacing: -0.01em;
-          color: #f8fafc;
+          letter-spacing: -0.012em;
+          color: var(--ann-card-fg);
           word-break: break-word;
         }
         .ag-ann-detail {
           font-size: 12px;
           font-weight: 400;
-          line-height: 1.45;
-          color: rgba(226, 232, 240, 0.84);
+          line-height: 1.44;
+          color: var(--ann-card-muted);
           word-break: break-word;
+        }
+        .ag-ann-card.ag-ann-micro {
+          padding: 4px 10px 5px;
+          border-radius: 6px;
+          max-width: 210px;
+        }
+        .ag-ann-card.ag-ann-micro .ag-ann-label {
+          font-size: 12px;
+          font-weight: 500;
+          line-height: 1.28;
+          letter-spacing: -0.008em;
+        }
+        .ag-ann-micro-rule {
+          position: absolute;
+          left: 10px;
+          right: 10px;
+          bottom: 0;
+          height: 1.5px;
+          border-radius: 1px;
+          opacity: 0.72;
         }
         .ag-ann-whisper {
           position: fixed;
           left: 50%;
-          bottom: 18px;
+          bottom: 16px;
           transform: translateX(-50%);
+          height: 30px;
           display: inline-flex;
           align-items: center;
-          gap: 10px;
-          padding: 6px 14px;
+          gap: 8px;
+          padding: 0 10px;
           border: 0;
           border-radius: 999px;
-          background: rgba(13, 21, 19, 0.88);
-          -webkit-backdrop-filter: blur(14px) saturate(140%);
-          backdrop-filter: blur(14px) saturate(140%);
-          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.16);
-          color: rgba(241, 245, 249, 0.92);
+          background: var(--ann-whisper-bg);
+          -webkit-backdrop-filter: var(--ann-card-blur);
+          backdrop-filter: var(--ann-card-blur);
+          box-shadow: var(--ann-card-shadow);
+          color: var(--ann-whisper-fg);
           font-size: 12px;
           font-weight: 500;
           line-height: 1;
@@ -4752,64 +5831,75 @@ export function buildAnnotatePageExpr(spec = {}) {
         .ag-ann-whisper * {
           pointer-events: auto !important;
         }
-        .ag-ann-whisper-dot {
-          width: 7px;
-          height: 7px;
-          border-radius: 50%;
-          background: #34d399;
-          box-shadow: 0 0 8px rgba(52, 211, 153, 0.72);
-          flex: 0 0 auto;
-        }
         .ag-ann-whisper-status {
-          color: rgba(241, 245, 249, 0.88);
+          color: var(--ann-whisper-muted);
           font-variant-numeric: tabular-nums;
+          font-size: 11.5px;
+          font-weight: 500;
+          white-space: nowrap;
+        }
+        .ag-ann-whisper-key {
+          color: var(--ann-whisper-muted);
+          font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, monospace;
+          font-size: 11px;
+          font-weight: 500;
+          letter-spacing: 0.02em;
           white-space: nowrap;
         }
         .ag-ann-whisper-sep {
           width: 1px;
           height: 12px;
-          background: rgba(255, 255, 255, 0.16);
+          background: var(--ann-whisper-sep);
           flex: 0 0 auto;
         }
         .ag-ann-whisper-btn {
           appearance: none;
           border: 0;
           background: transparent;
-          color: rgba(241, 245, 249, 0.92);
+          color: var(--ann-whisper-fg);
           font: 500 12px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-          padding: 4px 6px;
-          border-radius: 6px;
+          height: 22px;
+          min-width: 22px;
+          padding: 0 5px;
+          border-radius: 999px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
           cursor: pointer;
-          transition: background 120ms ease, color 120ms ease;
+          transition: background 120ms ease, opacity 120ms ease;
         }
         .ag-ann-whisper-btn:hover:not(:disabled) {
-          background: rgba(52, 211, 153, 0.16);
-          color: #ffffff;
+          background: var(--ann-whisper-hover);
         }
         .ag-ann-whisper-btn:disabled {
-          opacity: 0.36;
+          opacity: 0.34;
           cursor: default;
         }
         .ag-ann-whisper-btn.ag-ann-primary {
-          color: #6ee7b7;
           font-weight: 600;
+          padding: 0 7px;
         }
         @media (prefers-reduced-motion: reduce) {
-          .ag-ann-bloom,
+          .ag-ann-wash,
           .ag-ann-draw,
-          .ag-ann-card,
-          .ag-ann-beacon-ring {
+          .ag-ann-hl-wipe,
+          .ag-ann-card {
             animation: none !important;
           }
           .ag-ann-draw {
             stroke-dashoffset: 0 !important;
+          }
+          .ag-ann-hl-wipe {
+            clip-path: none !important;
           }
         }
       \`;
 
       const root = document.createElement("div");
       root.className = "ag-ann-root";
+      root.setAttribute("data-theme", detectPageTheme());
 
+      const hlSvg = makeSvg("svg", { class: "ag-ann-hl-svg", "aria-hidden": "true" });
       const svg = makeSvg("svg", { class: "ag-ann-svg", "aria-hidden": "true" });
       const cardsLayer = document.createElement("div");
       cardsLayer.className = "ag-ann-cards";
@@ -4817,6 +5907,7 @@ export function buildAnnotatePageExpr(spec = {}) {
       whisper.className = "ag-ann-whisper";
       whisper.style.display = "none";
 
+      root.appendChild(hlSvg);
       root.appendChild(svg);
       root.appendChild(cardsLayer);
       root.appendChild(whisper);
@@ -4829,6 +5920,7 @@ export function buildAnnotatePageExpr(spec = {}) {
       const ttlTimers = new Map();
 
       const clearAllChildren = (node) => {
+        if (!node) return;
         while (node.firstChild) node.removeChild(node.firstChild);
         if (Array.isArray(node.children) && node.children.length > 0 && !node.firstChild) {
           for (const ch of [...node.children]) ch.remove?.();
@@ -4838,6 +5930,11 @@ export function buildAnnotatePageExpr(spec = {}) {
       const render = (isReproject = false) => {
         if (ctrl.destroyed) return;
         const vp = getViewport();
+        const theme = detectPageTheme();
+        root.setAttribute("data-theme", theme);
+        hlSvg.setAttribute("viewBox", \`0 0 \${vp.width} \${vp.height}\`);
+        hlSvg.setAttribute("width", String(vp.width));
+        hlSvg.setAttribute("height", String(vp.height));
         svg.setAttribute("viewBox", \`0 0 \${vp.width} \${vp.height}\`);
         svg.setAttribute("width", String(vp.width));
         svg.setAttribute("height", String(vp.height));
@@ -4847,6 +5944,7 @@ export function buildAnnotatePageExpr(spec = {}) {
           root.classList.remove("ag-ann-settled");
         }
 
+        clearAllChildren(hlSvg);
         clearAllChildren(svg);
         clearAllChildren(cardsLayer);
 
@@ -4857,21 +5955,12 @@ export function buildAnnotatePageExpr(spec = {}) {
         }
 
         const defs = makeSvg("defs");
-        const fGlow = makeSvg("filter", { id: "ag-ann-glow", x: "-30%", y: "-30%", width: "160%", height: "160%" });
-        fGlow.appendChild(makeSvg("feGaussianBlur", { stdDeviation: "6" }));
-        defs.appendChild(fGlow);
+        const landmarks = collectPageLandmarks(vp);
 
-        const fSoft = makeSvg("filter", { id: "ag-ann-soft-glow", x: "-25%", y: "-25%", width: "150%", height: "150%" });
-        fSoft.appendChild(makeSvg("feGaussianBlur", { stdDeviation: "3.2" }));
-        defs.appendChild(fSoft);
-
-        const fScrim = makeSvg("filter", { id: "ag-ann-scrim-blur", x: "-15%", y: "-15%", width: "130%", height: "130%" });
-        fScrim.appendChild(makeSvg("feGaussianBlur", { stdDeviation: "6" }));
-        defs.appendChild(fScrim);
-
-        // First pass: measure all entries live and collect dim cutouts
+        // First pass: measure all entries live and collect dim cutouts & target rects
         const measuredList = [];
         const dimCutouts = [];
+        const allTargetRects = [];
         for (const entry of activeEntries) {
           const m = { entry, target: null, from: null, to: null, points: null };
           if (entry.targetAnchor) m.target = measureAnchorLive(entry.targetAnchor, vp);
@@ -4879,17 +5968,23 @@ export function buildAnnotatePageExpr(spec = {}) {
           if (entry.toAnchor) m.to = measureAnchorLive(entry.toAnchor, vp);
           if (entry.pointsSpec) m.points = projectPoints(entry.pointsSpec, vp);
           measuredList.push(m);
+          if (m.target?.rect) allTargetRects.push(m.target.rect);
+          if (m.to?.rect) allTargetRects.push(m.to.rect);
           if (entry.dim && m.target?.rect) {
             dimCutouts.push(m.target.rect);
           }
         }
 
         if (dimCutouts.length > 0) {
+          const fScrim = makeSvg("filter", { id: "ag-ann-scrim-blur", x: "-15%", y: "-15%", width: "130%", height: "130%" });
+          fScrim.appendChild(makeSvg("feGaussianBlur", { stdDeviation: "10" }));
+          defs.appendChild(fScrim);
+
           const mask = makeSvg("mask", { id: "ag-ann-scrim-mask" });
           mask.appendChild(makeSvg("rect", { x: 0, y: 0, width: vp.width, height: vp.height, fill: "#ffffff" }));
           const cutGroup = makeSvg("g", { filter: "url(#ag-ann-scrim-blur)" });
           for (const r of dimCutouts) {
-            const pad = 12;
+            const pad = 14;
             cutGroup.appendChild(
               makeSvg("rect", {
                 x: round1(r.left - pad),
@@ -4915,406 +6010,679 @@ export function buildAnnotatePageExpr(spec = {}) {
               y: 0,
               width: vp.width,
               height: vp.height,
-              fill: "rgba(6, 12, 11, 0.44)",
+              fill: theme === "dark" ? "rgba(6, 8, 12, 0.28)" : "rgba(24, 22, 18, 0.11)",
               mask: "url(#ag-ann-scrim-mask)",
             })
           );
         }
 
         const placedCards = [];
-        const appendCard = (entry, pal, anchorRect, preferSide = "auto") => {
-          if (!entry.label && !entry.detail && !entry.badge) return null;
+        const buildCardDom = (entry, pal, isMicro = false) => {
           const card = document.createElement("div");
-          card.className = "ag-ann-card";
+          card.className = isMicro ? "ag-ann-card ag-ann-micro" : "ag-ann-card";
           card.setAttribute("data-ann-id", entry.id);
+
+          if (isMicro) {
+            const lbl = document.createElement("div");
+            lbl.className = "ag-ann-label";
+            lbl.textContent = String(entry.label).slice(0, 64);
+            card.appendChild(lbl);
+            const mRule = document.createElement("span");
+            mRule.className = "ag-ann-micro-rule";
+            mRule.style.background = pal.ink;
+            card.appendChild(mRule);
+            return card;
+          }
+
+          const rule = document.createElement("span");
+          rule.className = "ag-ann-rule";
+          rule.style.background = pal.ink;
+          card.appendChild(rule);
 
           const row = document.createElement("div");
           row.className = "ag-ann-card-row";
-          if (entry.badge != null && String(entry.badge).trim() !== "") {
-            const badgeEl = document.createElement("span");
-            badgeEl.className = "ag-ann-badge";
-            badgeEl.textContent = String(entry.badge).trim().slice(0, 12);
-            badgeEl.style.background = pal.badgeBg;
-            badgeEl.style.color = pal.badgeFg;
-            row.appendChild(badgeEl);
-          } else {
-            const dot = document.createElement("span");
-            dot.className = "ag-ann-dot";
-            dot.style.background = pal.strokeLight;
-            dot.style.boxShadow = \`0 0 8px \${pal.stroke}\`;
-            row.appendChild(dot);
+          const rawBadge = entry.badge != null ? String(entry.badge).trim() : "";
+          const isNumericBadge = /^\\d{1,2}$/.test(rawBadge);
+
+          if (isNumericBadge) {
+            const numEl = document.createElement("span");
+            numEl.className = "ag-ann-badge-num";
+            numEl.textContent = rawBadge.padStart(2, "0");
+            numEl.style.color = pal.ink;
+            row.appendChild(numEl);
           }
 
           const copy = document.createElement("div");
           copy.className = "ag-ann-copy";
+          if (rawBadge && !isNumericBadge) {
+            const bText = document.createElement("div");
+            bText.className = "ag-ann-badge-text";
+            bText.textContent = rawBadge.slice(0, 14);
+            bText.style.color = pal.ink;
+            copy.appendChild(bText);
+          }
           if (entry.label) {
             const lbl = document.createElement("div");
             lbl.className = "ag-ann-label";
-            lbl.textContent = String(entry.label);
+            lbl.textContent = String(entry.label).slice(0, 140);
             copy.appendChild(lbl);
           }
           if (entry.detail) {
             const det = document.createElement("div");
             det.className = "ag-ann-detail";
-            det.textContent = String(entry.detail);
+            det.textContent = String(entry.detail).slice(0, 280);
             copy.appendChild(det);
           }
           row.appendChild(copy);
           card.appendChild(row);
-          cardsLayer.appendChild(card);
-          return placeEditorialCard(anchorRect, card, placedCards, vp, preferSide);
+          return card;
         };
 
-        for (const item of measuredList) {
+        const appendLongGapLeader = (group, entry, pal, anchorRect, cardBox) => {
+          if (!group || !cardBox || !anchorRect || entry.action === "spotlight") return;
+          const gapV = Math.max(0, cardBox.top - anchorRect.bottom, anchorRect.top - cardBox.bottom);
+          const gapH = Math.max(0, cardBox.left - anchorRect.right, anchorRect.left - cardBox.right);
+          if (Math.max(gapV, gapH) <= 36) return;
+          const rngLead = createRng(\`\${entry.id}:card-leader:0\`);
+          let x1;
+          let y1;
+          let x2;
+          let y2;
+          if (gapV >= gapH) {
+            const spanL = Math.max(cardBox.left + 12, anchorRect.left + 4);
+            const spanR = Math.min(cardBox.right - 12, anchorRect.right - 4);
+            const xCands = spanR > spanL
+              ? [spanL, (spanL + spanR) / 2, spanR, anchorRect.left + 4]
+              : [cardBox.cx];
+            const isBelow = cardBox.top >= anchorRect.bottom;
+            y1 = isBelow ? cardBox.top - 2 : cardBox.bottom + 2;
+            y2 = isBelow ? anchorRect.bottom + 4 : anchorRect.top - 4;
+            let bestX = xCands[0];
+            let bestPen = Infinity;
+            for (const xc of xCands) {
+              let pen = 0;
+              for (let s = 1; s < 8; s++) {
+                const pt = { x: xc, y: y1 + ((y2 - y1) * s) / 8 };
+                for (const lm of landmarks) {
+                  if (!lm.isRule && !lm.isPanel && pointInPaddedBox(pt, lm, 3)) pen += 500;
+                }
+              }
+              if (pen < bestPen) {
+                bestPen = pen;
+                bestX = xc;
+              }
+            }
+            if (bestPen > 0) return;
+            x1 = bestX;
+            x2 = clamp(bestX, anchorRect.left + 4, anchorRect.right - 4);
+          } else {
+            const isRight = cardBox.left >= anchorRect.right;
+            x1 = isRight ? cardBox.left - 2 : cardBox.right + 2;
+            x2 = isRight ? anchorRect.right + 4 : anchorRect.left - 4;
+            y1 = clamp(anchorRect.top + anchorRect.height / 2, cardBox.top + 12, cardBox.bottom - 12);
+            y2 = clamp(y1, anchorRect.top + 8, anchorRect.bottom - 8);
+            for (let s = 1; s < 8; s++) {
+              const pt = { x: x1 + ((x2 - x1) * s) / 8, y: y1 + ((y2 - y1) * s) / 8 };
+              for (const lm of landmarks) {
+                if (!lm.isRule && !lm.isPanel && pointInPaddedBox(pt, lm, 3)) return;
+              }
+            }
+          }
+          const lead = makeSvg("path", {
+            class: "ag-ann-draw",
+            d: buildRoughLine(x1, y1, x2, y2, rngLead, { bowing: 0.75, roughness: 0.55, overrunStart: 0, overrunEnd: 0 }),
+            pathLength: 100,
+            fill: "none",
+            stroke: pal.ink,
+            "stroke-width": 1.35,
+            "stroke-opacity": 0.58,
+            "stroke-linecap": "round",
+          });
+          lead.style.animationDuration = "260ms";
+          group.appendChild(lead);
+        };
+
+        const appendCard = (entry, pal, anchorRect, preferSide = "auto", opts = {}) => {
+          if (!entry.label && !entry.detail && !entry.badge) return null;
+          const card = buildCardDom(entry, pal, false);
+          cardsLayer.appendChild(card);
+          const estW = clamp(Math.max(String(entry.label || "").length * 7.6 + 44, String(entry.detail || "").length * 4.2 + 28), 144, 264);
+          const estH = entry.detail ? 66 : 38;
+          const box = placeEditorialCard(anchorRect, card, placedCards, vp, preferSide, landmarks, allTargetRects, estW, estH, opts.gap ?? 14);
+          if (opts.leaderGroup) appendLongGapLeader(opts.leaderGroup, entry, pal, anchorRect, box);
+          return box;
+        };
+
+        const appendHandCircleToGroup = (group, entry, pal, r) => {
+          const isCompactMetric = r.height <= 44;
+          const cx = (r.left + r.right) / 2;
+          const cy = isCompactMetric ? r.top + r.height * 0.44 : (r.top + r.bottom) / 2 - 1.5;
+          const radX = Math.max(24, r.width * 0.56 + (isCompactMetric ? 12.5 : 13.5));
+          const radY = isCompactMetric ? Math.max(15, r.height * 0.48 + 3.5) : Math.max(16, r.height * 0.56 + 6);
+          const rng1 = createRng(\`\${entry.id}:\${entry.action}:0\`);
+          const rng2 = createRng(\`\${entry.id}:\${entry.action}:1\`);
+          const d1 = buildHandCircle(cx, cy, radX, radY, rng1, { isSecondPass: false });
+          const d2 = buildHandCircle(cx, cy, radX, radY, rng2, { isSecondPass: true });
+
+          const p1 = makeSvg("path", {
+            class: "ag-ann-draw",
+            d: d1,
+            pathLength: 100,
+            fill: "none",
+            stroke: pal.ink,
+            "stroke-width": 2.2,
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+            "stroke-opacity": 0.94,
+          });
+          p1.style.animationDuration = "360ms";
+          group.appendChild(p1);
+
+          const p2 = makeSvg("path", {
+            class: "ag-ann-draw",
+            d: d2,
+            pathLength: 100,
+            fill: "none",
+            stroke: pal.inkSoft,
+            "stroke-width": 1.25,
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+            "stroke-opacity": 0.34,
+          });
+          p2.style.animationDelay = "85ms";
+          p2.style.animationDuration = "340ms";
+          group.appendChild(p2);
+
+          return { left: cx - radX, top: cy - radY, right: cx + radX, bottom: cy + radY, width: radX * 2, height: radY * 2 };
+        };
+
+        // Render non-arrow primitives first so all editorial margin notes exist before arrow routing
+        const nonArrowItems = measuredList.filter((m) => m.entry.action !== "arrow");
+        const arrowItems = measuredList.filter((m) => m.entry.action === "arrow");
+        let fhMaskSeq = 0;
+
+        for (const item of nonArrowItems) {
           const { entry } = item;
-          const pal = pickPalette(entry.color);
+          const pal = pickPalette(entry.color, theme);
           const group = makeSvg("g", { "data-ann-id": entry.id, "data-ann-action": entry.action });
 
           if (entry.action === "spotlight" && item.target?.rect) {
             const r = item.target.rect;
-            const pad = 7;
-            const rx = round1(r.left - pad);
-            const ry = round1(r.top - pad);
-            const rw = round1(r.width + pad * 2);
-            const rh = round1(r.height + pad * 2);
-            group.appendChild(
-              makeSvg("rect", {
-                class: "ag-ann-bloom",
-                x: rx,
-                y: ry,
-                width: rw,
-                height: rh,
-                rx: 12,
-                fill: "none",
-                stroke: pal.strokeLight,
-                "stroke-width": 10,
-                "stroke-opacity": 0.24,
-                filter: "url(#ag-ann-glow)",
-              })
-            );
-            group.appendChild(
-              makeSvg("rect", {
-                x: rx,
-                y: ry,
-                width: rw,
-                height: rh,
-                rx: 11,
-                fill: "none",
-                stroke: pal.stroke,
-                "stroke-width": 4,
-                "stroke-opacity": 0.42,
-                filter: "url(#ag-ann-soft-glow)",
-              })
-            );
-            group.appendChild(
-              makeSvg("rect", {
-                x: rx,
-                y: ry,
-                width: rw,
-                height: rh,
-                rx: 10,
-                fill: pal.fillSoft,
-                stroke: pal.stroke,
-                "stroke-width": 1.8,
-                "stroke-opacity": 0.94,
-              })
-            );
-            svg.appendChild(group);
-            appendCard(entry, pal, { left: r.left - pad, top: r.top - pad, right: r.right + pad, bottom: r.bottom + pad });
+            const useLoop =
+              (r.width < 68 && r.height < 32) || String(entry.style || "").trim().toLowerCase() === "loop";
+            if (useLoop) {
+              const loopBox = appendHandCircleToGroup(group, entry, pal, r);
+              svg.appendChild(group);
+              appendCard(entry, pal, loopBox, "auto", { leaderGroup: group });
+            } else {
+              const pad = 8;
+              const x1 = r.left - pad;
+              const y1 = r.top - pad;
+              const x2 = r.right + pad;
+              const y2 = r.bottom + pad;
+              const arm = clamp(Math.min(r.width, r.height) * 0.34, 11, 22);
+              const rng = createRng(\`\${entry.id}:spotlight:0\`);
+
+              group.appendChild(
+                makeSvg("rect", {
+                  class: "ag-ann-wash",
+                  x: round1(r.left - 4),
+                  y: round1(r.top - 4),
+                  width: round1(r.width + 8),
+                  height: round1(r.height + 8),
+                  rx: 10,
+                  fill: pal.ink,
+                  "fill-opacity": pal.washOpacity,
+                  stroke: "none",
+                })
+              );
+
+              const corners = [
+                [[x1, y1, x1 + arm, y1], [x1, y1, x1, y1 + arm]],
+                [[x2, y1, x2 - arm, y1], [x2, y1, x2, y1 + arm]],
+                [[x2, y2, x2 - arm, y2], [x2, y2, x2, y2 - arm]],
+                [[x1, y2, x1 + arm, y2], [x1, y2, x1, y2 - arm]],
+              ];
+              const cropOpts = { bowing: 0.55, roughness: 0.55, overrunStart: 2.6, overrunEnd: 0 };
+              for (let ci = 0; ci < corners.length; ci++) {
+                for (const seg of corners[ci]) {
+                  const p = makeSvg("path", {
+                    class: "ag-ann-draw",
+                    d: buildRoughLine(seg[0], seg[1], seg[2], seg[3], rng, cropOpts),
+                    pathLength: 100,
+                    fill: "none",
+                    stroke: pal.ink,
+                    "stroke-width": 2.05,
+                    "stroke-linecap": "round",
+                    "stroke-opacity": 0.94,
+                  });
+                  p.style.animationDelay = \`\${ci * 45}ms\`;
+                  p.style.animationDuration = "220ms";
+                  group.appendChild(p);
+                }
+              }
+              svg.appendChild(group);
+              appendCard(entry, pal, { left: x1, top: y1, right: x2, bottom: y2, width: x2 - x1, height: y2 - y1 }, "auto", { leaderGroup: group });
+            }
           } else if (entry.action === "box" && item.target?.rect) {
             const r = item.target.rect;
-            const pad = 5;
-            const rx = round1(r.left - pad);
-            const ry = round1(r.top - pad);
-            const rw = round1(r.width + pad * 2);
-            const rh = round1(r.height + pad * 2);
+            const pad = 7;
+            const x1 = r.left - pad;
+            const y1 = r.top - pad;
+            const x2 = r.right + pad;
+            const y2 = r.bottom + pad;
+            const rng1 = createRng(\`\${entry.id}:box:0\`);
+            const rng2 = createRng(\`\${entry.id}:box:1\`);
+
             group.appendChild(
               makeSvg("rect", {
-                x: rx,
-                y: ry,
-                width: rw,
-                height: rh,
-                rx: 9,
-                fill: "none",
-                stroke: pal.strokeLight,
-                "stroke-width": 5,
-                "stroke-opacity": 0.28,
-                filter: "url(#ag-ann-soft-glow)",
+                x: round1(x1 + 1),
+                y: round1(y1 + 1),
+                width: round1(Math.max(2, x2 - x1 - 2)),
+                height: round1(Math.max(2, y2 - y1 - 2)),
+                rx: 4,
+                fill: pal.ink,
+                "fill-opacity": 0.05,
+                stroke: "none",
               })
             );
-            group.appendChild(
-              makeSvg("rect", {
-                x: rx,
-                y: ry,
-                width: rw,
-                height: rh,
-                rx: 9,
-                fill: pal.fillSoft,
-                stroke: pal.stroke,
-                "stroke-width": 2,
-                "stroke-opacity": 0.92,
-              })
-            );
-            svg.appendChild(group);
-            appendCard(entry, pal, { left: r.left - pad, top: r.top - pad, right: r.right + pad, bottom: r.bottom + pad });
-          } else if (entry.action === "circle" && item.target?.rect) {
-            const r = item.target.rect;
-            const cx = (r.left + r.right) / 2;
-            const cy = (r.top + r.bottom) / 2;
-            const radX = Math.max(18, r.width * 0.54 + 9);
-            const radY = Math.max(14, r.height * 0.54 + 5);
-            const d = buildOrganicCirclePath(cx, cy, radX, radY);
-            group.appendChild(
-              makeSvg("path", {
-                d,
-                fill: "none",
-                stroke: pal.strokeLight,
-                "stroke-width": 6,
-                "stroke-opacity": 0.25,
-                "stroke-linecap": "round",
-                filter: "url(#ag-ann-soft-glow)",
-              })
-            );
-            group.appendChild(
-              makeSvg("path", {
+
+            const sides = [
+              [x1, y1, x2, y1],
+              [x2, y1, x2, y2],
+              [x2, y2, x1, y2],
+              [x1, y2, x1, y1],
+            ];
+            for (let si = 0; si < sides.length; si++) {
+              const s = sides[si];
+              const p1 = makeSvg("path", {
                 class: "ag-ann-draw",
-                d,
+                d: buildRoughLine(s[0], s[1], s[2], s[3], rng1, { bowing: 1.05, roughness: 0.9, overrunStart: 2.0, overrunEnd: 3.6 }),
                 pathLength: 100,
                 fill: "none",
-                stroke: pal.stroke,
-                "stroke-width": 2.5,
+                stroke: pal.ink,
+                "stroke-width": 2.15,
                 "stroke-linecap": "round",
-                "stroke-opacity": 0.95,
-              })
-            );
+                "stroke-opacity": 0.92,
+              });
+              p1.style.animationDelay = \`\${si * 50}ms\`;
+              p1.style.animationDuration = "240ms";
+              group.appendChild(p1);
+
+              const p2 = makeSvg("path", {
+                class: "ag-ann-draw",
+                d: buildRoughLine(s[0], s[1], s[2], s[3], rng2, { bowing: 0.95, roughness: 0.78, overrunStart: 0, overrunEnd: 0 }),
+                pathLength: 100,
+                fill: "none",
+                stroke: pal.inkSoft,
+                "stroke-width": 1.1,
+                "stroke-linecap": "round",
+                "stroke-opacity": 0.32,
+              });
+              p2.style.animationDelay = \`\${110 + si * 40}ms\`;
+              p2.style.animationDuration = "220ms";
+              group.appendChild(p2);
+            }
             svg.appendChild(group);
-            appendCard(entry, pal, { left: cx - radX, top: cy - radY, right: cx + radX, bottom: cy + radY });
+            appendCard(entry, pal, { left: x1, top: y1, right: x2, bottom: y2, width: x2 - x1, height: y2 - y1 }, "auto", { leaderGroup: group });
+          } else if (entry.action === "circle" && item.target?.rect) {
+            const loopBox = appendHandCircleToGroup(group, entry, pal, item.target.rect);
+            svg.appendChild(group);
+            appendCard(entry, pal, loopBox, "auto", { leaderGroup: group });
           } else if (entry.action === "underline" && item.target?.rect) {
             const r = item.target.rect;
-            const x1 = r.left - 3;
-            const x2 = r.right + 3;
-            const y = r.bottom + 4;
-            const midX = (x1 + x2) / 2;
-            const d = \`M \${round1(x1)} \${round1(y + 1.4)} Q \${round1(midX)} \${round1(y - 2.2)} \${round1(x2)} \${round1(y + 0.6)}\`;
-            group.appendChild(
-              makeSvg("path", {
-                d,
-                fill: "none",
-                stroke: pal.strokeLight,
-                "stroke-width": 7.5,
-                "stroke-opacity": 0.24,
-                "stroke-linecap": "round",
-              })
-            );
-            group.appendChild(
-              makeSvg("path", {
+            const inkOnly = String(entry.style || "").trim().toLowerCase() === "ink";
+            const rng0 = createRng(\`\${entry.id}:underline:0\`);
+            const rng1 = createRng(\`\${entry.id}:underline:1\`);
+
+            if (!inkOnly) {
+              const hlGroup = makeSvg("g", { "data-ann-id": entry.id, "data-ann-action": "underline-hl" });
+              hlGroup.appendChild(
+                makeSvg("path", {
+                  class: "ag-ann-hl-wipe",
+                  d: buildChiselHighlighterPath(r, rng0),
+                  fill: pal.hlFill,
+                  stroke: "none",
+                })
+              );
+              hlSvg.appendChild(hlGroup);
+
+              const yLine = r.bottom + 4.5;
+              const basePath = makeSvg("path", {
                 class: "ag-ann-draw",
-                d,
+                d: buildRoughLine(r.left - 3, yLine, r.right + 3, yLine, rng1, { bowing: 0.95, roughness: 0.72, overrunStart: 1.5, overrunEnd: 2.8 }),
                 pathLength: 100,
                 fill: "none",
-                stroke: pal.stroke,
-                "stroke-width": 2.6,
+                stroke: pal.ink,
+                "stroke-width": 1.45,
                 "stroke-linecap": "round",
-                "stroke-opacity": 0.96,
-              })
-            );
-            svg.appendChild(group);
-            appendCard(entry, pal, { left: x1, top: r.top, right: x2, bottom: y + 6 }, "bottom");
-          } else if (entry.action === "arrow") {
-            const toM = item.to || item.target;
-            if (!toM) continue;
-            const fromM = item.from;
-            const curv = clamp(Number.isFinite(entry.curvature) ? entry.curvature : 0.26, -1, 1);
-            let p1, p2;
-            if (fromM) {
-              const approxFrom = { x: fromM.cx, y: fromM.cy };
-              p2 = pickEdgePoint(toM, approxFrom, 9);
-              p1 = pickEdgePoint(fromM, p2, 9);
+                "stroke-opacity": 0.78,
+              });
+              basePath.style.animationDelay = "80ms";
+              basePath.style.animationDuration = "280ms";
+              group.appendChild(basePath);
             } else {
-              const autoPlan = computeAutoArrowPlan(toM, vp, placedCards, curv, Boolean(entry.hasExplicitCurvature));
-              p1 = autoPlan.from;
-              p2 = autoPlan.to;
-            }
-
-            const dx = p2.x - p1.x;
-            const dy = p2.y - p1.y;
-            const dist = Math.hypot(dx, dy) || 1;
-            let nx = -dy / dist;
-            let ny = dx / dist;
-            if (!entry.hasExplicitCurvature && ny > 0.25) {
-              nx = -nx;
-              ny = -ny;
-            }
-            const cx = (p1.x + p2.x) / 2 + nx * dist * curv;
-            const cy = (p1.y + p2.y) / 2 + ny * dist * curv;
-
-            const ang = Math.atan2(p2.y - cy, p2.x - cx);
-            const shaftEndX = p2.x - Math.cos(ang) * 7.5;
-            const shaftEndY = p2.y - Math.sin(ang) * 7.5;
-            const shaftD = \`M \${round1(p1.x)} \${round1(p1.y)} Q \${round1(cx)} \${round1(cy)} \${round1(shaftEndX)} \${round1(shaftEndY)}\`;
-
-            group.appendChild(
-              makeSvg("path", {
-                d: shaftD,
-                fill: "none",
-                stroke: pal.strokeLight,
-                "stroke-width": 6.5,
-                "stroke-opacity": 0.3,
-                "stroke-linecap": "round",
-                filter: "url(#ag-ann-soft-glow)",
-              })
-            );
-            group.appendChild(
-              makeSvg("path", {
+              const y1 = r.bottom + 4.5;
+              const p1 = makeSvg("path", {
                 class: "ag-ann-draw",
-                d: shaftD,
+                d: buildRoughLine(r.left - 3, y1, r.right + 3, y1, rng0, { bowing: 1.1, roughness: 0.85, overrunStart: 1.8, overrunEnd: 3.0 }),
                 pathLength: 100,
                 fill: "none",
-                stroke: pal.stroke,
-                "stroke-width": 2.6,
+                stroke: pal.ink,
+                "stroke-width": 2.1,
                 "stroke-linecap": "round",
-                "stroke-opacity": 0.96,
-              })
-            );
-            // Origin anchor dot
-            group.appendChild(
-              makeSvg("circle", {
-                cx: round1(p1.x),
-                cy: round1(p1.y),
-                r: 3.4,
-                fill: pal.strokeLight,
-                "fill-opacity": 0.88,
-              })
-            );
-            // Sculpted curved dart arrowhead
-            const rotPt = (lx, ly) => ({
-              x: p2.x + lx * Math.cos(ang) - ly * Math.sin(ang),
-              y: p2.y + lx * Math.sin(ang) + ly * Math.cos(ang),
-            });
-            const tip = rotPt(0, 0);
-            const w1 = rotPt(-13.5, -6.0);
-            const notch = rotPt(-9.4, 0);
-            const w2 = rotPt(-13.5, 6.0);
-            const headD = \`M \${round1(tip.x)} \${round1(tip.y)} L \${round1(w1.x)} \${round1(w1.y)} Q \${round1(notch.x)} \${round1(notch.y)} \${round1(w2.x)} \${round1(w2.y)} Z\`;
-            group.appendChild(
-              makeSvg("path", {
-                d: headD,
-                fill: pal.stroke,
-                stroke: pal.strokeLight,
-                "stroke-width": 0.6,
-                "stroke-linejoin": "round",
-              })
-            );
-            svg.appendChild(group);
-
-            if (entry.label || entry.detail || entry.badge) {
-              const midX = 0.25 * p1.x + 0.5 * cx + 0.25 * p2.x;
-              const midY = 0.25 * p1.y + 0.5 * cy + 0.25 * p2.y;
-              appendCard(entry, pal, { left: midX - 8, top: midY - 8, right: midX + 8, bottom: midY + 8 });
+                "stroke-opacity": 0.92,
+              });
+              group.appendChild(p1);
+              const p2 = makeSvg("path", {
+                class: "ag-ann-draw",
+                d: buildRoughLine(r.left - 1, y1 + 2, r.right + 2, y1 + 1.8, rng1, { bowing: 0.9, roughness: 0.7, overrunStart: 0.5, overrunEnd: 1.2 }),
+                pathLength: 100,
+                fill: "none",
+                stroke: pal.inkSoft,
+                "stroke-width": 1.25,
+                "stroke-linecap": "round",
+                "stroke-opacity": 0.42,
+              });
+              p2.style.animationDelay = "90ms";
+              group.appendChild(p2);
             }
+            svg.appendChild(group);
+            appendCard(entry, pal, { left: r.left - 4, top: r.top, right: r.right + 4, bottom: r.bottom + 7, width: r.width + 8, height: r.height + 7 }, "bottom", { leaderGroup: group });
           } else if ((entry.action === "freehand" || entry.action === "path") && item.points && item.points.length >= 2) {
-            const d = catmullRomToSvgPath(item.points, Boolean(entry.closed));
-            const sw = clamp(Number(entry.strokeWidth) || 3, 2, 8);
-            group.appendChild(
-              makeSvg("path", {
-                d,
-                fill: "none",
-                stroke: pal.strokeLight,
-                "stroke-width": sw + 4,
-                "stroke-opacity": 0.26,
-                "stroke-linecap": "round",
-                "stroke-linejoin": "round",
-                filter: "url(#ag-ann-soft-glow)",
-              })
-            );
-            group.appendChild(
-              makeSvg("path", {
+            const ribbon = buildFreehandRibbon(item.points, entry.strokeWidth, Boolean(entry.closed));
+            if (ribbon) {
+              const maskId = \`ag-ann-fh-mask-\${++fhMaskSeq}\`;
+              const fhMask = makeSvg("mask", { id: maskId });
+              const maskStroke = makeSvg("path", {
                 class: "ag-ann-draw",
-                d,
+                d: ribbon.centerlineD,
                 pathLength: 100,
-                fill: entry.closed ? pal.fillSoft : "none",
-                stroke: pal.stroke,
-                "stroke-width": sw,
+                fill: "none",
+                stroke: "#ffffff",
+                "stroke-width": ribbon.maskWidth,
                 "stroke-linecap": "round",
                 "stroke-linejoin": "round",
-                "stroke-opacity": 0.94,
-              })
-            );
-            svg.appendChild(group);
+              });
+              maskStroke.style.animationDuration = "420ms";
+              fhMask.appendChild(maskStroke);
+              defs.appendChild(fhMask);
 
-            if (entry.label || entry.detail || entry.badge) {
-              let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-              for (const p of item.points) {
-                if (p.x < minX) minX = p.x;
-                if (p.y < minY) minY = p.y;
-                if (p.x > maxX) maxX = p.x;
-                if (p.y > maxY) maxY = p.y;
+              if (entry.closed) {
+                group.appendChild(
+                  makeSvg("path", {
+                    d: ribbon.centerlineD,
+                    fill: pal.ink,
+                    "fill-opacity": 0.07,
+                    stroke: "none",
+                  })
+                );
               }
-              appendCard(entry, pal, { left: minX, top: minY, right: maxX, bottom: maxY });
+              group.appendChild(
+                makeSvg("path", {
+                  d: ribbon.ribbonD,
+                  fill: pal.ink,
+                  "fill-opacity": 0.92,
+                  stroke: "none",
+                  mask: \`url(#\${maskId})\`,
+                })
+              );
+              svg.appendChild(group);
+
+              if (entry.label || entry.detail || entry.badge) {
+                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                for (const p of item.points) {
+                  if (p.x < minX) minX = p.x;
+                  if (p.y < minY) minY = p.y;
+                  if (p.x > maxX) maxX = p.x;
+                  if (p.y > maxY) maxY = p.y;
+                }
+                appendCard(entry, pal, { left: minX, top: minY, right: maxX, bottom: maxY, width: Math.max(4, maxX - minX), height: Math.max(4, maxY - minY) });
+              }
             }
           } else if ((entry.action === "callout" || entry.action === "pin") && item.target?.rect) {
             const r = item.target.rect;
-            const ax = item.target.kind === "point" ? item.target.cx : clamp(r.right - 2, 12, vp.width - 12);
-            const ay = item.target.kind === "point" ? item.target.cy : clamp(r.top + 2, 12, vp.height - 12);
+            const isPt = item.target.kind === "point";
             const cardBox = appendCard(
               entry,
               pal,
-              item.target.kind === "point" ? { left: ax - 6, top: ay - 6, right: ax + 6, bottom: ay + 6 } : r,
+              isPt
+                ? { left: item.target.cx - 6, top: item.target.cy - 6, right: item.target.cx + 6, bottom: item.target.cy + 6, width: 12, height: 12 }
+                : r,
+              "auto",
+              { gap: isPt ? 18 : 28 },
             );
+            let ax = item.target.cx;
+            let ay = item.target.cy;
+            const ringClear = 10.5;
+            if (!isPt) {
+              if (cardBox) {
+                const dxC = cardBox.cx - item.target.cx;
+                const dyC = cardBox.cy - item.target.cy;
+                if (Math.abs(dxC) >= Math.abs(dyC) && (cardBox.left >= r.right || cardBox.right <= r.left)) {
+                  ax = dxC >= 0 ? clamp(r.right + ringClear, 12, vp.width - 12) : clamp(r.left - ringClear, 12, vp.width - 12);
+                  ay = clamp(cardBox.cy, r.top + 8, Math.max(r.top + 8, r.bottom - 8));
+                } else {
+                  ax = clamp(cardBox.cx, r.left + 12, Math.max(r.left + 12, r.right - 12));
+                  ay = dyC >= 0 ? clamp(r.bottom + ringClear, 12, vp.height - 12) : clamp(r.top - ringClear, 12, vp.height - 12);
+                }
+              } else {
+                ax = clamp(r.cx, 12, vp.width - 12);
+                ay = clamp(r.bottom + ringClear, 12, vp.height - 12);
+              }
+            }
+
             if (cardBox) {
               const nearX = clamp(ax, cardBox.left + 8, cardBox.right - 8);
-              const nearY = clamp(ay, cardBox.top + 8, cardBox.bottom - 8);
-              group.appendChild(
-                makeSvg("line", {
-                  x1: round1(ax),
-                  y1: round1(ay),
-                  x2: round1(nearX),
-                  y2: round1(nearY),
-                  stroke: pal.stroke,
-                  "stroke-width": 1.6,
-                  "stroke-opacity": 0.72,
-                  "stroke-dasharray": "3 3",
-                })
-              );
+              const nearY = clamp(ay, cardBox.top, cardBox.bottom);
+              const ldx = nearX - ax;
+              const ldy = nearY - ay;
+              const lDist = Math.hypot(ldx, ldy);
+              if (lDist > 8.5) {
+                const sx = ax + (ldx / lDist) * 7;
+                const sy = ay + (ldy / lDist) * 7;
+                const rngLead = createRng(\`\${entry.id}:callout:0\`);
+                const leadPath = makeSvg("path", {
+                  class: "ag-ann-draw",
+                  d: buildRoughLine(sx, sy, nearX, nearY, rngLead, { bowing: 0.85, roughness: 0.6, overrunStart: 0, overrunEnd: 0 }),
+                  pathLength: 100,
+                  fill: "none",
+                  stroke: pal.ink,
+                  "stroke-width": 1.5,
+                  "stroke-opacity": 0.80,
+                  "stroke-linecap": "round",
+                });
+                leadPath.style.animationDuration = "260ms";
+                group.appendChild(leadPath);
+              }
             }
+
+            const rngRing = createRng(\`\${entry.id}:callout:1\`);
             group.appendChild(
-              makeSvg("circle", {
-                class: "ag-ann-beacon-ring",
-                cx: round1(ax),
-                cy: round1(ay),
-                r: 11,
-                fill: pal.haloSoft,
+              makeSvg("path", {
+                d: buildHandCircle(ax, ay, 6.5, 6.5, rngRing, { sweep: Math.PI * 2.08, jitter: 0.025, spiralScale: 0.22 }),
+                fill: "none",
+                stroke: pal.ink,
+                "stroke-width": 1.35,
+                "stroke-opacity": 0.78,
+                "stroke-linecap": "round",
               })
             );
             group.appendChild(
               makeSvg("circle", {
                 cx: round1(ax),
                 cy: round1(ay),
-                r: 5.5,
-                fill: pal.stroke,
-                stroke: "#ffffff",
-                "stroke-width": 1.8,
+                r: 2.4,
+                fill: pal.ink,
+                "fill-opacity": 0.94,
               })
             );
             svg.appendChild(group);
           }
         }
 
-        renderWhisper();
+        // Render arrows second so they route cleanly around all placed editorial cards & landmarks
+        for (const item of arrowItems) {
+          const { entry } = item;
+          const pal = pickPalette(entry.color, theme);
+          const group = makeSvg("g", { "data-ann-id": entry.id, "data-ann-action": entry.action });
+          const toM = item.to || item.target;
+          if (!toM) continue;
+          const fromM = item.from;
+          const plan = chooseArrowGeometry(
+            fromM,
+            toM,
+            vp,
+            placedCards,
+            landmarks,
+            allTargetRects,
+            entry.curvature,
+            Boolean(entry.hasExplicitCurvature),
+          );
+          const p1 = plan.from;
+          const p2 = plan.to;
+          const nx = plan.nx;
+          const ny = plan.ny;
+          const qCtrl = plan.qCtrl;
+          const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+
+          // Degree-elevate quadratic -> asymmetric hand-bowed cubic stopping 2.5px shy of tip
+          const rng0 = createRng(\`\${entry.id}:arrow:0\`);
+          const rng1 = createRng(\`\${entry.id}:arrow:1\`);
+          const nudgeMag = clamp(dist * 0.014, 1.0, 3.5);
+          const c1Base = { x: p1.x + (2 / 3) * (qCtrl.x - p1.x), y: p1.y + (2 / 3) * (qCtrl.y - p1.y) };
+          const c2Base = { x: p2.x + (2 / 3) * (qCtrl.x - p2.x), y: p2.y + (2 / 3) * (qCtrl.y - p2.y) };
+          const c1 = { x: c1Base.x + nx * rng0(-nudgeMag, nudgeMag), y: c1Base.y + ny * rng0(-nudgeMag, nudgeMag) };
+          const c2 = { x: c2Base.x + nx * rng0(-nudgeMag, nudgeMag), y: c2Base.y + ny * rng0(-nudgeMag, nudgeMag) };
+          const ang = Math.atan2(p2.y - c2.y, p2.x - c2.x);
+          const shaftEnd = { x: p2.x - Math.cos(ang) * 2.5, y: p2.y - Math.sin(ang) * 2.5 };
+          const shaftD = \`M \${round1(p1.x)} \${round1(p1.y)} C \${round1(c1.x)} \${round1(c1.y)}, \${round1(c2.x)} \${round1(c2.y)}, \${round1(shaftEnd.x)} \${round1(shaftEnd.y)}\`;
+
+          const shaftPath = makeSvg("path", {
+            class: "ag-ann-draw",
+            d: shaftD,
+            pathLength: 100,
+            fill: "none",
+            stroke: pal.ink,
+            "stroke-width": 2.2,
+            "stroke-linecap": "round",
+            "stroke-opacity": 0.94,
+          });
+          shaftPath.style.animationDuration = "320ms";
+          group.appendChild(shaftPath);
+
+          // Calligraphic mid-belly swell pass via de Casteljau subdivision t in [0.14, 0.86]
+          const belly = subdivideCubic(p1, c1, c2, shaftEnd, 0.14, 0.86);
+          const off1 = rng1(-0.6, 0.6);
+          const off2 = rng1(-0.6, 0.6);
+          const bellyD = \`M \${round1(belly[0].x)} \${round1(belly[0].y)} C \${round1(belly[1].x + nx * off1)} \${round1(belly[1].y + ny * off1)}, \${round1(belly[2].x + nx * off2)} \${round1(belly[2].y + ny * off2)}, \${round1(belly[3].x)} \${round1(belly[3].y)}\`;
+          const bellyPath = makeSvg("path", {
+            class: "ag-ann-draw",
+            d: bellyD,
+            pathLength: 100,
+            fill: "none",
+            stroke: pal.inkSoft,
+            "stroke-width": 1.25,
+            "stroke-linecap": "round",
+            "stroke-opacity": 0.36,
+          });
+          bellyPath.style.animationDelay = "65ms";
+          bellyPath.style.animationDuration = "280ms";
+          group.appendChild(bellyPath);
+
+          // Two-stroke open calligraphic V-arrowhead (zero filled dart/triangle marker)
+          const L1 = clamp(dist * 0.085, 10.5, 14.5) * rng0(0.94, 1.06);
+          const L2 = L1 * rng0(0.92, 1.07);
+          const a1 = ang + Math.PI + (0.49 + rng0(-0.05, 0.06));
+          const a2 = ang + Math.PI - (0.49 + rng0(-0.05, 0.06));
+          const axisX = Math.cos(ang + Math.PI);
+          const axisY = Math.sin(ang + Math.PI);
+
+          const buildBarbD = (angle, len) => {
+            const bx = p2.x + Math.cos(angle) * len;
+            const by = p2.y + Math.sin(angle) * len;
+            const mx = (p2.x + bx) / 2;
+            const my = (p2.y + by) / 2;
+            const bvx = bx - p2.x;
+            const bvy = by - p2.y;
+            const bl = Math.hypot(bvx, bvy) || 1;
+            let bnx = -bvy / bl;
+            let bny = bvx / bl;
+            if (bnx * axisX + bny * axisY < 0) { bnx = -bnx; bny = -bny; }
+            return \`M \${round1(p2.x)} \${round1(p2.y)} Q \${round1(mx + bnx * 1.4)} \${round1(my + bny * 1.4)} \${round1(bx)} \${round1(by)}\`;
+          };
+
+          const barb1 = makeSvg("path", {
+            class: "ag-ann-draw",
+            d: buildBarbD(a1, L1),
+            pathLength: 100,
+            fill: "none",
+            stroke: pal.ink,
+            "stroke-width": 2.15,
+            "stroke-linecap": "round",
+            "stroke-opacity": 0.94,
+          });
+          barb1.style.animationDelay = "230ms";
+          barb1.style.animationDuration = "140ms";
+          group.appendChild(barb1);
+
+          const barb2 = makeSvg("path", {
+            class: "ag-ann-draw",
+            d: buildBarbD(a2, L2),
+            pathLength: 100,
+            fill: "none",
+            stroke: pal.ink,
+            "stroke-width": 2.15,
+            "stroke-linecap": "round",
+            "stroke-opacity": 0.94,
+          });
+          barb2.style.animationDelay = "280ms";
+          barb2.style.animationDuration = "140ms";
+          group.appendChild(barb2);
+
+          svg.appendChild(group);
+
+          if (entry.label || entry.detail || entry.badge) {
+            const isMicro = Boolean(entry.label) && !entry.detail && !entry.badge && String(entry.label).trim().length <= 42;
+            if (isMicro) {
+              const microCard = buildCardDom(entry, pal, true);
+              cardsLayer.appendChild(microCard);
+              placeArrowMicroCaption(p1, c1, c2, shaftEnd, microCard, placedCards, vp, landmarks, allTargetRects);
+            } else {
+              const apex = evalCubic(p1, c1, c2, shaftEnd, 0.5);
+              appendCard(entry, pal, { left: apex.x - 8, top: apex.y - 8, right: apex.x + 8, bottom: apex.y + 8, width: 16, height: 16 });
+            }
+          }
+        }
+
+        renderWhisper(theme);
       };
 
-      const renderWhisper = () => {
+      const makeCloseCrossIcon = () => {
+        const icon = makeSvg("svg", { width: "10", height: "10", viewBox: "0 0 10 10", fill: "none", "aria-hidden": "true" });
+        icon.appendChild(
+          makeSvg("path", {
+            d: "M 2 2 L 8 8 M 8 2 L 2 8",
+            stroke: "currentColor",
+            "stroke-width": "1.4",
+            "stroke-linecap": "round",
+          })
+        );
+        return icon;
+      };
+
+      const renderWhisper = (theme = "light") => {
         clearAllChildren(whisper);
-        const dot = document.createElement("span");
-        dot.className = "ag-ann-whisper-dot";
-        whisper.appendChild(dot);
 
         if (ctrl.tour) {
           const total = ctrl.tour.steps.length;
           const idx = ctrl.tour.index;
+          const activeStep = ctrl.tour.steps[idx];
+          const pal = pickPalette(activeStep?.color || "emerald", theme);
+
           const status = document.createElement("span");
           status.className = "ag-ann-whisper-status";
-          status.textContent = \`Step \${idx + 1} of \${total}\`;
+          status.textContent = \`\${String(idx + 1).padStart(2, "0")} / \${String(total).padStart(2, "0")}\`;
           whisper.appendChild(status);
 
           const sep1 = document.createElement("span");
@@ -5324,7 +6692,8 @@ export function buildAnnotatePageExpr(spec = {}) {
           const backBtn = document.createElement("button");
           backBtn.type = "button";
           backBtn.className = "ag-ann-whisper-btn ag-ann-tour-back";
-          backBtn.textContent = "Back";
+          backBtn.setAttribute("aria-label", "Previous step");
+          backBtn.textContent = "\\u2039";
           backBtn.disabled = idx <= 0;
           backBtn.addEventListener?.("click", (ev) => {
             ev.stopPropagation?.();
@@ -5335,7 +6704,9 @@ export function buildAnnotatePageExpr(spec = {}) {
           const nextBtn = document.createElement("button");
           nextBtn.type = "button";
           nextBtn.className = "ag-ann-whisper-btn ag-ann-primary ag-ann-tour-next";
-          nextBtn.textContent = idx + 1 < total ? "Next" : "Done";
+          nextBtn.setAttribute("aria-label", idx + 1 < total ? "Next step" : "Finish tour");
+          nextBtn.textContent = idx + 1 < total ? "\\u203A" : "Done";
+          nextBtn.style.color = pal.ink;
           nextBtn.addEventListener?.("click", (ev) => {
             ev.stopPropagation?.();
             if (idx + 1 < total) {
@@ -5353,17 +6724,18 @@ export function buildAnnotatePageExpr(spec = {}) {
           const clearBtn = document.createElement("button");
           clearBtn.type = "button";
           clearBtn.className = "ag-ann-whisper-btn ag-ann-clear-btn";
-          clearBtn.textContent = "Clear";
+          clearBtn.setAttribute("aria-label", "Clear annotations");
+          clearBtn.appendChild(makeCloseCrossIcon());
           clearBtn.addEventListener?.("click", (ev) => {
             ev.stopPropagation?.();
             ctrl.destroy({ silent: false });
           });
           whisper.appendChild(clearBtn);
         } else {
-          const hint = document.createElement("span");
-          hint.className = "ag-ann-whisper-status";
-          hint.textContent = "Esc to clear";
-          whisper.appendChild(hint);
+          const keyHint = document.createElement("span");
+          keyHint.className = "ag-ann-whisper-key";
+          keyHint.textContent = "Esc";
+          whisper.appendChild(keyHint);
 
           const sep = document.createElement("span");
           sep.className = "ag-ann-whisper-sep";
@@ -5372,7 +6744,8 @@ export function buildAnnotatePageExpr(spec = {}) {
           const clearBtn = document.createElement("button");
           clearBtn.type = "button";
           clearBtn.className = "ag-ann-whisper-btn ag-ann-clear-btn";
-          clearBtn.textContent = "Clear";
+          clearBtn.setAttribute("aria-label", "Clear annotations");
+          clearBtn.appendChild(makeCloseCrossIcon());
           clearBtn.addEventListener?.("click", (ev) => {
             ev.stopPropagation?.();
             ctrl.destroy({ silent: false });
@@ -5504,6 +6877,7 @@ export function buildAnnotatePageExpr(spec = {}) {
         host,
         shadow,
         root,
+        hlSvg,
         svg,
         cardsLayer,
         whisper,
@@ -5569,6 +6943,7 @@ export function buildAnnotatePageExpr(spec = {}) {
               detail: step.detail || "",
               badge: step.badge != null ? String(step.badge) : String(idx + 1),
               color: step.color || "emerald",
+              style: step.style || "",
               dim: step.dim !== false,
             });
             if (step.arrow) {
@@ -5834,6 +7209,7 @@ export function buildAnnotatePageExpr(spec = {}) {
           label,
           detail,
           badge,
+          style: it.style || rawSpec.style || "",
           dim: act === "spotlight" ? dim : false,
         });
         addedIds.push(id);

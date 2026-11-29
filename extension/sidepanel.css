@@ -2537,7 +2537,7 @@ html[data-theme="dark"] .md-body code {
   line-height: 1.56;
 }
 
-/* Borderless Editorial Tables (Airy Padding + Whisper Row Tint, Zero Divider Lines) */
+/* Tufte Horizontal-Hairline Editorial Tables (Zero Zebra Striping, Zero CSS Borders) */
 .table-scroll-wrap {
   margin: 10px 0 12px;
   overflow-x: auto;
@@ -2545,46 +2545,75 @@ html[data-theme="dark"] .md-body code {
   border-radius: 0;
 }
 
-.md-body table {
+.md-body table:not(.lui-compare-table) {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
   font-family: var(--font-sans);
   font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 
-.md-body th,
-.md-body td {
-  padding: 7px 10px;
+.md-body table:not(.lui-compare-table) th,
+.md-body table:not(.lui-compare-table) td {
+  padding: 8px 6px;
   border: none;
   border-bottom: none;
+  border-radius: 0;
   text-align: left;
+  vertical-align: top;
 }
 
-.md-body th {
-  padding: 4px 10px 7px;
-  background: transparent;
+.md-body table:not(.lui-compare-table) th:first-child,
+.md-body table:not(.lui-compare-table) td:first-child {
+  padding-left: 2px;
+}
+
+.md-body table:not(.lui-compare-table) th:last-child,
+.md-body table:not(.lui-compare-table) td:last-child {
+  padding-right: 2px;
+}
+
+.md-body table:not(.lui-compare-table) th {
+  padding: 6px 6px 8px;
+  background-color: transparent;
+  background-image: linear-gradient(
+    var(--lui-hairline-strong, var(--hairline-popover)),
+    var(--lui-hairline-strong, var(--hairline-popover))
+  );
+  background-size: 100% 1px;
+  background-repeat: no-repeat;
+  background-position: bottom;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  white-space: nowrap;
+  word-break: normal;
 }
 
-.md-body tbody tr:nth-child(odd) td {
-  background: rgba(31, 30, 29, 0.028);
+.md-body table:not(.lui-compare-table) th:first-child {
+  padding-left: 2px;
 }
 
-html[data-theme="dark"] .md-body tbody tr:nth-child(odd) td {
-  background: rgba(255, 255, 255, 0.035);
+.md-body table:not(.lui-compare-table) th:last-child {
+  padding-right: 2px;
 }
 
-.md-body tbody td:first-child {
-  border-radius: 7px 0 0 7px;
+.md-body table:not(.lui-compare-table) tbody tr td {
+  background-color: transparent;
+  background-image: linear-gradient(
+    var(--lui-hairline, var(--hairline-subtle)),
+    var(--lui-hairline, var(--hairline-subtle))
+  );
+  background-size: 100% 1px;
+  background-repeat: no-repeat;
+  background-position: bottom;
 }
 
-.md-body tbody td:last-child {
-  border-radius: 0 7px 7px 0;
+.md-body table:not(.lui-compare-table) tbody tr:last-child td {
+  background-image: none;
 }
 
 /* Pill-Free Show-Don't-Tell Text Shimmer Contract (Preserved Exactly) */

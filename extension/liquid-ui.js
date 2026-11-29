@@ -482,6 +482,52 @@
     return svg;
   }
 
+  function checkboxIconSvg(checked) {
+    const svg = svgEl("svg", {
+      viewBox: "0 0 16 16",
+      width: "15",
+      height: "15",
+      "aria-hidden": "true",
+    });
+    if (checked) {
+      svg.appendChild(
+        svgEl("rect", {
+          x: "1",
+          y: "1",
+          width: "14",
+          height: "14",
+          rx: "3.4",
+          fill: "currentColor",
+          stroke: "none",
+        }),
+      );
+      svg.appendChild(
+        svgEl("path", {
+          d: "M4.5 8.2L7 10.7L11.6 5.6",
+          fill: "none",
+          stroke: "var(--primary-fg)",
+          "stroke-width": "1.7",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        }),
+      );
+    } else {
+      svg.appendChild(
+        svgEl("rect", {
+          x: "1.25",
+          y: "1.25",
+          width: "13.5",
+          height: "13.5",
+          rx: "3.2",
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": "1.35",
+        }),
+      );
+    }
+    return svg;
+  }
+
   // ==========================================================================
   // Formatting & Normalization Helpers
   // ==========================================================================
@@ -781,7 +827,7 @@
     return out;
   }
 
-  function createShowOnPageButton(spotlightSpec, opts, { className = "lui-tonal-btn lui-show-on-page-btn", registerTimer = null } = {}) {
+  function createShowOnPageButton(spotlightSpec, opts, { className = "lui-ghost-btn lui-show-on-page-btn", registerTimer = null } = {}) {
     let resetTimer = null;
     const iconSlot = el("span", "lui-show-on-page-icon", iconSvg("target", 12));
     const labelSpan = el("span", { text: "Show on page" });
@@ -1074,7 +1120,7 @@
             el(
               "span",
               "lui-legend-item",
-              el("span", { className: "lui-legend-swatch", style: { background: s.color } }),
+              el("span", { className: "lui-legend-swatch is-line", style: { background: s.color } }),
               s.name,
             ),
           ),
@@ -1125,7 +1171,7 @@
       const labelChildren = [];
       if (formulaVarIds.has(inp.id)) {
         labelChildren.push(
-          el("span", { className: "lui-var-dot", style: { background: inp.accentColor } }),
+          el("span", { className: "lui-var-tick", style: { background: inp.accentColor } }),
         );
       }
       labelChildren.push(el("span", { className: "lui-slider-label-text", text: inp.label }));
@@ -1326,7 +1372,7 @@
       const W = 320;
       const H = 144;
       const padL = 42;
-      const padR = 12;
+      const padR = 16;
       const padT = 10;
       const padB = 22;
       const plotW = W - padL - padR;
@@ -1387,7 +1433,7 @@
             y: top.toFixed(1),
             width: barW.toFixed(1),
             height: height.toFixed(1),
-            rx: Math.min(3, barW / 2).toFixed(1),
+            rx: Math.min(2, barW / 2).toFixed(1),
             fill: primarySeries.color,
             opacity: plotRefs.hoverIdx === null || plotRefs.hoverIdx === idx ? "0.9" : "0.42",
             class: "lui-svg-bar",
@@ -1411,16 +1457,16 @@
                 d: ghostCmds,
                 fill: "none",
                 stroke: "var(--text-muted)",
-                "stroke-width": "1.5",
+                "stroke-width": "1.35",
                 "stroke-dasharray": "4 3",
-                opacity: "0.35",
+                opacity: "0.38",
                 class: "lui-baseline-ghost",
               }),
             );
           }
         }
 
-        // Single-curve area fill for primary curve when 1 series
+        // Single-curve whisper area wash for primary curve when 1 series
         if (seriesPoints.length === 1) {
           const validPts = points.filter((p) => Number.isFinite(p.y));
           if (validPts.length >= 2) {
@@ -1432,7 +1478,7 @@
                 svgEl(
                   "linearGradient",
                   { id: gradId, x1: "0", y1: "0", x2: "0", y2: "1" },
-                  svgEl("stop", { offset: "0%", "stop-color": primarySeries.color, "stop-opacity": "0.24" }),
+                  svgEl("stop", { offset: "0%", "stop-color": primarySeries.color, "stop-opacity": "0.07" }),
                   svgEl("stop", { offset: "100%", "stop-color": primarySeries.color, "stop-opacity": "0.0" }),
                 ),
               ),
@@ -1464,7 +1510,7 @@
               d: lineCmds,
               fill: "none",
               stroke: s.color,
-              "stroke-width": "2.2",
+              "stroke-width": "1.75",
               "stroke-linecap": "round",
               "stroke-linejoin": "round",
             }),
@@ -1503,18 +1549,18 @@
             y2: padT + plotH,
             stroke: primarySeries.color,
             "stroke-width": "1",
-            "stroke-dasharray": "2 2",
-            opacity: "0.45",
+            "stroke-dasharray": "2 3",
+            opacity: "0.35",
           }),
         );
         svg.appendChild(
           svgEl("circle", {
             cx: ax.toFixed(1),
             cy: ay.toFixed(1),
-            r: "4",
+            r: "3.5",
             fill: "var(--surface-card)",
             stroke: primarySeries.color,
-            "stroke-width": "2.2",
+            "stroke-width": "1.75",
           }),
         );
         const xLabelName = matchingSlider?.label || plot.xLabel || xVar;
@@ -1656,7 +1702,7 @@
     const readoutEl = el("div", { className: "lui-chart-readout" });
     const svg = svgEl("svg", {
       class: "lui-chart-svg",
-      viewBox: "0 0 320 176",
+      viewBox: "0 0 320 172",
       role: "img",
       "aria-label": spec.title || "Interactive chart",
     });
@@ -1664,11 +1710,12 @@
     const chartWrap = el(
       "div",
       "lui-chart-wrap",
-      el("div", "lui-chart-top", el("span", { className: "lui-chart-caption", text: data.unit ? `Unit: ${data.unit}` : "" }), readoutEl),
+      el("div", "lui-chart-top", el("span", { className: "lui-chart-caption", text: data.unit ? data.unit : "" }), readoutEl),
       svg,
     );
 
     const legendWrap = el("div", "lui-chart-legend");
+    const legendSwatchCls = data.variant === "bar" ? "lui-legend-swatch" : "lui-legend-swatch is-line";
     if (data.series.length > 1) {
       data.series.forEach((s, sIdx) => {
         const btn = el(
@@ -1690,7 +1737,7 @@
               draw();
             },
           },
-          el("span", { className: "lui-legend-swatch", style: { background: s.color } }),
+          el("span", { className: legendSwatchCls, style: { background: s.color } }),
           s.name,
         );
         legendWrap.appendChild(btn);
@@ -1704,7 +1751,7 @@
       clearNode(readoutEl);
       const visible = data.series.map((s, idx) => ({ s, idx })).filter(({ idx }) => !hiddenSeries.has(idx));
       if (catIdx === null || catIdx === undefined || catIdx < 0 || catIdx >= data.labels.length) {
-        readoutEl.textContent = "Hover to inspect";
+        readoutEl.textContent = "";
         return;
       }
       const label = data.labels[catIdx];
@@ -1756,10 +1803,10 @@
       }
 
       const W = 320;
-      const H = 176;
+      const H = 172;
       const padL = 42;
       const padR = 12;
-      const padT = 12;
+      const padT = 8;
       const padB = 26;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
@@ -1792,7 +1839,7 @@
 
       if (data.variant === "bar") {
         const catSlot = plotW / nCats;
-        const groupPad = Math.min(8, catSlot * 0.16);
+        const groupPad = Math.min(10, catSlot * 0.2);
         const groupW = Math.max(4, catSlot - groupPad * 2);
         const subGap = visible.length > 1 ? 2 : 0;
         const barW = Math.max(3, (groupW - subGap * (visible.length - 1)) / visible.length);
@@ -1818,9 +1865,9 @@
               y: top.toFixed(1),
               width: barW.toFixed(1),
               height: height.toFixed(1),
-              rx: Math.min(4, barW / 2).toFixed(1),
+              rx: Math.min(2, barW / 2).toFixed(1),
               fill,
-              opacity: dimOthers ? "0.38" : "0.94",
+              opacity: dimOthers ? "0.35" : "0.92",
               class: "lui-svg-bar",
             });
             svg.appendChild(bar);
@@ -1872,7 +1919,9 @@
       } else {
         // Line or Area
         const isArea = data.variant === "area";
-        const xForCat = (c) => (nCats === 1 ? padL + plotW / 2 : padL + (c / (nCats - 1)) * plotW);
+        const xInset = nCats > 1 ? 7 : 0;
+        const xForCat = (c) =>
+          nCats === 1 ? padL + plotW / 2 : padL + xInset + (c / (nCats - 1)) * (plotW - xInset * 2);
         const defs = svgEl("defs");
         svg.appendChild(defs);
 
@@ -1927,8 +1976,8 @@
                 svgEl(
                   "linearGradient",
                   { id: gid, x1: "0", y1: "0", x2: "0", y2: "1" },
-                  svgEl("stop", { offset: "0%", "stop-color": s.color, "stop-opacity": "0.24" }),
-                  svgEl("stop", { offset: "100%", "stop-color": s.color, "stop-opacity": "0.01" }),
+                  svgEl("stop", { offset: "0%", "stop-color": s.color, "stop-opacity": "0.07" }),
+                  svgEl("stop", { offset: "100%", "stop-color": s.color, "stop-opacity": "0.0" }),
                 ),
               );
               const baseY = (padT + plotH).toFixed(1);
@@ -1945,7 +1994,7 @@
                 d: lineD,
                 fill: "none",
                 stroke: s.color,
-                "stroke-width": "2.2",
+                "stroke-width": "1.75",
                 "stroke-linecap": "round",
                 "stroke-linejoin": "round",
               }),
@@ -1954,14 +2003,15 @@
 
           for (const p of pts) {
             const isActive = activeIdx === p.c;
+            if (!isActive && nCats > 8) continue;
             svg.appendChild(
               svgEl("circle", {
                 cx: p.x.toFixed(1),
                 cy: p.y.toFixed(1),
-                r: isActive ? "4.5" : nCats <= 10 ? "2.6" : "0",
-                fill: isActive ? "var(--surface-card)" : s.color,
+                r: isActive ? "3.8" : "2",
+                fill: "var(--surface-card)",
                 stroke: s.color,
-                "stroke-width": isActive ? "2.2" : "0",
+                "stroke-width": isActive ? "1.8" : "1.35",
                 class: "lui-svg-point",
               }),
             );
@@ -2063,7 +2113,7 @@
       clearNode(svg);
       const cx = 80;
       const cy = 80;
-      const r = 56;
+      const r = 60;
       const circ = 2 * Math.PI * r;
       const positiveCount = items.filter((it) => it.value > 0).length;
       let offset = 0;
@@ -2072,7 +2122,7 @@
         if (it.value <= 0) return;
         const frac = it.value / total;
         const dash = frac * circ;
-        const gap = positiveCount > 1 ? Math.min(2.5, dash * 0.25) : 0;
+        const gap = positiveCount > 1 ? Math.min(2, dash * 0.2) : 0;
         const segLen = Math.max(0.5, dash - gap);
         const isActive = activeIdx === idx;
         const dimmed = activeIdx !== null && !isActive;
@@ -2083,11 +2133,11 @@
           r,
           fill: "none",
           stroke: it.color,
-          "stroke-width": isActive ? "23" : "19",
+          "stroke-width": isActive ? "13.5" : "11",
           "stroke-dasharray": `${segLen.toFixed(2)} ${Math.max(0, circ - segLen).toFixed(2)}`,
           "stroke-dashoffset": (-offset).toFixed(2),
           transform: `rotate(-90 ${cx} ${cy})`,
-          opacity: dimmed ? "0.4" : "1",
+          opacity: dimmed ? "0.38" : "1",
           style: "cursor: pointer; transition: stroke-width 140ms ease, opacity 140ms ease;",
         });
 
@@ -2367,7 +2417,7 @@
               renderQuizStage();
             },
           },
-          el("span", "lui-quiz-opt-left", el("span", { className: "lui-quiz-letter", text: letter }), el("span", { text: optText })),
+          el("span", "lui-quiz-opt-left", el("span", { className: "lui-quiz-letter", text: `${letter}.` }), el("span", { text: optText })),
           trailingIcon,
         );
         optsList.appendChild(btn);
@@ -2400,7 +2450,7 @@
         "button",
         {
           type: "button",
-          className: isLast && isAnswered ? "lui-tonal-btn is-primary" : "lui-tonal-btn",
+          className: isAnswered ? "lui-tonal-btn lui-quiz-next is-primary" : "lui-tonal-btn lui-quiz-next",
           onClick: () => {
             if (!isLast) {
               cursor++;
@@ -2504,7 +2554,7 @@
         text: flipped ? item.back : item.front,
       });
 
-      const cueLeft = el("span", { text: flipped ? "Tap to see prompt" : "Tap or press Space to flip" });
+      const cueLeft = el("span", { text: flipped ? "Tap to see prompt" : "Space to flip" });
       const cueChildren = [cueLeft];
 
       if (!flipped && item.hint) {
@@ -2565,8 +2615,10 @@
         "button",
         {
           type: "button",
-          className: "lui-ghost-btn",
+          className: "lui-ghost-btn lui-flashcard-icon-btn",
           disabled: idx === 0,
+          title: "Previous card",
+          "aria-label": "Previous card",
           onClick: () => {
             if (idx > 0) {
               idx--;
@@ -2577,7 +2629,6 @@
           },
         },
         iconSvg("chevronLeft", 13),
-        "Prev",
       );
 
       const flipBtn = el(
@@ -2597,8 +2648,10 @@
         "button",
         {
           type: "button",
-          className: "lui-ghost-btn",
+          className: "lui-ghost-btn lui-flashcard-icon-btn",
           disabled: idx >= order.length - 1,
+          title: "Next card",
+          "aria-label": "Next card",
           onClick: () => {
             if (idx < order.length - 1) {
               idx++;
@@ -2608,7 +2661,6 @@
             }
           },
         },
-        "Next",
         iconSvg("chevronRight", 13),
       );
 
@@ -2616,7 +2668,9 @@
         "button",
         {
           type: "button",
-          className: "lui-tonal-btn",
+          className: "lui-ghost-btn",
+          title: "Review again",
+          "aria-label": "Review again",
           onClick: () => {
             mastered.delete(curCardId);
             if (idx < order.length - 1) idx++;
@@ -2625,8 +2679,7 @@
             renderDeck();
           },
         },
-        iconSvg("reset", 12),
-        "Review again",
+        "Again",
       );
 
       const gotItBtn = el(
@@ -2824,7 +2877,7 @@
               renderItems();
             },
           },
-          it.checked ? iconSvg("check", 11) : null,
+          checkboxIconSvg(it.checked),
         );
 
         const labelBtn = el("button", {
@@ -3128,7 +3181,7 @@
             el("button", {
               type: "button",
               className: `lui-step-pill${isCurrent ? " is-active" : isVisited ? " is-visited" : ""}`,
-              text: String(sIdx + 1),
+              text: String(sIdx + 1).padStart(2, "0"),
               title: sItem.title || `Step ${sIdx + 1}`,
               "aria-label": `Go to step ${sIdx + 1}: ${sItem.title || `Step ${sIdx + 1}`}`,
               "aria-current": isCurrent ? "step" : undefined,
@@ -3266,27 +3319,31 @@
           disabled: isFirst,
           onClick: () => stepTo(idx - 1),
         },
-        iconSvg("chevronLeft", 13),
+        iconSvg("chevronLeft", 12),
         "Back",
       );
 
-      const actionButtons = [];
+      const navLeftButtons = [backBtn];
       if (step.spotlight && typeof opts.onAnnotatePage === "function") {
-        actionButtons.push(
+        navLeftButtons.push(
           createShowOnPageButton(step.spotlight, opts, {
-            className: "lui-tonal-btn lui-show-on-page-btn lui-guided-show-btn",
+            className: "lui-ghost-btn lui-show-on-page-btn lui-guided-show-btn",
             registerTimer: (t) => {
               showResetTimer = t;
             },
           }),
         );
       }
+
+      const actionButtons = [];
       if (typeof opts.onFollowUp === "function") {
         const verifyBtn = el(
           "button",
           {
             type: "button",
-            className: "lui-tonal-btn lui-guided-verify-btn",
+            className: "lui-ghost-btn lui-guided-verify-btn",
+            title: "Check my progress",
+            "aria-label": "Check my progress",
             onClick: () => {
               const titleLabel =
                 typeof spec?.title === "string" && spec.title.trim() ? spec.title.trim() : "this walkthrough";
@@ -3294,8 +3351,7 @@
               opts.onFollowUp(step.verifyPrompt || fallbackPrompt);
             },
           },
-          iconSvg("spark", 12),
-          "Check my progress",
+          "Check",
         );
         actionButtons.push(verifyBtn);
       }
@@ -3314,12 +3370,19 @@
             }
           },
         },
-        isLast ? (completed ? "Completed" : "Mark done") : "Next step",
-        isLast ? iconSvg("check", 12) : iconSvg("chevronRight", 13),
+        isLast ? (completed ? "Completed" : "Mark done") : "Next",
+        isLast ? (completed ? iconSvg("check", 12) : null) : iconSvg("chevronRight", 12),
       );
       actionButtons.push(nextBtn);
 
-      stage.appendChild(el("div", "lui-guided-nav", backBtn, el("div", "lui-guided-actions", actionButtons)));
+      stage.appendChild(
+        el(
+          "div",
+          "lui-guided-nav",
+          el("div", "lui-guided-nav-left", navLeftButtons),
+          el("div", "lui-guided-actions", actionButtons),
+        ),
+      );
     }
 
     renderStep();
@@ -3432,7 +3495,7 @@
     const hasSublabels = nodes.some((n) => Boolean(n.sublabel));
     const nodeW = direction === "lr" ? 114 : 126;
     const nodeH = hasSublabels ? 46 : 36;
-    const gapMain = direction === "lr" ? 44 : 40;
+    const gapMain = 48;
     const gapCross = direction === "lr" ? 16 : 18;
     const pad = 14;
     const maxPerLayer = Math.max(1, ...layers.map((l) => l.length));
@@ -3508,11 +3571,27 @@
 
     // Build SVG <defs>, edges, and interactive node <g> elements ONCE so hover/click/keydown
     // preserve keyboard focus and smooth CSS opacity/stroke transitions.
-    const makeMarker = (id, fill) =>
+    const makeMarker = (id, strokeColor) =>
       svgEl(
         "marker",
-        { id, viewBox: "0 0 10 10", refX: "8.5", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" },
-        svgEl("path", { d: "M1 1.5 L8.5 5 L1 8.5 Z", fill }),
+        {
+          id,
+          viewBox: "0 0 10 10",
+          refX: "8.2",
+          refY: "5",
+          markerWidth: "6.5",
+          markerHeight: "7",
+          markerUnits: "userSpaceOnUse",
+          orient: "auto-start-reverse",
+        },
+        svgEl("path", {
+          d: "M2.5 2.1 Q5.4 3.9 8.2 5 M2.5 7.9 Q5.4 6.1 8.2 5",
+          fill: "none",
+          stroke: strokeColor,
+          "stroke-width": "1.35",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        }),
       );
     svg.appendChild(
       svgEl("defs", {}, makeMarker(markerId, "var(--text-muted)"), makeMarker(markerActiveId, "var(--accent-warm)")),
@@ -3571,7 +3650,7 @@
           },
           svgEl("rect", {
             x: (mx - bgW / 2).toFixed(1),
-            y: (my - bgH / 2 - 2).toFixed(1),
+            y: (my - bgH / 2 - 1).toFixed(1),
             width: bgW.toFixed(1),
             height: String(bgH),
             rx: "4",
@@ -3582,7 +3661,7 @@
             "text",
             {
               x: mx.toFixed(1),
-              y: (my + 1.5).toFixed(1),
+              y: (my + 2.2).toFixed(1),
               "text-anchor": "middle",
               class: "lui-diagram-edge-label",
             },
@@ -3612,33 +3691,25 @@
         y: pos.y.toFixed(1),
         width: nodeW,
         height: nodeH,
-        rx: "10",
+        rx: "6",
         fill: "var(--surface-card)",
+        stroke: "var(--lui-hairline-strong)",
+        "stroke-width": "1",
         class: "lui-diagram-node-rect",
       });
       g.appendChild(rectEl);
 
-      // Subtle semantic group accent bar on left edge
-      const barEl = svgEl("rect", {
-        x: (pos.x + 6).toFixed(1),
-        y: (pos.y + 8).toFixed(1),
-        width: "3",
-        height: String(nodeH - 16),
-        rx: "1.5",
-        fill: node.color,
-      });
-      g.appendChild(barEl);
-
-      const textX = pos.x + 16;
+      const textX = pos.cx;
       g.appendChild(
         svgEl(
           "text",
           {
             x: textX.toFixed(1),
             y: (pos.y + (node.sublabel ? 19 : nodeH / 2 + 4)).toFixed(1),
+            "text-anchor": "middle",
             class: "lui-diagram-node-label",
           },
-          truncateSvgText(node.label, direction === "lr" ? 14 : 16),
+          truncateSvgText(node.label, direction === "lr" ? 15 : 17),
         ),
       );
       if (node.sublabel) {
@@ -3648,9 +3719,10 @@
             {
               x: textX.toFixed(1),
               y: (pos.y + 34).toFixed(1),
+              "text-anchor": "middle",
               class: "lui-diagram-node-sub",
             },
-            truncateSvgText(node.sublabel, direction === "lr" ? 16 : 18),
+            truncateSvgText(node.sublabel, direction === "lr" ? 17 : 19),
           ),
         );
       }
@@ -3689,7 +3761,7 @@
         }
       });
 
-      nodeRefs.set(node.id, { node, g, rectEl, barEl });
+      nodeRefs.set(node.id, { node, g, rectEl });
       svg.appendChild(g);
     });
 
@@ -3701,7 +3773,7 @@
         const isEdgeActive = Boolean(connected && connected.has(edge.from) && connected.has(edge.to));
         const isDimmed = Boolean(connected && !isEdgeActive);
         pathEl.setAttribute("stroke", isEdgeActive ? "var(--accent-warm)" : "var(--text-muted)");
-        pathEl.setAttribute("stroke-width", isEdgeActive ? "2" : "1.4");
+        pathEl.setAttribute("stroke-width", isEdgeActive ? "1.8" : "1.4");
         pathEl.setAttribute("opacity", isDimmed ? "0.2" : isEdgeActive ? "0.95" : "0.48");
         pathEl.setAttribute("marker-end", `url(#${isEdgeActive ? markerActiveId : markerId})`);
         if (labelEl) {
@@ -3709,13 +3781,14 @@
         }
       }
 
-      for (const { node, g, rectEl, barEl } of nodeRefs.values()) {
+      for (const { node, g, rectEl } of nodeRefs.values()) {
         const isFocus = node.id === activeId;
         const isDimmed = Boolean(connected && !connected.has(node.id));
         g.setAttribute("class", `lui-diagram-node${isFocus ? " is-active" : ""}${isDimmed ? " is-dimmed" : ""}`);
         g.setAttribute("aria-pressed", String(node.id === selectedId));
-        rectEl.setAttribute("fill", isFocus ? "var(--accent-warm-soft)" : "var(--surface-card)");
-        barEl.setAttribute("fill", isFocus ? "var(--accent-warm)" : node.color);
+        rectEl.setAttribute("fill", isFocus ? "var(--lui-node-active-bg)" : "var(--surface-card)");
+        rectEl.setAttribute("stroke", isFocus ? "var(--accent-warm)" : "var(--lui-hairline-strong)");
+        rectEl.setAttribute("stroke-width", isFocus ? "1.5" : "1");
       }
 
       // Inspector strip below SVG
@@ -3746,7 +3819,6 @@
         el(
           "div",
           "lui-diagram-inspector-title",
-          el("span", { className: "lui-var-dot", style: { background: inspected.color } }),
           el("span", { text: inspected.label }),
           inspected.sublabel ? el("span", { className: "lui-diagram-inspector-sub", text: inspected.sublabel }) : null,
         ),
@@ -3888,8 +3960,8 @@
   function buildEdgeLabelPill(mx, my, label, maxChars = 22) {
     const clean = truncateSvgText(label, maxChars);
     if (!clean) return null;
-    const w = Math.max(24, Math.min(138, clean.length * 5.7 + 12));
-    const h = 15;
+    const w = Math.max(20, Math.min(138, clean.length * 5.4 + 8));
+    const h = 13;
     return svgEl(
       "g",
       { class: "lui-visual-inline-tag" },
@@ -3898,7 +3970,7 @@
         y: (my - h / 2).toFixed(1),
         width: w.toFixed(1),
         height: String(h),
-        rx: "4",
+        rx: "3.5",
         fill: "var(--lui-canvas-opaque)",
         class: "lui-visual-label-bg",
       }),
@@ -3906,7 +3978,7 @@
         "text",
         {
           x: mx.toFixed(1),
-          y: (my + 3.2).toFixed(1),
+          y: (my + 3).toFixed(1),
           "text-anchor": "middle",
           class: "lui-visual-edge-label",
         },
@@ -4055,12 +4127,13 @@
     let selectedId = rawInitialSel && elementById.has(rawInitialSel) ? rawInitialSel : null;
     let hoveredId = null;
 
-    // 1. Borderless layer toggles bar (if layers[] defined)
+    // 1. Quiet typographic layer toggles bar (if layers[] defined)
     const layerBtnRefs = new Map();
     if (layers.length > 0) {
       const layerBar = el("div", { className: "lui-visual-layers", role: "group", "aria-label": "Scene layers" });
       for (const layer of layers) {
         const isOn = visibleLayers.has(layer.id);
+        const iconSlot = el("span", "lui-visual-layer-icon", iconSvg(isOn ? "check" : "minus", 11));
         const btn = el(
           "button",
           {
@@ -4080,10 +4153,10 @@
               updateVisualView();
             },
           },
-          el("span", "lui-visual-layer-dot"),
-          el("span", { text: layer.label }),
+          iconSlot,
+          el("span", { className: "lui-visual-layer-label", text: layer.label }),
         );
-        layerBtnRefs.set(layer.id, btn);
+        layerBtnRefs.set(layer.id, { btn, iconSlot });
         layerBar.appendChild(btn);
       }
       bodyMount.appendChild(layerBar);
@@ -4101,11 +4174,27 @@
     const markerPrefix = `lui-vis-arr-${Math.random().toString(36).slice(2, 8)}`;
     const defsEl = svgEl("defs");
     const markerIdsByColor = Object.create(null);
-    const makeVisualMarker = (id, fill) =>
+    const makeVisualMarker = (id, strokeColor) =>
       svgEl(
         "marker",
-        { id, viewBox: "0 0 10 10", refX: "8.2", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" },
-        svgEl("path", { d: "M1.2 1.6 L8.6 5 L1.2 8.4 Z", fill }),
+        {
+          id,
+          viewBox: "0 0 10 10",
+          refX: "8.2",
+          refY: "5",
+          markerWidth: "8",
+          markerHeight: "8",
+          markerUnits: "userSpaceOnUse",
+          orient: "auto-start-reverse",
+        },
+        svgEl("path", {
+          d: "M2.2 2 Q5.4 3.8 8.2 5 M2.2 8 Q5.4 6.2 8.2 5",
+          fill: "none",
+          stroke: strokeColor,
+          "stroke-width": "1.35",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        }),
       );
     for (const key of ["emerald", "terracotta", "teal", "blue", "amber", "violet", "muted"]) {
       const mId = `${markerPrefix}-${key}`;
@@ -4151,7 +4240,7 @@
         const y = safeFinite(raw.y, 16, -vbH, vbH * 2);
         const w = safeFinite(raw.width ?? raw.w, 140, 20, vbW * 2);
         const h = safeFinite(raw.height ?? raw.h, 90, 20, vbH * 2);
-        const rx = safeFinite(raw.rx ?? raw.r, 12, 0, 40);
+        const rx = safeFinite(raw.rx ?? raw.r, 8, 0, 40);
         g.appendChild(
           svgEl("rect", {
             x: x.toFixed(1),
@@ -4159,10 +4248,11 @@
             width: w.toFixed(1),
             height: h.toFixed(1),
             rx: rx.toFixed(1),
-            fill: c.soft,
+            fill: c.stroke,
+            "fill-opacity": "0.035",
             stroke: c.stroke,
-            "stroke-opacity": "0.34",
-            "stroke-width": "1.1",
+            "stroke-opacity": "0.24",
+            "stroke-width": "1",
             "stroke-dasharray": def.dashed ? "4 3" : "3 3",
             class: "lui-visual-zone-rect",
           }),
@@ -4174,7 +4264,7 @@
               "text",
               {
                 x: (x + 10).toFixed(1),
-                y: (y + 16).toFixed(1),
+                y: (y + 15).toFixed(1),
                 class: "lui-visual-zone-label",
                 fill: c.strong,
               },
@@ -4187,7 +4277,7 @@
         const y = safeFinite(raw.y, 24, -vbH, vbH * 2);
         const w = safeFinite(raw.width ?? raw.w, 96, 12, vbW * 2);
         const h = safeFinite(raw.height ?? raw.h, 44, 12, vbH * 2);
-        const rx = safeFinite(raw.rx ?? raw.r, 10, 0, 32);
+        const rx = safeFinite(raw.rx ?? raw.r, 6, 0, 32);
         const useTintedFill = def.filled === true;
         g.appendChild(
           svgEl("rect", {
@@ -4197,28 +4287,16 @@
             height: h.toFixed(1),
             rx: rx.toFixed(1),
             fill: useTintedFill ? c.soft : "var(--surface-card)",
-            stroke: c.stroke,
-            "stroke-opacity": useTintedFill ? "0.52" : "0.32",
-            "stroke-width": def.strokeWidth.toFixed(1),
+            stroke: useTintedFill ? c.stroke : "var(--lui-hairline-strong)",
+            "stroke-opacity": useTintedFill ? "0.48" : "1",
+            "stroke-width": useTintedFill ? def.strokeWidth.toFixed(1) : "1",
             "stroke-dasharray": def.dashed ? "4 3" : undefined,
             class: "lui-visual-shape-rect",
           }),
         );
-        if (!useTintedFill && w >= 42 && h >= 22) {
-          g.appendChild(
-            svgEl("rect", {
-              x: (x + 6).toFixed(1),
-              y: (y + 7).toFixed(1),
-              width: "3",
-              height: Math.max(8, h - 14).toFixed(1),
-              rx: "1.5",
-              fill: c.stroke,
-            }),
-          );
-        }
         if (def.label) {
-          const maxChars = Math.max(6, Math.floor((w - 18) / 6));
-          const cx = x + w / 2 + (!useTintedFill && w >= 42 ? 3 : 0);
+          const maxChars = Math.max(6, Math.floor((w - 14) / 6));
+          const cx = x + w / 2;
           g.appendChild(
             svgEl(
               "text",
@@ -4415,7 +4493,9 @@
         g.appendChild(svgEl("path", strokeAttrs));
 
         if (def.label) {
-          const pill = buildEdgeLabelPill(mx, my, def.label, 20);
+          const segDist = Math.hypot(x2 - x1, y2 - y1);
+          const liftShortStraight = !hasCtrl && curveOffset === 0 && segDist < 72;
+          const pill = buildEdgeLabelPill(mx, liftShortStraight ? my - 10 : my, def.label, 20);
           if (pill) g.appendChild(pill);
         }
       } else if (def.kind === "polyline") {
@@ -4451,7 +4531,13 @@
 
         if (pts.length >= 2) {
           d = buildCatmullRomSvgPath(pts);
-          labelPt = pts[Math.floor(pts.length / 2)];
+          const midF = (pts.length - 1) / 2;
+          const lo = Math.floor(midF);
+          const hi = Math.ceil(midF);
+          labelPt = {
+            x: (pts[lo].x + pts[hi].x) / 2,
+            y: (pts[lo].y + pts[hi].y) / 2,
+          };
         } else {
           const fromPt = parseVisualPoint(raw.from, vbW, vbH);
           const toPt = parseVisualPoint(raw.to, vbW, vbH);
@@ -4512,6 +4598,19 @@
           curveAttrs["marker-end"] = `url(#${markerIdsByColor[c.key] || markerIdsByColor.muted})`;
         }
         g.appendChild(svgEl("path", curveAttrs));
+        if (raw.arrow !== true && pts.length >= 2) {
+          const endPt = pts[pts.length - 1];
+          g.appendChild(
+            svgEl("circle", {
+              cx: endPt.x.toFixed(1),
+              cy: endPt.y.toFixed(1),
+              r: "2.6",
+              fill: "var(--surface-card)",
+              stroke: c.stroke,
+              "stroke-width": "1.4",
+            }),
+          );
+        }
         if (def.label && labelPt) {
           const pill = buildEdgeLabelPill(labelPt.x, labelPt.y, def.label, 20);
           if (pill) g.appendChild(pill);
@@ -4560,8 +4659,11 @@
           svgEl("circle", {
             cx: x.toFixed(1),
             cy: y.toFixed(1),
-            r: "14.5",
-            fill: c.soft,
+            r: "11.5",
+            fill: "none",
+            stroke: c.stroke,
+            "stroke-width": "1.1",
+            "stroke-opacity": "0.5",
             class: "lui-visual-pin-halo",
           }),
         );
@@ -4569,7 +4671,7 @@
           svgEl("circle", {
             cx: x.toFixed(1),
             cy: y.toFixed(1),
-            r: "9.5",
+            r: "7.5",
             fill: c.stroke,
             class: "lui-visual-pin-dot",
           }),
@@ -4579,7 +4681,7 @@
             "text",
             {
               x: x.toFixed(1),
-              y: (y + 3.4).toFixed(1),
+              y: (y + 3.1).toFixed(1),
               "text-anchor": "middle",
               class: "lui-visual-pin-num",
             },
@@ -4587,7 +4689,7 @@
           ),
         );
         if (raw.showLabel === true && def.label) {
-          const pill = buildEdgeLabelPill(x, y - 19, def.label, 18);
+          const pill = buildEdgeLabelPill(x, y - 16, def.label, 18);
           if (pill) g.appendChild(pill);
         }
       }
@@ -4666,7 +4768,7 @@
               updateVisualView();
             },
           },
-          el("span", { className: "lui-visual-stage-num", text: String(sIdx + 1) }),
+          el("span", { className: "lui-visual-stage-num", text: String(sIdx + 1).padStart(2, "0") }),
           el("span", { text: st.label }),
         );
         stageBtnRefs.push(btn);
@@ -4689,10 +4791,12 @@
       const focusId = hoveredId || selectedId;
 
       // Sync layer buttons
-      for (const [lid, btn] of layerBtnRefs.entries()) {
+      for (const [lid, { btn, iconSlot }] of layerBtnRefs.entries()) {
         const on = visibleLayers.has(lid);
         btn.classList.toggle("is-active", on);
         btn.setAttribute("aria-pressed", String(on));
+        clearNode(iconSlot);
+        iconSlot.appendChild(iconSvg(on ? "check" : "minus", 11));
       }
 
       // Sync stage buttons & caption
@@ -4763,9 +4867,7 @@
       }
 
       const displayTitle = inspected.label || (inspected.pinNumber ? `Point ${inspected.pinNumber}` : inspected.id);
-      const titleRowChildren = [
-        el("span", { className: "lui-var-dot", style: { background: inspected.colorToken.stroke } }),
-      ];
+      const titleRowChildren = [];
       if (inspected.pinNumber) {
         titleRowChildren.push(el("span", { className: "lui-visual-inspector-badge", text: `#${inspected.pinNumber}` }));
       }
@@ -5138,7 +5240,7 @@
       while (th.firstChild) {
         inner.appendChild(th.firstChild);
       }
-      const sortIcon = iconSvg("chevronUp", 11);
+      const sortIcon = iconSvg("chevronUp", 10);
       sortIcon.classList.add("lui-sort-icon");
       inner.appendChild(sortIcon);
       th.appendChild(inner);
@@ -5224,7 +5326,7 @@
         "aria-checked": String(initialChecked),
         "aria-label": textWrap.textContent.trim() || "Toggle task",
       },
-      initialChecked ? iconSvg("check", 11) : null,
+      checkboxIconSvg(initialChecked),
     );
 
     boxBtn.addEventListener("click", () => {
@@ -5232,7 +5334,7 @@
       boxBtn.setAttribute("aria-checked", String(next));
       li.classList.toggle("is-checked", next);
       clearNode(boxBtn);
-      if (next) boxBtn.appendChild(iconSvg("check", 11));
+      boxBtn.appendChild(checkboxIconSvg(next));
     });
 
     li.appendChild(boxBtn);

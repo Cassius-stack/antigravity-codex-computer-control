@@ -10664,4 +10664,153 @@ test("v8 Liquid UI visual Interactive SVG Scene, Spatial Bridge (Show on page), 
   assert.match(popupJs, /Workspace group/, "popup.js must render green Antigravity Workspace group summary");
 });
 
+test("v9 Minimalist Swiss Liquid UI Contracts & Dual-World Editorial Ink Parity", () => {
+  const luiCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.css"), "utf8");
+  const luiJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.js"), "utf8");
+  const spCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.css"), "utf8");
+  const bgJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "background.js"), "utf8");
+  const axJs = fs.readFileSync(path.join(PROJECT_ROOT, "src", "browser-ax.mjs"), "utf8");
+
+  // 1. Anti-Cardocalypse & Zero-Border Hairline CSS contracts in liquid-ui.css & sidepanel.css
+  const luiCssNoComments = luiCss.replace(/\/\*[\s\S]*?\*\//g, "");
+  const spCssNoComments = spCss.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(luiCssNoComments, /var\(--lui-subsurface\)/, "liquid-ui.css must have ZERO var(--lui-subsurface) card-in-card box soup usages");
+  assert.match(luiCssNoComments, /--lui-hairline:\s*rgba\(/, "liquid-ui.css must define --lui-hairline zero-border hairline token");
+  assert.match(luiCssNoComments, /--lui-hairline-strong:\s*rgba\(/, "liquid-ui.css must define --lui-hairline-strong token");
+  assert.match(luiCssNoComments, /\.lui-var-chip\s*\{[\s\S]*?background:\s*transparent[\s\S]*?text-decoration-line:\s*underline[\s\S]*?text-decoration-style:\s*dotted/i, "Bret Victor .lui-var-chip must use transparent ink + dotted underline (zero pastel pills)");
+  assert.match(luiCssNoComments, /\.lui-diagram-edge-label-bg[\s\S]*?fill:\s*var\(--surface-card\)/i, "SVG edge-label backdrops must blend seamlessly with open --surface-card");
+  for (const [name, css] of [["liquid-ui.css", luiCssNoComments], ["sidepanel.css", spCssNoComments]]) {
+    assert.doesNotMatch(css, /\bborder:\s*[1-9]\d*(?:\.\d+)?px\s+solid/i, `${name} must have zero solid borders`);
+    assert.doesNotMatch(css, /0\s+0\s+0\s+(?:0?\.[1-9]|[1-9](?:\.\d+)?)px/, `${name} must have zero outline rings`);
+    assert.doesNotMatch(css, /inset\s+0\s+(?:0?\.[5-9]|1(?:\.0+)?)px\s+0/, `${name} must have zero inset shadow hairlines`);
+    assert.doesNotMatch(css, /font-weight:\s*(?:480|520|550|560|620)\b/, `${name} must avoid macOS snap-to-bold weights`);
+  }
+  assert.match(spCssNoComments, /\.md-body\s+table:not\(\.lui-compare-table\)\s+th/, "Markdown table nowrap header styling must scope strictly to :not(.lui-compare-table)");
+
+  // 2. Liquid UI JS Swiss/Tufte widget craft contracts (DOM VM)
+  assert.doesNotMatch(luiJs, /Hover to inspect/, "Chart widget must omit robotic 'Hover to inspect' idle placeholder");
+  const makeNode = (tag, ns = null) => {
+    const attrs = new Map();
+    const cls = new Set();
+    let txt = "";
+    const el = {
+      nodeType: 1,
+      namespaceURI: ns,
+      tagName: String(tag).toUpperCase(),
+      style: {},
+      dataset: {},
+      disabled: false,
+      children: [],
+      childNodes: [],
+      parentNode: null,
+      get firstChild() { return el.childNodes[0] || null; },
+      classList: {
+        add: (...a) => a.forEach((c) => cls.add(c)),
+        remove: (...a) => a.forEach((c) => cls.delete(c)),
+        toggle: (c, f) => { const on = f === undefined ? !cls.has(c) : Boolean(f); if (on) cls.add(c); else cls.delete(c); return on; },
+        contains: (c) => cls.has(c),
+      },
+      set className(v) { cls.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
+      get className() { return [...cls].join(" "); },
+      set textContent(v) { txt = String(v ?? ""); if (txt === "") { el.children = []; el.childNodes = []; } },
+      get textContent() { return txt || el.childNodes.map((c) => (typeof c === "string" ? c : c.textContent || "")).join(""); },
+      set innerHTML(_v) { throw new Error("Trusted Types violation: innerHTML forbidden"); },
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === "class") el.className = String(v); },
+      getAttribute: (k) => attrs.get(k) ?? null,
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild(c) { if (c && typeof c === "object") { c.parentNode = el; el.childNodes.push(c); if (c.nodeType === 1) el.children.push(c); } return c; },
+      removeChild(c) { el.childNodes = el.childNodes.filter((x) => x !== c); el.children = el.children.filter((x) => x !== c); return c; },
+      addEventListener() {},
+      dispatchEvent() {},
+      matches(sel) {
+        for (const part of String(sel).split(",").map((s) => s.trim())) {
+          if (!part) continue;
+          if (part.startsWith(".")) { if (part.slice(1).split(".").every((t) => cls.has(t))) return true; }
+          else if (el.tagName.toLowerCase() === part.toLowerCase()) return true;
+        }
+        return false;
+      },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (r) => { for (const ch of r.children || []) { if (ch.matches?.(sel)) out.push(ch); walk(ch); } };
+        walk(el);
+        return out;
+      },
+    };
+    return el;
+  };
+  const ctx = vm.createContext({
+    window: null,
+    document: {
+      createElement: (t) => makeNode(t),
+      createElementNS: (ns, t) => makeNode(t, ns),
+      createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    Math, Number, String, Array, Object, JSON, Map, Set, RegExp, Promise,
+  });
+  ctx.window = ctx;
+  vm.runInContext(luiJs, ctx, { filename: "extension/liquid-ui.js" });
+  const api = ctx.window.AntigravityLiquidUI;
+
+  // Diagram & visual nodes must have ZERO 3px left accent-stick <rect width="3">
+  const diag = api.renderWidget({
+    type: "diagram",
+    title: "Pipeline",
+    nodes: [{ id: "a", label: "Ingress" }, { id: "b", label: "Worker" }],
+    edges: [{ from: "a", to: "b", label: "gRPC" }],
+  });
+  const diagStickRects = diag.querySelectorAll("rect").filter((r) => Number(r.getAttribute("width")) === 3);
+  assert.equal(diagStickRects.length, 0, "diagram nodes must contain ZERO 3px left accent-stick rects");
+  const diagChevronPaths = diag
+    .querySelectorAll("marker")
+    .flatMap((m) => m.querySelectorAll("path"))
+    .filter((p) => p.getAttribute("fill") === "none");
+  assert.ok(diagChevronPaths.length >= 1, "diagram must use open calligraphic chevron arrowheads (fill='none')");
+
+  const vis = api.renderWidget({
+    type: "visual",
+    title: "Canary Mesh",
+    elements: [
+      { id: "r1", kind: "rect", x: 20, y: 20, width: 100, height: 44, label: "Edge" },
+      { id: "a1", kind: "arrow", from: [120, 42], to: [200, 42], label: "5%" },
+    ],
+  });
+  const visStickRects = vis.querySelectorAll("rect").filter((r) => Number(r.getAttribute("width")) === 3);
+  assert.equal(visStickRects.length, 0, "visual rect nodes must contain ZERO 3px left accent-stick rects");
+
+  // Checklist unchecked item must render crisp inline SVG hairline square
+  const chk = api.renderWidget({
+    type: "checklist",
+    title: "Launch Checks",
+    items: [
+      { label: "Unchecked item", checked: false },
+      { label: "Checked item", checked: true },
+    ],
+  });
+  const checkBoxes = chk.querySelectorAll(".lui-checkbox-btn");
+  assert.equal(checkBoxes.length, 2);
+  assert.ok(checkBoxes.every((b) => Boolean(b.querySelector("svg"))), "Both unchecked and checked checklist items must render crisp inline SVG checkboxes");
+
+  // Guided steps must render boxless zero-padded 01 / 02 stepper indices
+  const guided = api.renderWidget({
+    type: "guided_steps",
+    title: "Rollout",
+    steps: [{ title: "Step A", body: "Do A" }, { title: "Step B", body: "Do B" }],
+  });
+  const stepTexts = guided.querySelectorAll(".lui-step-pill").map((b) => b.textContent.trim());
+  assert.deepEqual(stepTexts, ["01", "02"], "guided_steps must render zero-padded editorial indices 01, 02");
+
+  // 3. Dual-World Editorial Ink Engine Parity (src/browser-ax.mjs <-> extension/background.js)
+  for (const [name, src] of [["src/browser-ax.mjs", axJs], ["extension/background.js", bgJs]]) {
+    assert.match(src, /detectPageTheme/, `${name} must implement detectPageTheme()`);
+    assert.match(src, /mulberry32/, `${name} must implement deterministic seeded mulberry32 PRNG`);
+    assert.match(src, /\.ag-ann-hl-svg[\s\S]*?mix-blend-mode:\s*multiply/i, `${name} must blend .ag-ann-hl-svg via multiply on light pages`);
+    assert.match(src, /\.ag-ann-root\[data-theme="dark"\]\s*\.ag-ann-hl-svg[\s\S]*?mix-blend-mode:\s*screen/i, `${name} must blend .ag-ann-hl-svg via screen on dark pages`);
+    assert.match(src, /position:\s*static;\s*width:\s*0;\s*height:\s*0;\s*overflow:\s*visible/i, `${name} must keep #__ag-annotation-host non-isolating (position:static)`);
+  }
+});
+
 

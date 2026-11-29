@@ -1866,3 +1866,237 @@ test("v8 Emerald Diffusive Edge Glow, On-Page Annotation Engine (All 9 Primitive
   assert.equal(replCalls[2].kind, "clearAnnotations");
   assert.equal(replCalls[2].opts.id, "a1");
 });
+
+test("v9 Editorial Ink On-Page Overlay Contracts: Seeded PRNG Determinism, Non-Isolating Static Host, Blend-Mode Highlighter, Luminance Theme & Zero-Ring Vellum/Obsidian Notes", () => {
+  const createOverlayVm = (bodyBg) => {
+    const elementsById = new Map();
+    const makeNode = (tag, ns = null) => {
+      const attrs = new Map();
+      const cls = new Set();
+      let txt = "";
+      const node = {
+        nodeType: 1,
+        namespaceURI: ns,
+        tagName: String(tag).toUpperCase(),
+        id: "",
+        parentElement: null,
+        parentNode: null,
+        children: [],
+        childNodes: [],
+        shadowRoot: null,
+        isConnected: true,
+        style: { cssText: "", display: "", opacity: "", transform: "", left: "", top: "", width: "", height: "" },
+        _rect: { left: 120, top: 180, width: 170, height: 40, right: 290, bottom: 220 },
+        classList: {
+          add: (...c) => c.forEach((k) => cls.add(k)),
+          remove: (...c) => c.forEach((k) => cls.delete(k)),
+          toggle: (k, f) => {
+            const on = f === undefined ? !cls.has(k) : Boolean(f);
+            if (on) cls.add(k);
+            else cls.delete(k);
+            return on;
+          },
+          contains: (k) => cls.has(k),
+        },
+        set className(v) {
+          cls.clear();
+          String(v || "").split(/\s+/).filter(Boolean).forEach((k) => cls.add(k));
+        },
+        get className() {
+          return [...cls].join(" ");
+        },
+        set textContent(v) {
+          txt = String(v ?? "");
+          if (txt === "") {
+            node.children = [];
+            node.childNodes = [];
+          }
+        },
+        get textContent() {
+          return txt || node.children.map((c) => c.textContent || "").join("");
+        },
+        set innerHTML(_v) {
+          throw new Error("Trusted Types violation: innerHTML forbidden");
+        },
+        set outerHTML(_v) {
+          throw new Error("Trusted Types violation: outerHTML forbidden");
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+          if (k === "id") {
+            node.id = String(v);
+            elementsById.set(node.id, node);
+          } else if (k === "class") {
+            node.className = String(v);
+          }
+        },
+        getAttribute: (k) => (k === "id" ? node.id || null : attrs.get(k) ?? null),
+        hasAttribute: (k) => attrs.has(k) || (k === "id" && Boolean(node.id)),
+        removeAttribute: (k) => attrs.delete(k),
+        appendChild(ch) {
+          ch.parentElement = node;
+          ch.parentNode = node;
+          node.children.push(ch);
+          node.childNodes.push(ch);
+          if (ch.id) elementsById.set(ch.id, ch);
+          return ch;
+        },
+        remove() {
+          if (node.parentNode) {
+            node.parentNode.children = node.parentNode.children.filter((x) => x !== node);
+            node.parentNode.childNodes = node.parentNode.childNodes.filter((x) => x !== node);
+          }
+          if (node.id && elementsById.get(node.id) === node) elementsById.delete(node.id);
+        },
+        attachShadow() {
+          const sr = makeNode("shadow-root");
+          sr.host = node;
+          node.shadowRoot = sr;
+          return sr;
+        },
+        addEventListener() {},
+        removeEventListener() {},
+        getBoundingClientRect: () => ({ ...node._rect }),
+        matches(sel) {
+          for (const part of String(sel).split(",").map((s) => s.trim())) {
+            if (!part) continue;
+            if (part.startsWith("#")) {
+              if (node.id === part.slice(1)) return true;
+            } else if (part.startsWith(".")) {
+              if (part.slice(1).split(".").every((t) => cls.has(t))) return true;
+            } else if (node.tagName.toLowerCase() === part.toLowerCase()) {
+              return true;
+            }
+          }
+          return false;
+        },
+        querySelector(sel) {
+          return node.querySelectorAll(sel)[0] || null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = (root) => {
+            for (const ch of root.children || []) {
+              if (ch.matches?.(sel)) out.push(ch);
+              walk(ch);
+            }
+          };
+          walk(node);
+          return out;
+        },
+      };
+      return node;
+    };
+
+    const docRoot = makeNode("html");
+    const body = makeNode("body");
+    docRoot.appendChild(body);
+    const btn = makeNode("button");
+    btn.setAttribute("id", "deploy-btn");
+    btn.textContent = "Promote Canary";
+    btn._rect = { left: 720, top: 140, width: 150, height: 42, right: 870, bottom: 182 };
+    body.appendChild(btn);
+    const kpi = makeNode("div");
+    kpi.setAttribute("id", "slo-p95-badge");
+    kpi.textContent = "18.4 ms";
+    kpi._rect = { left: 110, top: 320, width: 112, height: 34, right: 222, bottom: 354 };
+    body.appendChild(kpi);
+
+    const doc = {
+      documentElement: docRoot,
+      body,
+      createElement: (t) => makeNode(t),
+      createElementNS: (ns, t) => makeNode(t, ns),
+      getElementById: (id) => elementsById.get(id) ?? null,
+      querySelector: (sel) => docRoot.querySelector(sel),
+      querySelectorAll: (sel) => docRoot.querySelectorAll(sel),
+      elementFromPoint: () => body,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const ctx = vm.createContext({
+      window: null,
+      document: doc,
+      innerWidth: 1020,
+      innerHeight: 640,
+      scrollX: 0,
+      scrollY: 0,
+      performance: { now: () => 1000 },
+      getComputedStyle: (el) => ({
+        display: "block",
+        visibility: "visible",
+        opacity: "1",
+        pointerEvents: "auto",
+        backgroundColor: el === body || el === docRoot ? bodyBg : "rgba(0, 0, 0, 0)",
+        borderTopWidth: "0px",
+        borderRightWidth: "0px",
+        borderBottomWidth: "0px",
+        borderLeftWidth: "0px",
+      }),
+      matchMedia: () => ({ matches: false }),
+      requestAnimationFrame: (fn) => { fn(1016); return 1; },
+      cancelAnimationFrame: () => {},
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      addEventListener() {},
+      removeEventListener() {},
+      Node: { ELEMENT_NODE: 1 },
+    });
+    ctx.window = ctx;
+    doc.defaultView = ctx;
+    return { ctx, elementsById };
+  };
+
+  const spec = {
+    clear_existing: true,
+    items: [
+      { id: "spot-deploy", action: "spotlight", selector: "#deploy-btn", dim: true, badge: "1", label: "Promote Canary", detail: "Shift 5% edge traffic.", color: "emerald" },
+      { id: "arr-kpi-deploy", action: "arrow", from: { selector: "#slo-p95-badge", side: "top" }, to: { selector: "#deploy-btn", side: "left" }, label: "Check SLO first", color: "emerald" },
+      { id: "circ-kpi", action: "circle", selector: "#slo-p95-badge", color: "amber" },
+      { id: "ul-deploy", action: "underline", selector: "#deploy-btn", color: "amber" },
+      { id: "fh-trend", action: "freehand", points: [[0.55, 0.56], [0.68, 0.50], [0.82, 0.54]], stroke_width: 3.1, color: "terracotta" },
+    ],
+  };
+
+  // 1. Light page theme + deterministic seeded PRNG (identical paths across independent renders)
+  const vmLightA = createOverlayVm("rgb(255, 255, 255)");
+  const vmLightB = createOverlayVm("rgb(255, 255, 255)");
+  const resA = vm.runInContext(buildAnnotatePageExpr(spec), vmLightA.ctx);
+  const resB = vm.runInContext(buildAnnotatePageExpr(spec), vmLightB.ctx);
+  assert.equal(resA.ok, true);
+  assert.equal(resA.count, 5);
+  assert.equal(resB.count, 5);
+
+  const hostA = vmLightA.elementsById.get("__ag-annotation-host");
+  const hostB = vmLightB.elementsById.get("__ag-annotation-host");
+  const pathsA = hostA.shadowRoot.querySelectorAll("path").map((p) => p.getAttribute("d"));
+  const pathsB = hostB.shadowRoot.querySelectorAll("path").map((p) => p.getAttribute("d"));
+  assert.ok(pathsA.length >= 10, "Editorial Ink primitives must emit multi-pass hand-drawn SVG paths");
+  assert.deepEqual(pathsA, pathsB, "Deterministic seeded PRNG must produce identical SVG path geometry across runs");
+
+  // 2. Non-isolating static host + root, blend-mode highlighter layer, zero <marker> arrow triangles
+  assert.match(hostA.style.cssText, /position:\s*static/i, "#__ag-annotation-host must stay position:static (zero stacking-context trap)");
+  assert.doesNotMatch(hostA.style.cssText, /position:\s*fixed|z-index:|contain:\s*paint/i, "#__ag-annotation-host must not create a stacking context");
+  const rootA = hostA.shadowRoot.querySelector(".ag-ann-root");
+  assert.equal(rootA.getAttribute("data-theme"), "light", "White page must resolve data-theme='light'");
+  const hlSvgA = hostA.shadowRoot.querySelector(".ag-ann-hl-svg");
+  assert.ok(hlSvgA, "Must mount dedicated .ag-ann-hl-svg highlighter layer");
+  assert.ok(hlSvgA.querySelectorAll("path").length >= 1, "underline action must render slanted chisel-tip ribbon in .ag-ann-hl-svg");
+  assert.equal(hostA.shadowRoot.querySelector("marker"), null, "Arrows must use two-stroke open calligraphic V-heads (zero <marker> triangles)");
+
+  // 3. Zero-border, zero-ring, zero-inset-hairline vellum/obsidian CSS + italic zero-padded badge "01"
+  const annCss = hostA.shadowRoot.querySelector("style").textContent;
+  assert.match(annCss, /\.ag-ann-hl-svg\s*\{[\s\S]*mix-blend-mode:\s*multiply/i);
+  assert.match(annCss, /\.ag-ann-root\[data-theme="dark"\]\s*\.ag-ann-hl-svg\s*\{[\s\S]*mix-blend-mode:\s*screen/i);
+  assert.doesNotMatch(annCss, /\bborder:\s*[1-9]\d*(?:\.\d+)?px\s+solid/i, "Annotation CSS must have zero solid box borders");
+  assert.doesNotMatch(annCss, /0\s+0\s+0\s+(?:0?\.[1-9]|[1-9](?:\.\d+)?)px/, "Annotation CSS must have zero 0 0 0 Npx outline rings");
+  assert.doesNotMatch(annCss, /inset\s+0\s+(?:0?\.[5-9]|1(?:\.0+)?)px\s+0/, "Annotation CSS must have zero inset shadow hairlines");
+  const badgeTexts = hostA.shadowRoot.querySelectorAll(".ag-ann-badge-num").map((b) => b.textContent.trim());
+  assert.ok(badgeTexts.includes("01"), `Numeric badge '1' must format as zero-padded editorial index '01', got ${JSON.stringify(badgeTexts)}`);
+
+  // 4. Dark page luminance detection
+  const vmDark = createOverlayVm("rgb(13, 15, 18)");
+  vm.runInContext(buildAnnotatePageExpr(spec), vmDark.ctx);
+  const rootDark = vmDark.elementsById.get("__ag-annotation-host").shadowRoot.querySelector(".ag-ann-root");
+  assert.equal(rootDark.getAttribute("data-theme"), "dark", "Dark #0d0f12 page must resolve data-theme='dark'");
+});
