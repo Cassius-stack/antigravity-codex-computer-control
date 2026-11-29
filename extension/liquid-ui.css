@@ -1,5 +1,5 @@
-/* Antigravity Liquid UI — Swiss / Tufte Minimalist Single-Plane Lab
-   Zero CSS borders, zero fake outline rings, zero card-in-card clutter.
+/* Antigravity Liquid UI — OpenAI-Caliber Fluid Interactive Surface
+   Zero CSS borders, zero fake outline rings, tactile capsule controls, 60fps spring motion.
    100% aligned with sidepanel.css Warm Archival Paper & Luminous Obsidian tokens. */
 
 :root,
@@ -25,10 +25,23 @@ html[data-theme="light"] {
   --lui-grid: rgba(31, 30, 29, 0.06);
   --lui-skeleton-a: rgba(31, 30, 29, 0.045);
   --lui-skeleton-b: rgba(31, 30, 29, 0.10);
-  --lui-slider-track: rgba(31, 30, 29, 0.13);
-  --lui-slider-fill: rgba(31, 30, 29, 0.58);
-  --lui-thumb-bg: #1F1E1D;
-  --lui-thumb-shadow: 0 1px 3px rgba(28, 25, 21, 0.24);
+  --lui-stage-bg: #E7E8EB;
+  --lui-stage-soft: #F6F7F9;
+  --lui-pill-track: #F1F2F4;
+  --lui-pill-active-bg: #FFFFFF;
+  --lui-pill-active-shadow: 0 1px 3px rgba(17, 24, 39, 0.08), 0 0.5px 1px rgba(17, 24, 39, 0.05);
+  --lui-chip-bg: #F1F2F4;
+  --lui-chip-hover-bg: #E6E8EC;
+  --lui-chip-active-bg: #4B4E56;
+  --lui-chip-active-fg: #FFFFFF;
+  --lui-stepper-btn-bg: #F2F3F5;
+  --lui-stepper-btn-hover: #E7E9ED;
+  --lui-hero-green: #16A34A;
+  --lui-slider-track: #E9EBEE;
+  --lui-slider-fill: rgba(31, 30, 29, 0.13);
+  --lui-slider-scrub-thumb: #2B2D33;
+  --lui-thumb-bg: #FFFFFF;
+  --lui-thumb-shadow: 0 1px 4px rgba(17, 24, 39, 0.22), 0 0.5px 1.5px rgba(17, 24, 39, 0.12);
   --lui-checkbox-stroke: rgba(31, 30, 29, 0.28);
   --lui-checkbox-stroke-hover: rgba(31, 30, 29, 0.54);
   --lui-compare-hl-bg: rgba(201, 100, 66, 0.032);
@@ -59,10 +72,23 @@ html[data-theme="dark"] {
   --lui-grid: rgba(255, 255, 255, 0.065);
   --lui-skeleton-a: rgba(255, 255, 255, 0.05);
   --lui-skeleton-b: rgba(255, 255, 255, 0.11);
-  --lui-slider-track: rgba(255, 255, 255, 0.15);
-  --lui-slider-fill: rgba(244, 245, 248, 0.62);
+  --lui-stage-bg: #14161D;
+  --lui-stage-soft: #15171E;
+  --lui-pill-track: #22242D;
+  --lui-pill-active-bg: #2E313D;
+  --lui-pill-active-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+  --lui-chip-bg: #242630;
+  --lui-chip-hover-bg: #2D303C;
+  --lui-chip-active-bg: #ECEEF5;
+  --lui-chip-active-fg: #111214;
+  --lui-stepper-btn-bg: #252731;
+  --lui-stepper-btn-hover: #2E313D;
+  --lui-hero-green: #34D399;
+  --lui-slider-track: #262934;
+  --lui-slider-fill: rgba(244, 245, 248, 0.16);
+  --lui-slider-scrub-thumb: #ECEEF5;
   --lui-thumb-bg: #F4F5F8;
-  --lui-thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.48);
+  --lui-thumb-shadow: 0 1px 5px rgba(0, 0, 0, 0.54);
   --lui-checkbox-stroke: rgba(236, 238, 245, 0.38);
   --lui-checkbox-stroke-hover: rgba(236, 238, 245, 0.62);
   --lui-compare-hl-bg: rgba(217, 119, 87, 0.055);
@@ -104,15 +130,15 @@ html[data-theme="dark"] {
   margin-bottom: 0;
 }
 
-/* Single Quiet Elevated Plane */
+/* Single Quiet Elevated Plane — OpenAI Intelligent UI Proportions */
 .lui-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px;
+  gap: 15px;
+  padding: 20px 22px;
   border: none;
-  border-radius: 14px;
+  border-radius: 18px;
   background: var(--surface-card);
   box-shadow: var(--shadow-card);
   font-family: var(--font-sans);
@@ -123,7 +149,7 @@ html[data-theme="dark"] {
   max-width: 100%;
   box-sizing: border-box;
   overflow: hidden;
-  animation: luiReveal 220ms var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
+  animation: luiReveal 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .lui-card:focus-visible {
@@ -143,7 +169,7 @@ html[data-theme="dark"] {
 .lui-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 
@@ -167,20 +193,20 @@ html[data-theme="dark"] {
 .md-body .lui-card .lui-title,
 .lui-card .lui-title {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: 16px;
-  font-weight: 450;
-  font-variation-settings: "opsz" 16, "wght" 450;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
+  font-family: var(--font-sans);
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.022em;
+  line-height: 1.28;
   color: var(--text-strong);
 }
 
 .md-body .lui-card.lui-card-nested .lui-title,
 .lui-card.lui-card-nested .lui-title {
+  font-family: var(--font-sans);
   font-size: 14px;
-  font-weight: 450;
-  font-variation-settings: "opsz" 14, "wght" 450;
+  font-weight: 500;
+  letter-spacing: -0.015em;
   color: var(--text-secondary);
 }
 
@@ -469,7 +495,47 @@ html[data-theme="dark"] .lui-ghost-btn:disabled {
   color: var(--text-muted);
 }
 
-/* Boxless Editorial Underline Preset Tabs */
+.lui-formula-strip.is-math-display {
+  align-items: center;
+  padding: 14px 0 12px;
+  font-family: var(--font-serif);
+  font-size: 19px;
+}
+
+.lui-formula-strip.is-math-display .lui-formula-symbolic {
+  display: block;
+  text-align: center;
+  font-style: italic;
+}
+
+.lui-formula-strip.is-math-display .lui-var-chip {
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-style: italic;
+  padding: 0 1px;
+}
+
+.lui-formula-strip.is-math-display .lui-formula-live {
+  display: block;
+  text-align: center;
+}
+
+/* OpenAI Segmented Capsule Presets + Sliding Indicator Pill */
+.lui-seg-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 999px;
+  background: var(--lui-pill-active-bg);
+  box-shadow: var(--lui-pill-active-shadow);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms ease;
+}
+
 .lui-preset-row {
   position: relative;
   display: flex;
@@ -488,10 +554,28 @@ html[data-theme="dark"] .lui-ghost-btn:disabled {
   background: var(--lui-hairline);
 }
 
+.lui-preset-row.is-segmented {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-self: flex-start;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--lui-pill-track);
+  overflow-x: auto;
+}
+
+.lui-preset-row.is-segmented::after {
+  display: none;
+}
+
 .lui-preset-btn {
   position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   height: 26px;
   padding: 0 1px 6px;
   border: none;
@@ -502,7 +586,14 @@ html[data-theme="dark"] .lui-ghost-btn:disabled {
   font-size: 12px;
   font-weight: 450;
   cursor: pointer;
-  transition: color 130ms ease;
+  white-space: nowrap;
+  transition: color 150ms ease;
+}
+
+.lui-preset-row.is-segmented .lui-preset-btn {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
 }
 
 .lui-preset-btn:hover {
@@ -516,7 +607,7 @@ html[data-theme="dark"] .lui-ghost-btn:disabled {
   font-weight: 500;
 }
 
-.lui-preset-btn.is-active::after {
+.lui-preset-row:not(.is-segmented) .lui-preset-btn.is-active::after {
   content: "";
   position: absolute;
   left: 0;
@@ -525,6 +616,132 @@ html[data-theme="dark"] .lui-ghost-btn:disabled {
   height: 1.5px;
   background: var(--accent-warm);
   z-index: 1;
+}
+
+/* OpenAI Parametric Scene Canvas inside Simulator (Mirror / Pythagorean / Ideal Gas) */
+.lui-sim-scene-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 12px 12px;
+  border-radius: 16px;
+  background: var(--lui-stage-soft);
+}
+
+.lui-sim-scene-caption {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.lui-sim-scene-subcaption {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lui-sim-scene-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  user-select: none;
+}
+
+.lui-sim-scene-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.lui-sim-scene-label.is-italic {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 12.5px;
+}
+
+/* OpenAI Roth IRA Proportional Hero Breakdown */
+.lui-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lui-breakdown-hero-val {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--lui-hero-green);
+}
+
+.lui-breakdown-hero-label {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: -3px;
+}
+
+.lui-breakdown-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+.lui-breakdown-seg {
+  height: 100%;
+  border-radius: 5px;
+  min-width: 8px;
+  transition: flex-grow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lui-breakdown-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  padding-top: 2px;
+}
+
+.lui-breakdown-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lui-breakdown-item.is-end {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.lui-breakdown-item-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lui-breakdown-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.lui-breakdown-item-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.lui-breakdown-item-val {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-strong);
 }
 
 .lui-var-dot {
@@ -699,20 +916,57 @@ html[data-theme="dark"] .lui-ghost-btn:disabled {
   background: var(--accent-warm);
 }
 
+.lui-math-sup {
+  position: relative;
+  top: -0.44em;
+  font-size: 0.62em;
+  line-height: 0;
+  vertical-align: baseline;
+  font-style: normal;
+  margin-left: 0.5px;
+}
+
 .lui-slider-unit {
-  font-size: 11.5px;
-  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-strong);
+}
+
+.lui-slider-unit.is-prefix {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lui-slider-num-wrap.has-prefix {
+  gap: 0;
+}
+
+.lui-slider-num-wrap.has-prefix .lui-slider-num-input {
+  width: calc(var(--lui-ch, 3) * 1ch + 2px);
+  min-width: 1ch;
+  text-align: left;
+}
+
+.lui-slider-num-wrap.has-tight-suffix {
+  gap: 1px;
+}
+
+.lui-slider-num-wrap.has-tight-suffix .lui-slider-num-input {
+  width: calc(var(--lui-ch, 2) * 1ch + 2px);
+  min-width: 1ch;
 }
 
 .lui-slider-num-input {
-  width: 56px;
+  width: calc(var(--lui-ch, 4) * 1ch + 6px);
+  min-width: 22px;
+  max-width: 72px;
   padding: 0;
   border: none;
   background: transparent;
   color: var(--text-strong);
   font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: right;
   outline: none;
@@ -724,17 +978,81 @@ html[data-theme="dark"] .lui-ghost-btn:disabled {
   margin: 0;
 }
 
-/* 2px Hairline Track with 18px Pointer Hit Zone & 11px Matte Ink Thumb */
+/* OpenAI Tactile Thick Capsule Track (12px) & Floating Circular White Thumb (18px) */
+.lui-slider-track-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lui-slider-row.is-solved-output .lui-range {
+  opacity: 0.58;
+  cursor: default;
+}
+
+html[data-theme="dark"] .lui-slider-row.is-solved-output .lui-range {
+  opacity: 0.68;
+}
+
+.lui-slider-label-text.is-math-sym {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 14px;
+}
+
+.lui-solve-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--lui-checkbox-stroke);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 140ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lui-solve-toggle:hover {
+  color: var(--lui-checkbox-stroke-hover);
+  transform: scale(1.06);
+}
+
+.lui-solve-toggle.is-solved {
+  color: var(--primary-bg);
+}
+
+.lui-slider-ticks {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  padding: 0 2px;
+  margin-top: -1px;
+}
+
 .lui-range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 18px;
-  padding: 8px 0;
-  margin: -3px 0;
+  height: 24px;
+  padding: 0;
+  margin: 0;
   border: none;
-  border-radius: 0;
-  background-color: transparent;
+  border-radius: 999px;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+}
+
+.lui-range::-webkit-slider-runnable-track {
+  height: 12px;
+  border-radius: 999px;
   background-image: linear-gradient(
     to right,
     var(--lui-slider-fill) 0%,
@@ -742,49 +1060,41 @@ html[data-theme="dark"] .lui-ghost-btn:disabled {
     var(--lui-slider-track) var(--lui-pct, 50%),
     var(--lui-slider-track) 100%
   );
-  background-clip: content-box;
-  outline: none;
-  cursor: pointer;
+  transition: background-color 140ms ease;
 }
 
-.lui-slider-row:hover .lui-range,
-.lui-slider-row.is-linked-active .lui-range {
+.lui-slider-row:hover .lui-range::-webkit-slider-runnable-track,
+.lui-slider-row.is-linked-active .lui-range::-webkit-slider-runnable-track {
   background-image: linear-gradient(
     to right,
-    var(--lui-var-accent, var(--accent-warm)) 0%,
-    var(--lui-var-accent, var(--accent-warm)) var(--lui-pct, 50%),
+    color-mix(in srgb, var(--lui-var-accent, var(--accent-warm)) 26%, transparent) 0%,
+    color-mix(in srgb, var(--lui-var-accent, var(--accent-warm)) 26%, transparent) var(--lui-pct, 50%),
     var(--lui-slider-track) var(--lui-pct, 50%),
     var(--lui-slider-track) 100%
   );
 }
 
-.lui-range::-webkit-slider-runnable-track {
-  height: 2px;
-  border-radius: 999px;
-  background: transparent;
-}
-
 .lui-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 11px;
-  height: 11px;
-  margin-top: -4.5px;
+  width: 18px;
+  height: 18px;
+  margin-top: -3px;
   border: none;
   border-radius: 50%;
   background: var(--lui-thumb-bg);
   box-shadow: var(--lui-thumb-shadow);
   cursor: grab;
-  transition: transform 140ms var(--ease-spring, ease);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease;
 }
 
 .lui-range::-webkit-slider-thumb:hover {
-  transform: scale(1.16);
+  transform: scale(1.12);
 }
 
 .lui-range::-webkit-slider-thumb:active {
   cursor: grabbing;
-  transform: scale(1.08);
+  transform: scale(1.06);
 }
 
 .lui-range:focus-visible::-webkit-slider-thumb {
@@ -793,20 +1103,186 @@ html[data-theme="dark"] .lui-ghost-btn:disabled {
 }
 
 .lui-range::-moz-range-track {
-  height: 2px;
+  height: 12px;
   border: none;
   border-radius: 999px;
-  background: transparent;
+  background: var(--lui-slider-track);
 }
 
 .lui-range::-moz-range-thumb {
-  width: 11px;
-  height: 11px;
+  width: 18px;
+  height: 18px;
   border: none;
   border-radius: 50%;
   background: var(--lui-thumb-bg);
   box-shadow: var(--lui-thumb-shadow);
   cursor: grab;
+}
+
+/* OpenAI 7-Speed Bicycle Studio Explode Scrub Bar */
+.lui-range.is-studio-scrub {
+  height: 22px;
+}
+
+.lui-range.is-studio-scrub::-webkit-slider-runnable-track {
+  height: 16px;
+  border-radius: 999px;
+  background: var(--lui-stage-bg);
+}
+
+.lui-range.is-studio-scrub::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  margin-top: 2px;
+  background: var(--lui-slider-scrub-thumb);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+/* OpenAI Sunday Roast Circular Stepper Control */
+.lui-stepper-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 0 4px;
+}
+
+.lui-stepper-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.lui-stepper-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lui-stepper-circle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--lui-stepper-btn-bg);
+  color: var(--text-strong);
+  cursor: pointer;
+  transition: background 140ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lui-stepper-circle-btn:hover:not(:disabled) {
+  background: var(--lui-stepper-btn-hover);
+  transform: scale(1.04);
+}
+
+.lui-stepper-circle-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.lui-stepper-circle-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.lui-stepper-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.lui-stepper-val {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-strong);
+}
+
+.lui-stepper-unit {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* OpenAI Sunday Roast Live Scaling Quantity List */
+.lui-sim-items-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+}
+
+.lui-sim-items-wrap::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-sim-items-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-strong);
+}
+
+.lui-sim-items-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.lui-sim-item-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+}
+
+.lui-sim-item-row::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-sim-item-row:last-child::after {
+  display: none;
+}
+
+.lui-sim-item-label {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.lui-sim-item-val {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-strong);
+  white-space: nowrap;
+}
+
+.lui-sim-footnote {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--text-muted);
 }
 
 /* ============================================================================
@@ -1625,21 +2101,47 @@ html[data-theme="dark"] .lui-quiz-opt.is-dimmed {
   gap: 9px;
 }
 
+.lui-progress-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.lui-progress-track.is-rounded {
+  height: 3px;
+  border-radius: 999px;
+}
+
+.lui-progress-fill.is-emerald {
+  background: var(--lui-emerald);
+}
+
+.lui-check-group-heading {
+  padding: 12px 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.lui-check-group-heading:first-child {
+  padding-top: 8px;
+}
+
 .lui-checkbox-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
-  margin-top: 2px;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
   padding: 0;
   border: none;
-  border-radius: 4px;
+  border-radius: 50%;
   background: transparent;
   color: var(--lui-checkbox-stroke);
   flex-shrink: 0;
   cursor: pointer;
-  transition: color 140ms ease, transform 120ms var(--ease-spring, ease);
+  transition: color 140ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .lui-checkbox-btn:hover {
@@ -1792,7 +2294,7 @@ html[data-theme="dark"] .lui-quiz-opt.is-dimmed {
 }
 
 /* ============================================================================
-   8. Tabs — Stripe / Linear Underline Ink Tabs on 1px Hairline Rail
+   8. Tabs — OpenAI Segmented Capsule Tabs with Smooth Sliding Pill Indicator
    ============================================================================ */
 
 .lui-tablist {
@@ -1806,6 +2308,16 @@ html[data-theme="dark"] .lui-quiz-opt.is-dimmed {
   overflow-x: auto;
 }
 
+.lui-tablist.is-segmented {
+  display: inline-flex;
+  align-self: flex-start;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--lui-pill-track);
+}
+
 .lui-tablist::after {
   content: "";
   position: absolute;
@@ -1816,8 +2328,13 @@ html[data-theme="dark"] .lui-quiz-opt.is-dimmed {
   background: var(--lui-hairline);
 }
 
+.lui-tablist.is-segmented::after {
+  display: none;
+}
+
 .lui-tab-btn {
   position: relative;
+  z-index: 1;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -1833,7 +2350,13 @@ html[data-theme="dark"] .lui-quiz-opt.is-dimmed {
   font-weight: 450;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 140ms ease;
+  transition: color 150ms ease;
+}
+
+.lui-tablist.is-segmented .lui-tab-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
 }
 
 .lui-tab-btn:hover {
@@ -1848,7 +2371,7 @@ html[data-theme="dark"] .lui-quiz-opt.is-dimmed {
   box-shadow: none;
 }
 
-.lui-tab-btn[aria-selected="true"]::after {
+.lui-tablist:not(.is-segmented) .lui-tab-btn[aria-selected="true"]::after {
   content: "";
   position: absolute;
   left: 0;
@@ -1863,6 +2386,185 @@ html[data-theme="dark"] .lui-quiz-opt.is-dimmed {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  animation: luiReveal 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ============================================================================
+   8b. OpenAI Interactive Selector / Customizer (Radio & Multi-Chip Groups)
+   ============================================================================ */
+
+.lui-selector-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.lui-selector-group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0;
+}
+
+.lui-selector-group:first-child {
+  padding-top: 2px;
+}
+
+.lui-selector-group:last-child {
+  padding-bottom: 2px;
+}
+
+.lui-selector-group + .lui-selector-group::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-selector-group-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.lui-selector-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lui-radio-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  margin: 0 -8px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.lui-radio-row:hover {
+  background: var(--fill-hover);
+}
+
+.lui-radio-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--lui-checkbox-stroke);
+  flex-shrink: 0;
+  transition: color 140ms ease;
+}
+
+.lui-radio-row.is-selected .lui-radio-icon {
+  color: var(--text-strong);
+}
+
+.lui-radio-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.lui-radio-label {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--text-primary);
+}
+
+.lui-radio-row.is-selected .lui-radio-label {
+  color: var(--text-strong);
+  font-weight: 500;
+}
+
+.lui-radio-detail {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.lui-selector-chips,
+.lui-visual-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+/* OpenAI Tactile Rounded Filter Pill Chips (7-Speed Bicycle & Customizer) */
+.lui-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 999px;
+  background: var(--lui-chip-bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 150ms ease, color 150ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lui-filter-chip:hover {
+  background: var(--lui-chip-hover-bg);
+  color: var(--text-strong);
+}
+
+.lui-filter-chip:active {
+  transform: scale(0.96);
+}
+
+.lui-filter-chip.is-active {
+  background: var(--lui-chip-active-bg);
+  color: var(--lui-chip-active-fg);
+}
+
+.lui-selector-footer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 12px;
+}
+
+.lui-selector-footer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--lui-hairline);
+}
+
+.lui-selector-summary {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lui-tab-summary {
@@ -2405,6 +3107,72 @@ html[data-theme="dark"] .lui-diagram-inspector-flow {
   background: transparent;
   overflow-x: auto;
   min-width: 0;
+}
+
+.lui-visual-canvas.is-matte-stage {
+  padding: 14px 12px;
+  border-radius: 16px;
+  background: var(--lui-stage-bg);
+}
+
+.lui-visual-canvas.is-matte-stage::before,
+.lui-visual-canvas.is-matte-stage::after {
+  display: none;
+}
+
+.lui-visual-canvas.is-matte-stage .lui-visual-label-bg {
+  fill: var(--lui-stage-bg);
+}
+
+.lui-visual-scrub-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lui-visual-scrub-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.lui-visual-group-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 2px;
+  animation: luiReveal 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lui-visual-group-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text-strong);
+}
+
+.lui-visual-group-detail {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.lui-visual-callout-label {
+  fill: var(--text-strong);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.lui-visual-el.is-dimmed.is-group-dimmed,
+.lui-visual-el.is-group-dimmed {
+  opacity: 0.21;
+}
+
+html[data-theme="dark"] .lui-visual-el.is-dimmed.is-group-dimmed,
+html[data-theme="dark"] .lui-visual-el.is-group-dimmed {
+  opacity: 0.23;
 }
 
 .lui-visual-canvas::before,

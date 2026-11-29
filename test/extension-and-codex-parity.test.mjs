@@ -10815,4 +10815,258 @@ test("v9 Minimalist Swiss Liquid UI Contracts & Dual-World Editorial Ink Parity"
   }
 });
 
+test("v10 OpenAI-Caliber Intelligent UI: Explode Visual, Breakdown, Stepper Scaler, Parametric Scene + Solve-For, Circular Checklist, Segmented Tabs & Selector", () => {
+  const luiJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.js"), "utf8");
+  const luiCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "liquid-ui.css"), "utf8");
+  const bgJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "background.js"), "utf8");
+
+  const makeNode = (tag, ns = null) => {
+    const attrs = new Map();
+    const cls = new Set();
+    const listeners = new Map();
+    const styleProps = new Map();
+    let txt = "";
+    let val = "";
+    const el = {
+      nodeType: 1,
+      namespaceURI: ns,
+      tagName: String(tag).toUpperCase(),
+      style: {
+        setProperty: (k, v) => styleProps.set(k, String(v)),
+        getPropertyValue: (k) => styleProps.get(k) || "",
+      },
+      dataset: {},
+      disabled: false,
+      offsetLeft: 4,
+      offsetWidth: 72,
+      offsetHeight: 26,
+      children: [],
+      childNodes: [],
+      parentNode: null,
+      get value() { return val; },
+      set value(v) { val = String(v ?? ""); },
+      get firstChild() { return el.childNodes[0] || null; },
+      classList: {
+        add: (...a) => a.forEach((c) => cls.add(c)),
+        remove: (...a) => a.forEach((c) => cls.delete(c)),
+        toggle: (c, f) => { const on = f === undefined ? !cls.has(c) : Boolean(f); if (on) cls.add(c); else cls.delete(c); return on; },
+        contains: (c) => cls.has(c),
+      },
+      set className(v) { cls.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
+      get className() { return [...cls].join(" "); },
+      set textContent(v) { txt = String(v ?? ""); el.children = []; el.childNodes = []; },
+      get textContent() { return el.childNodes.length ? el.childNodes.map((c) => (typeof c === "string" ? c : c.textContent || "")).join("") : txt; },
+      set innerHTML(_v) { throw new Error("Trusted Types violation: innerHTML forbidden"); },
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === "class") el.className = String(v); },
+      getAttribute: (k) => attrs.get(k) ?? null,
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild(c) { if (c && typeof c === "object") { c.parentNode = el; el.childNodes.push(c); if (c.nodeType === 1) el.children.push(c); } return c; },
+      removeChild(c) { el.childNodes = el.childNodes.filter((x) => x !== c); el.children = el.children.filter((x) => x !== c); return c; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      dispatchEvent(ev) {
+        const type = typeof ev === "string" ? ev : ev?.type;
+        for (const fn of listeners.get(type) || []) fn(typeof ev === "object" ? ev : { type, target: el, preventDefault() {}, stopPropagation() {} });
+      },
+      click() { el.dispatchEvent("click"); },
+      focus() {},
+      matches(sel) {
+        for (const part of String(sel).split(",").map((s) => s.trim())) {
+          if (!part) continue;
+          const attrMatch = part.match(/^\[([^=\]]+)="([^"]*)"\]$/);
+          if (attrMatch) {
+            if (el.getAttribute(attrMatch[1]) === attrMatch[2]) return true;
+          } else if (part.startsWith(".")) {
+            if (part.slice(1).split(".").every((t) => cls.has(t))) return true;
+          } else if (el.tagName.toLowerCase() === part.toLowerCase()) return true;
+        }
+        return false;
+      },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (r) => { for (const ch of r.children || []) { if (ch.matches?.(sel)) out.push(ch); walk(ch); } };
+        walk(el);
+        return out;
+      },
+    };
+    return el;
+  };
+  const ctx = vm.createContext({
+    window: null,
+    document: {
+      createElement: (t) => makeNode(t),
+      createElementNS: (ns, t) => makeNode(t, ns),
+      createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+    },
+    matchMedia: () => ({ matches: true }), // reduced-motion mode so animated updates apply synchronously
+    requestAnimationFrame: (cb) => { cb(16); return 1; },
+    cancelAnimationFrame: () => {},
+    performance: { now: () => 0 },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    Math, Number, String, Array, Object, JSON, Map, Set, RegExp, Promise,
+  });
+  ctx.window = ctx;
+  vm.runInContext(luiJs, ctx, { filename: "extension/liquid-ui.js" });
+  const api = ctx.window.AntigravityLiquidUI;
+
+  // 1. Explodable visual with matte stage, continuous scrub, subsystem filter chips, callout leader, path & polygon
+  const bikeCard = api.renderWidget({
+    type: "visual",
+    title: "7-Speed Bicycle",
+    viewBox: [340, 210],
+    scrub: { min: 0, max: 100, value: 0 },
+    groups: [
+      { id: "all", label: "All", title: "Built to roll", detail: "Full bike assembly." },
+      { id: "drivetrain", label: "Drivetrain", title: "Seven ways to move", detail: "Pedals turn the chain.", callout: { x: 165, y: 145, label: "Drivetrain", toY: 36 } },
+    ],
+    elements: [
+      { id: "frame", kind: "polygon", group: "frame", points: [[100, 120], [160, 70], [220, 120]], color: "ink", explode: [0, -18, 0] },
+      { id: "chain", kind: "path", group: "drivetrain", d: "M 110 140 L 170 140 Q 170 155 110 150 Z", color: "ink", explode: [0, 16, 0] },
+      { id: "bad-path", kind: "path", group: "drivetrain", d: "M 0 0; alert(1)" },
+    ],
+  });
+  assert.ok(bikeCard.querySelector(".lui-visual-canvas.is-matte-stage"), "Explodable visual must use matte architectural stage");
+  assert.ok(bikeCard.querySelector("polygon"), "visual must support polygon elements");
+  assert.equal(bikeCard.querySelector('[data-el-id="bad-path"]'), null, "visual path sanitizer must drop unsafe path commands");
+  assert.ok(bikeCard.querySelector('[data-el-id="chain"]')?.querySelector("path"), "valid SVG path must render inside chain group");
+  const scrubRange = bikeCard.querySelector(".lui-range.is-studio-scrub");
+  assert.ok(scrubRange, "visual with scrub must render .lui-range.is-studio-scrub");
+  scrubRange.value = "80";
+  scrubRange.dispatchEvent("input");
+  const chainEl = bikeCard.querySelector('[data-el-id="chain"]');
+  assert.match(chainEl.getAttribute("transform") || "", /translate\(0\.0\s+12\.8\)/, "Scrub must translate explodable SVG elements smoothly");
+  const chipBtns = bikeCard.querySelectorAll(".lui-filter-chip");
+  assert.equal(chipBtns.length, 2);
+  chipBtns[1].click();
+  assert.ok(bikeCard.querySelector('[data-el-id="frame"]').classList.contains("is-group-dimmed"), "Non-selected subsystem must receive .is-group-dimmed");
+  assert.ok(!chainEl.classList.contains("is-group-dimmed"), "Selected subsystem must remain crisp");
+  assert.ok(bikeCard.querySelector(".lui-visual-callout-line"), "Selected group with callout must draw SVG leader callout");
+  assert.match(bikeCard.querySelector(".lui-visual-group-copy").textContent, /Seven ways to move/);
+
+  // 2. Roth IRA-style simulator breakdown + ticks + snug prefix unit
+  const rothCard = api.renderWidget({
+    type: "simulator",
+    title: "Roth IRA Calculator",
+    inputs: [
+      { id: "c", label: "Monthly", min: 0, max: 625, step: 25, value: 500, unit: "$", ticks: true },
+      { id: "y", label: "Years", min: 5, max: 45, step: 1, value: 30, unit: "years", ticks: true },
+    ],
+    breakdown: {
+      heroFormula: "c * 12 * y * 2",
+      heroLabel: "Projected balance",
+      format: "currency",
+      segments: [
+        { label: "Contributions", formula: "c * 12 * y", color: "blue" },
+        { label: "Growth", formula: "c * 12 * y", color: "emerald" },
+      ],
+    },
+  });
+  assert.equal(rothCard.querySelector(".lui-breakdown-hero-val").textContent, "$360,000");
+  assert.equal(rothCard.querySelectorAll(".lui-breakdown-seg").length, 2);
+  assert.equal(rothCard.querySelectorAll(".lui-slider-ticks").length, 2);
+  assert.ok(rothCard.querySelector(".lui-slider-num-wrap.has-prefix"), "Prefix currency input must carry .has-prefix for snug formatting");
+
+  // 3. Sunday Roast circular stepper + live-scaling items ledger
+  const roastCard = api.renderWidget({
+    type: "simulator",
+    title: "How much should you buy?",
+    inputs: [{ id: "g", label: "Number of people", unit: "People", control: "stepper", min: 1, max: 20, step: 1, value: 6 }],
+    itemsTitle: "Your shopping quantities",
+    items: [{ label: "Lamb", formula: "g * 0.4", unit: " kg", decimals: 1 }],
+  });
+  assert.equal(roastCard.querySelector(".lui-sim-item-val").textContent, "2.4 kg");
+  roastCard.querySelectorAll(".lui-stepper-circle-btn")[1].click(); // +1 -> 7 people
+  assert.equal(roastCard.querySelector(".lui-stepper-val").textContent, "7");
+  assert.equal(roastCard.querySelector(".lui-sim-item-val").textContent, "2.8 kg");
+
+  // 4. Parametric SVG scene + pretty math superscripts + solveFor circular lock toggle
+  const gasCard = api.renderWidget({
+    type: "simulator",
+    title: "Ideal Gas Law",
+    formulaDisplay: "a^2 + P * V = n * R * T",
+    inputs: [
+      { id: "a", label: "a", min: 1, max: 10, step: 1, value: 3 },
+      { id: "P", label: "P", min: 0.2, max: 5, step: 0.05, value: 1, decimals: 2 },
+      { id: "V", label: "V", min: 5, max: 50, step: 0.5, value: 24.4, decimals: 1 },
+      { id: "n", label: "n", min: 0.2, max: 3, step: 0.1, value: 1, decimals: 2 },
+      { id: "T", label: "T", min: 150, max: 600, step: 10, value: 298, decimals: 0 },
+    ],
+    solveFor: {
+      default: "P",
+      formulas: { P: "n * 0.08206 * T / V", V: "n * 0.08206 * T / P", n: "P * V / (0.08206 * T)", T: "P * V / (n * 0.08206)" },
+    },
+    scene: {
+      viewBox: [320, 180],
+      captionTemplate: "P = {P} atm",
+      elements: [
+        { kind: "rect", x: 100, y: "20 + V", width: 120, height: "140 - V", fill: "surface" },
+        { kind: "particles", count: "round(n * 4)", x: 104, y: "26 + V", width: 112, height: "130 - V", r: 4 },
+      ],
+    },
+  });
+  assert.ok(gasCard.querySelector(".lui-formula-strip.is-math-display"), "Scene simulator must render centered serif display math");
+  assert.equal(gasCard.querySelector(".lui-math-sup").textContent, "2", "^2 must render as pure-DOM <sup class='lui-math-sup'>2</sup>");
+  assert.ok(gasCard.querySelector(".lui-sim-scene-svg"), "Parametric scene must render live SVG");
+  const solveBtns = gasCard.querySelectorAll(".lui-solve-toggle");
+  assert.equal(solveBtns.length, 4);
+  assert.equal(solveBtns[0].getAttribute("aria-pressed"), "true");
+  solveBtns[1].click(); // switch solveFor -> V
+  assert.equal(solveBtns[0].getAttribute("aria-pressed"), "false");
+  assert.equal(solveBtns[1].getAttribute("aria-pressed"), "true");
+
+  // 5. Grouped checklist with progressLabel & circular SVG checkboxes
+  const packCard = api.renderWidget({
+    type: "checklist",
+    title: "Your packing checklist",
+    progressLabel: "Your suitcase",
+    progressUnit: "packed",
+    items: [
+      { group: "Clothing", label: "Linen trousers", checked: false },
+      { group: "Footwear", label: "White sneakers", checked: true },
+    ],
+  });
+  assert.equal(packCard.querySelectorAll(".lui-check-group-heading").length, 2);
+  assert.match(packCard.querySelector(".lui-progress-meta").textContent, /1\/2 packed/);
+  assert.ok(packCard.querySelector(".lui-checkbox-btn")?.querySelector("circle"), "Checklist must render circular SVG checkboxes");
+
+  // 6. Segmented capsule tabs with sliding indicator
+  const tabsCard = api.renderWidget({
+    type: "tabs",
+    title: "Breakdown",
+    tabs: [{ label: "Overview", markdown: "One" }, { label: "Details", markdown: "Two" }],
+  });
+  assert.ok(tabsCard.querySelector(".lui-tablist.is-segmented"));
+  assert.ok(tabsCard.querySelector(".lui-seg-indicator"), "Segmented tabs must attach sliding .lui-seg-indicator pill");
+
+  // 7. Selector / Customizer widget (radio + multi-select chips + onFollowUp)
+  const sentPrompts = [];
+  const selCard = api.renderWidget(
+    {
+      type: "selector",
+      title: "Make this trip yours",
+      actionLabel: "Update itinerary",
+      groups: [
+        { id: "season", label: "When are you going?", mode: "single", options: [{ id: "summer", label: "Summer (June–August)", selected: true }, { id: "fall", label: "Fall" }] },
+        { id: "style", label: "Your travel style", mode: "multi", options: [{ id: "food", label: "Local food", selected: true }, { id: "hikes", label: "Coastal hikes" }] },
+      ],
+    },
+    { onFollowUp: (msg) => sentPrompts.push(msg) },
+  );
+  assert.match(selCard.querySelector(".lui-selector-summary").textContent, /Summer · Local food/);
+  selCard.querySelectorAll(".lui-filter-chip")[1].click(); // add Coastal hikes
+  assert.match(selCard.querySelector(".lui-selector-summary").textContent, /Summer · 2 selected/);
+  selCard.querySelector(".lui-selector-footer")?.querySelector(".lui-tonal-btn.is-primary").click();
+  assert.equal(sentPrompts.length, 1);
+  assert.match(sentPrompts[0], /Summer \(June–August\)/);
+  assert.match(sentPrompts[0], /Coastal hikes/);
+
+  // 8. CSS dimming specificity & prompt schema documentation parity
+  assert.match(luiCss, /\.lui-visual-el\.is-dimmed\.is-group-dimmed/, "Specificity rule must preserve strong selective subsystem dimming");
+  for (const kw of ["scrub", "explode", "breakdown", "solveFor", "selector"]) {
+    assert.match(bgJs, new RegExp(kw), `SIDE_PANEL_LIQUID_UI_PROMPT in extension/background.js must document '${kw}'`);
+  }
+});
+
+
 

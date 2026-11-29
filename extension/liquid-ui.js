@@ -465,6 +465,8 @@
       addPath("M7 17L17 7M8 7h9v9");
     } else if (name === "minus") {
       addPath("M6 12h12");
+    } else if (name === "plus") {
+      addPath("M12 6v12M6 12h12");
     } else if (name === "info") {
       svg.appendChild(svgEl("circle", { cx: "12", cy: "12", r: "8.5" }));
       addPath("M12 11v5M12 8h.01");
@@ -482,43 +484,40 @@
     return svg;
   }
 
+  // OpenAI-inspired circular tactile checkbox (inline SVG, zero CSS borders)
   function checkboxIconSvg(checked) {
     const svg = svgEl("svg", {
-      viewBox: "0 0 16 16",
-      width: "15",
-      height: "15",
+      viewBox: "0 0 18 18",
+      width: "18",
+      height: "18",
       "aria-hidden": "true",
     });
     if (checked) {
       svg.appendChild(
-        svgEl("rect", {
-          x: "1",
-          y: "1",
-          width: "14",
-          height: "14",
-          rx: "3.4",
+        svgEl("circle", {
+          cx: "9",
+          cy: "9",
+          r: "8",
           fill: "currentColor",
           stroke: "none",
         }),
       );
       svg.appendChild(
         svgEl("path", {
-          d: "M4.5 8.2L7 10.7L11.6 5.6",
+          d: "M5.5 9.2L7.85 11.55L12.6 6.65",
           fill: "none",
           stroke: "var(--primary-fg)",
-          "stroke-width": "1.7",
+          "stroke-width": "1.75",
           "stroke-linecap": "round",
           "stroke-linejoin": "round",
         }),
       );
     } else {
       svg.appendChild(
-        svgEl("rect", {
-          x: "1.25",
-          y: "1.25",
-          width: "13.5",
-          height: "13.5",
-          rx: "3.2",
+        svgEl("circle", {
+          cx: "9",
+          cy: "9",
+          r: "7.25",
           fill: "none",
           stroke: "currentColor",
           "stroke-width": "1.35",
@@ -526,6 +525,157 @@
       );
     }
     return svg;
+  }
+
+  function radioIconSvg(selected) {
+    const svg = svgEl("svg", {
+      viewBox: "0 0 18 18",
+      width: "18",
+      height: "18",
+      "aria-hidden": "true",
+    });
+    svg.appendChild(
+      svgEl("circle", {
+        cx: "9",
+        cy: "9",
+        r: "7.25",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": selected ? "1.6" : "1.35",
+      }),
+    );
+    if (selected) {
+      svg.appendChild(
+        svgEl("circle", {
+          cx: "9",
+          cy: "9",
+          r: "4.1",
+          fill: "currentColor",
+          stroke: "none",
+        }),
+      );
+    }
+    return svg;
+  }
+
+  function isReducedMotion() {
+    try {
+      return Boolean(typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    } catch {
+      return false;
+    }
+  }
+
+  const activeSprings = new WeakMap();
+  function animateScalar(ownerKey, fromVal, toVal, durationMs, onStep) {
+    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : null;
+    const caf = typeof cancelAnimationFrame === "function" ? cancelAnimationFrame : null;
+    if (
+      !raf ||
+      !Number.isFinite(fromVal) ||
+      !Number.isFinite(toVal) ||
+      Math.abs(toVal - fromVal) < 1e-6 ||
+      durationMs <= 0 ||
+      isReducedMotion()
+    ) {
+      onStep(toVal, true);
+      return;
+    }
+    const prevId = activeSprings.get(ownerKey);
+    if (prevId && caf) caf(prevId);
+    const startTs = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+    const step = (ts) => {
+      const now = typeof ts === "number" ? ts : Date.now();
+      const t = Math.min(1, Math.max(0, (now - startTs) / durationMs));
+      const eased = 1 - Math.pow(1 - t, 3);
+      onStep(fromVal + (toVal - fromVal) * eased, t >= 1);
+      if (t < 1) {
+        activeSprings.set(ownerKey, raf(step));
+      } else {
+        activeSprings.delete(ownerKey);
+      }
+    };
+    activeSprings.set(ownerKey, raf(step));
+  }
+
+  function attachSlidingPill(trackEl, getButtons, getActiveIdx) {
+    const indicator = el("div", { className: "lui-seg-indicator", "aria-hidden": "true" });
+    trackEl.appendChild(indicator);
+    let initialized = false;
+    const sync = (instant = false) => {
+      const btns = getButtons();
+      const idx = getActiveIdx();
+      const activeBtn = btns && idx >= 0 && idx < btns.length ? btns[idx] : null;
+      if (!activeBtn) {
+        indicator.style.opacity = "0";
+        return;
+      }
+      const left = typeof activeBtn.offsetLeft === "number" ? activeBtn.offsetLeft : 0;
+      const width = typeof activeBtn.offsetWidth === "number" ? activeBtn.offsetWidth : 0;
+      const top = typeof activeBtn.offsetTop === "number" ? activeBtn.offsetTop : 0;
+      const height = typeof activeBtn.offsetHeight === "number" ? activeBtn.offsetHeight : 0;
+      if (width <= 0 || height <= 0) {
+        indicator.style.opacity = "0";
+        return;
+      }
+      if (instant || !initialized) {
+        indicator.style.transition = "none";
+      } else {
+        indicator.style.transition = "";
+      }
+      indicator.style.width = `${width}px`;
+      indicator.style.height = `${height}px`;
+      indicator.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+      indicator.style.opacity = "1";
+      if (!initialized) {
+        initialized = true;
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => {
+            indicator.style.transition = "";
+          });
+        }
+      }
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => sync(true));
+    }
+    if (typeof ResizeObserver === "function") {
+      try {
+        const ro = new ResizeObserver(() => sync(true));
+        ro.observe(trackEl);
+      } catch {}
+    }
+    return { sync, indicator };
+  }
+
+  function sanitizeSvgPathD(rawD) {
+    if (typeof rawD !== "string") return "";
+    const trimmed = rawD.trim();
+    if (!trimmed || trimmed.length > 4000) return "";
+    if (!/^[MmLlHhVvCcSsQqTtAaZz0-9eE.,+\-\s]+$/.test(trimmed)) return "";
+    return trimmed;
+  }
+
+  function interpolateTemplateText(tpl, scope) {
+    if (typeof tpl !== "string" || !tpl) return "";
+    return tpl.replace(/\{\{([^}]+)\}\}/g, (_m, exprRaw) => {
+      const exprSpec = String(exprRaw || "").trim();
+      if (!exprSpec) return "";
+      const [expr, fmtRaw] = exprSpec.split("|").map((s) => s.trim());
+      let val = NaN;
+      try {
+        val = safeEvaluateFormula(expr, scope);
+      } catch {
+        val = NaN;
+      }
+      if (!Number.isFinite(val)) return "—";
+      if (fmtRaw && /^\d+$/.test(fmtRaw)) {
+        return formatValue(val, { decimals: Number(fmtRaw) });
+      }
+      if (fmtRaw === "$") return formatValue(val, { format: "currency", decimals: 0 });
+      if (fmtRaw === "%") return formatValue(val, { format: "percent", decimals: 1 });
+      return formatValue(val, {});
+    });
   }
 
   // ==========================================================================
@@ -883,6 +1033,19 @@
     const outputs = Array.isArray(spec.outputs) ? spec.outputs : [];
     const rawPresets = Array.isArray(spec.presets) ? spec.presets : [];
     const plot = spec.plot && typeof spec.plot === "object" ? spec.plot : null;
+    const breakdown = spec.breakdown && typeof spec.breakdown === "object" ? spec.breakdown : null;
+    const rawItems = Array.isArray(spec.items) ? spec.items : Array.isArray(spec.quantities) ? spec.quantities : [];
+    const sceneSpec = spec.scene && typeof spec.scene === "object" ? spec.scene : null;
+    const solveForSpec =
+      spec.solveFor && typeof spec.solveFor === "object" && spec.solveFor.formulas && typeof spec.solveFor.formulas === "object"
+        ? spec.solveFor
+        : null;
+    let solvedVarId =
+      solveForSpec && typeof solveForSpec.default === "string" && solveForSpec.formulas[solveForSpec.default]
+        ? solveForSpec.default
+        : solveForSpec
+          ? Object.keys(solveForSpec.formulas)[0] || null
+          : null;
 
     const { card, headerActions, bodyMount } = createCardShell(spec, {
       ...opts,
@@ -912,9 +1075,12 @@
         step,
         value: val,
         unit: typeof inp?.unit === "string" ? inp.unit : "",
+        unitLabel: typeof inp?.unitLabel === "string" ? inp.unitLabel.trim() : "",
         unitPosition: inp?.unitPosition || "",
         format: inp?.format || "",
         decimals: typeof inp?.decimals === "number" ? inp.decimals : null,
+        control: String(inp?.control || "").trim().toLowerCase() === "stepper" ? "stepper" : "slider",
+        ticks: inp?.ticks === true || (inp?.ticks !== false && Boolean(breakdown)),
       };
       inputById.set(id, normalized);
       return normalized;
@@ -973,6 +1139,27 @@
       const liveRow = el("div", "lui-formula-live");
       const parts = rawFormulaDisplay.split(/([a-zA-Z_][a-zA-Z0-9_]*)/g);
 
+      const appendPrettyMathText = (targetEl, str, isMathDisplay) => {
+        if (!str) return;
+        const clean = isMathDisplay
+          ? str.replace(/\s*\*\s*/g, " · ").replace(/\s-\s/g, " − ")
+          : str;
+        const supRe = /\^([0-9a-zA-Z]+)/g;
+        let last = 0;
+        let m;
+        while ((m = supRe.exec(clean)) !== null) {
+          if (m.index > last) {
+            targetEl.appendChild(document.createTextNode(clean.slice(last, m.index)));
+          }
+          targetEl.appendChild(el("sup", { className: "lui-math-sup", text: m[1] }));
+          last = m.index + m[0].length;
+        }
+        if (last < clean.length) {
+          targetEl.appendChild(document.createTextNode(clean.slice(last)));
+        }
+      };
+
+      const isMathDisp = Boolean(sceneSpec);
       for (const part of parts) {
         if (!part) continue;
         const matchedInp = inputById.get(part);
@@ -1008,12 +1195,12 @@
           liveFormulaValElsById.get(matchedInp.id).push(liveSpan);
           liveRow.appendChild(liveSpan);
         } else {
-          symbolicRow.appendChild(document.createTextNode(part));
-          liveRow.appendChild(document.createTextNode(part));
+          appendPrettyMathText(symbolicRow, part, isMathDisp);
+          appendPrettyMathText(liveRow, part, isMathDisp);
         }
       }
 
-      const formulaBox = el("div", "lui-formula-strip", symbolicRow);
+      const formulaBox = el("div", `lui-formula-strip${sceneSpec ? " is-math-display" : ""}`, symbolicRow);
       if (formulaVarIds.size > 0) {
         formulaBox.appendChild(liveRow);
         formulaCaptionEl = el("div", "lui-formula-caption lui-hidden");
@@ -1022,7 +1209,91 @@
       bodyMount.appendChild(formulaBox);
     }
 
-    // Optional 1-click presets row
+    // OpenAI-style Live Parametric SVG Scene (Pythagorean Theorem, Optics, Ideal Gas Piston, Vectors)
+    let sceneRefs = null;
+    if (sceneSpec && Array.isArray(sceneSpec.elements) && sceneSpec.elements.length > 0) {
+      let sVbW = 340;
+      let sVbH = 210;
+      if (Array.isArray(sceneSpec.viewBox) && sceneSpec.viewBox.length >= 2) {
+        sVbW = safeFinite(sceneSpec.viewBox[0], 340, 140, 800);
+        sVbH = safeFinite(sceneSpec.viewBox[1], 210, 100, 560);
+      }
+      const captionEl =
+        typeof sceneSpec.caption === "string" || typeof sceneSpec.captionTemplate === "string"
+          ? el("div", "lui-sim-scene-caption")
+          : null;
+      const subCaptionEl =
+        typeof sceneSpec.subcaptionTemplate === "string" ? el("div", "lui-sim-scene-subcaption") : null;
+      const sceneSvg = svgEl("svg", {
+        class: "lui-sim-scene-svg",
+        viewBox: `0 0 ${sVbW} ${sVbH}`,
+        role: "img",
+        "aria-label": typeof spec.title === "string" && spec.title.trim() ? spec.title.trim() : "Interactive model",
+      });
+      const sceneWrap = el("div", "lui-sim-scene-wrap", captionEl, subCaptionEl, sceneSvg);
+      bodyMount.appendChild(sceneWrap);
+      sceneRefs = {
+        svg: sceneSvg,
+        wrap: sceneWrap,
+        captionEl,
+        subCaptionEl,
+        vbW: sVbW,
+        vbH: sVbH,
+        markerId: `lui-sim-arr-${Math.random().toString(36).slice(2, 8)}`,
+        particleStates: new Map(),
+        particleRaf: null,
+        lastScope: null,
+      };
+    }
+
+    // OpenAI Roth IRA-style Proportional Hero Breakdown (Hero Emerald Total + Split Capsule Bar + Linked Totals)
+    let breakdownRefs = null;
+    if (breakdown && Array.isArray(breakdown.segments) && breakdown.segments.length > 0) {
+      const heroValEl = el("div", { className: "lui-breakdown-hero-val", text: "—" });
+      const heroLabelEl =
+        typeof breakdown.heroLabel === "string" && breakdown.heroLabel.trim()
+          ? el("div", { className: "lui-breakdown-hero-label", text: breakdown.heroLabel.trim() })
+          : null;
+      const barTrack = el("div", "lui-breakdown-bar");
+      const legendGrid = el("div", "lui-breakdown-legend");
+      const segRefs = breakdown.segments.slice(0, 5).map((seg, idx) => {
+        const defaultPalette = ["#4D90CE", "#2E9E66", "#D97757", "#B5843D", "#7F6A93"];
+        const color =
+          typeof seg?.color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(seg.color.trim())
+            ? seg.color.trim()
+            : seg?.color === "blue"
+              ? "#4D90CE"
+              : seg?.color === "emerald" || seg?.color === "green"
+                ? "#2E9E66"
+                : seg?.color === "terracotta"
+                  ? "var(--lui-series-0)"
+                  : defaultPalette[idx % defaultPalette.length];
+        const barSeg = el("div", {
+          className: "lui-breakdown-seg",
+          style: { background: color, flexGrow: "1" },
+        });
+        barTrack.appendChild(barSeg);
+        const valEl = el("div", { className: "lui-breakdown-item-val", text: "—" });
+        const item = el(
+          "div",
+          { className: `lui-breakdown-item${idx === breakdown.segments.length - 1 && breakdown.segments.length === 2 ? " is-end" : ""}` },
+          el(
+            "div",
+            "lui-breakdown-item-head",
+            el("span", { className: "lui-breakdown-swatch", style: { background: color } }),
+            el("span", { className: "lui-breakdown-item-label", text: String(seg?.label || `Part ${idx + 1}`) }),
+          ),
+          valEl,
+        );
+        legendGrid.appendChild(item);
+        return { spec: seg, barSeg, valEl, prevNum: null };
+      });
+      const bdWrap = el("div", "lui-breakdown", heroValEl, heroLabelEl, barTrack, legendGrid);
+      bodyMount.appendChild(bdWrap);
+      breakdownRefs = { heroValEl, heroLabelEl, segRefs, prevHero: null };
+    }
+
+    // Optional 1-click presets row (segmented capsule with sliding active pill when <= 4 presets)
     const normalizedPresets = rawPresets
       .map((p) => {
         if (!p || typeof p !== "object") return null;
@@ -1034,8 +1305,10 @@
       .filter(Boolean);
 
     const presetBtnRefs = [];
+    let presetSlider = null;
     if (normalizedPresets.length > 0 && normalizedInputs.length > 0) {
-      const presetRow = el("div", "lui-preset-row");
+      const useSegmented = normalizedPresets.length <= 4;
+      const presetRow = el("div", `lui-preset-row${useSegmented ? " is-segmented" : ""}`);
       for (const preset of normalizedPresets) {
         const pBtn = el("button", {
           type: "button",
@@ -1049,11 +1322,18 @@
               }
             }
             if (plotRefs) plotRefs.hoverIdx = null;
-            recompute();
+            recompute({ animate: true });
           },
         });
         presetBtnRefs.push({ preset, btn: pBtn });
         presetRow.appendChild(pBtn);
+      }
+      if (useSegmented) {
+        presetSlider = attachSlidingPill(
+          presetRow,
+          () => presetBtnRefs.map((r) => r.btn),
+          () => presetBtnRefs.findIndex((r) => r.btn.classList.contains("is-active")),
+        );
       }
       bodyMount.appendChild(presetRow);
     }
@@ -1131,9 +1411,75 @@
       plotRefs = { svg, readoutEl, hoverIdx: null };
     }
 
-    // Sliders & numeric inputs
+    // Sliders, circular steppers, & numeric inputs
     const controlsWrap = el("div", "lui-sim-controls");
+    const solveBtnById = new Map();
     const sliderRefs = normalizedInputs.map((inp) => {
+      if (inp.control === "stepper") {
+        const valDisplay = el("div", {
+          className: "lui-stepper-val",
+          text: formatValue(inp.value, { decimals: inp.decimals ?? 0 }),
+        });
+        const unitSub = inp.unitLabel || inp.unit ? el("div", { className: "lui-stepper-unit", text: inp.unitLabel || inp.unit }) : null;
+        const decBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "lui-stepper-circle-btn",
+            "aria-label": `Decrease ${inp.label}`,
+          },
+          iconSvg("minus", 15),
+        );
+        const incBtn = el(
+          "button",
+          {
+            type: "button",
+            className: "lui-stepper-circle-btn",
+            "aria-label": `Increase ${inp.label}`,
+          },
+          iconSvg("plus", 15),
+        );
+        const row = el(
+          "div",
+          {
+            className: "lui-stepper-row",
+            dataset: { varId: inp.id },
+            onMouseenter: () => setHighlightedVar(inp.id),
+            onMouseleave: () => setHighlightedVar(null),
+          },
+          el("div", { className: "lui-stepper-label", text: inp.label }),
+          el(
+            "div",
+            "lui-stepper-bar",
+            decBtn,
+            el("div", "lui-stepper-center", valDisplay, unitSub),
+            incBtn,
+          ),
+        );
+        sliderRowElsById.set(inp.id, row);
+        rangeInputById.set(inp.id, incBtn);
+        controlsWrap.appendChild(row);
+
+        const syncControlUI = (val) => {
+          const clamped = Math.min(inp.max, Math.max(inp.min, val));
+          const clean = normalizeZero(clamped);
+          currentValues[inp.id] = clean;
+          valDisplay.textContent = formatValue(clean, { decimals: inp.decimals ?? 0 });
+          decBtn.disabled = clean <= inp.min + 1e-9;
+          incBtn.disabled = clean >= inp.max - 1e-9;
+        };
+        decBtn.addEventListener("click", () => {
+          syncControlUI(currentValues[inp.id] - inp.step);
+          recompute({ animate: true });
+        });
+        incBtn.addEventListener("click", () => {
+          syncControlUI(currentValues[inp.id] + inp.step);
+          recompute({ animate: true });
+        });
+        syncControlUI(inp.value);
+        return { inp, syncControlUI, setLocked: () => {} };
+      }
+
       const numInput = el("input", {
         type: "number",
         className: "lui-slider-num-input",
@@ -1160,8 +1506,10 @@
       const numChildren = [];
       const unitPos =
         inp.unitPosition || (inp.unit === "$" || inp.unit === "€" || inp.unit === "£" || inp.unit === "¥" ? "prefix" : "suffix");
-      if (inp.unit && unitPos === "prefix") {
-        numChildren.push(el("span", { className: "lui-slider-unit", text: inp.unit }));
+      const isPrefixUnit = Boolean(inp.unit && unitPos === "prefix");
+      const isTightSuffix = Boolean(inp.unit && unitPos !== "prefix" && inp.unit.length <= 1);
+      if (isPrefixUnit) {
+        numChildren.push(el("span", { className: "lui-slider-unit is-prefix", text: inp.unit }));
       }
       numChildren.push(numInput);
       if (inp.unit && unitPos !== "prefix") {
@@ -1169,12 +1517,52 @@
       }
 
       const labelChildren = [];
-      if (formulaVarIds.has(inp.id)) {
+      if (formulaVarIds.has(inp.id) && !solveForSpec) {
         labelChildren.push(
           el("span", { className: "lui-var-tick", style: { background: inp.accentColor } }),
         );
       }
-      labelChildren.push(el("span", { className: "lui-slider-label-text", text: inp.label }));
+      labelChildren.push(
+        el("span", { className: `lui-slider-label-text${solveForSpec ? " is-math-sym" : ""}`, text: inp.label }),
+      );
+
+      let solveToggleBtn = null;
+      if (solveForSpec && typeof solveForSpec.formulas[inp.id] === "string") {
+        const isSolved = solvedVarId === inp.id;
+        solveToggleBtn = el(
+          "button",
+          {
+            type: "button",
+            className: `lui-solve-toggle${isSolved ? " is-solved" : ""}`,
+            "aria-pressed": String(isSolved),
+            title: isSolved ? `Solving for ${inp.label}` : `Solve for ${inp.label}`,
+            "aria-label": `Solve for ${inp.label}`,
+            onClick: () => {
+              solvedVarId = inp.id;
+              recompute({ animate: true });
+            },
+          },
+          checkboxIconSvg(isSolved),
+        );
+        solveBtnById.set(inp.id, solveToggleBtn);
+      }
+
+      const trackWrap = solveToggleBtn
+        ? el("div", "lui-slider-track-row", rangeInput, solveToggleBtn)
+        : rangeInput;
+
+      let ticksEl = null;
+      if (inp.ticks) {
+        const mid = inp.min + (inp.max - inp.min) / 2;
+        const tickFmt = { unit: inp.unit, unitPosition: unitPos, format: inp.format, decimals: inp.decimals ?? (inp.step >= 1 ? 0 : 1) };
+        ticksEl = el(
+          "div",
+          "lui-slider-ticks",
+          el("span", { text: formatValue(inp.min, tickFmt) }),
+          el("span", { text: formatValue(mid, tickFmt) }),
+          el("span", { text: formatValue(inp.max, tickFmt) }),
+        );
+      }
 
       const row = el(
         "div",
@@ -1189,9 +1577,14 @@
           "div",
           "lui-slider-top",
           el("span", "lui-slider-label", labelChildren),
-          el("div", "lui-slider-num-wrap", numChildren),
+          el(
+            "div",
+            `lui-slider-num-wrap${isPrefixUnit ? " has-prefix" : isTightSuffix ? " has-tight-suffix" : ""}`,
+            numChildren,
+          ),
         ),
-        rangeInput,
+        trackWrap,
+        ticksEl,
       );
       sliderRowElsById.set(inp.id, row);
       controlsWrap.appendChild(row);
@@ -1210,15 +1603,36 @@
         if (typeof rangeInput.style?.setProperty === "function") {
           rangeInput.style.setProperty("--lui-pct", `${nextPct.toFixed(2)}%`);
         }
-        numInput.value = String(clean);
+        const dec = typeof inp.decimals === "number" ? inp.decimals : null;
+        const strVal = dec !== null ? clean.toFixed(dec) : String(Number(clean.toFixed(4)));
+        numInput.value = strVal;
+        if (typeof numInput.style?.setProperty === "function") {
+          numInput.style.setProperty("--lui-ch", String(Math.max(1, Math.min(8, strVal.length))));
+        }
+      };
+      syncControlUI(inp.value);
+
+      const setLocked = (locked) => {
+        rangeInput.disabled = locked;
+        numInput.disabled = locked;
+        row.classList.toggle("is-solved-output", locked);
+        const btn = solveBtnById.get(inp.id);
+        if (btn) {
+          btn.classList.toggle("is-solved", locked);
+          btn.setAttribute("aria-pressed", String(locked));
+          clearNode(btn);
+          btn.appendChild(checkboxIconSvg(locked));
+        }
       };
 
       rangeInput.addEventListener("input", () => {
+        if (solvedVarId === inp.id) return;
         syncControlUI(Number(rangeInput.value));
-        recompute();
+        recompute({ animate: false });
       });
 
       numInput.addEventListener("input", () => {
+        if (solvedVarId === inp.id) return;
         const parsed = Number(numInput.value);
         if (!Number.isFinite(parsed)) return;
         const clamped = Math.min(inp.max, Math.max(inp.min, parsed));
@@ -1228,19 +1642,47 @@
         if (typeof rangeInput.style?.setProperty === "function") {
           rangeInput.style.setProperty("--lui-pct", `${nextPct.toFixed(2)}%`);
         }
-        recompute();
+        recompute({ animate: false });
       });
 
       numInput.addEventListener("blur", () => {
+        if (solvedVarId === inp.id) return;
         syncControlUI(Number.isFinite(Number(numInput.value)) ? Number(numInput.value) : currentValues[inp.id]);
-        recompute();
+        recompute({ animate: false });
       });
 
-      return { inp, syncControlUI };
+      return { inp, syncControlUI, setLocked };
     });
 
     if (sliderRefs.length > 0) {
       bodyMount.appendChild(controlsWrap);
+    }
+
+    // OpenAI Sunday Roast-style Live Scaling Quantity Ledger (spec.items)
+    let itemRefs = [];
+    if (rawItems.length > 0) {
+      const itemsWrap = el("div", "lui-sim-items-wrap");
+      if (typeof spec.itemsTitle === "string" && spec.itemsTitle.trim()) {
+        itemsWrap.appendChild(el("div", { className: "lui-sim-items-title", text: spec.itemsTitle.trim() }));
+      }
+      const listEl = el("div", "lui-sim-items-list");
+      itemRefs = rawItems.slice(0, 24).map((it) => {
+        const valEl = el("span", { className: "lui-sim-item-val", text: "—" });
+        const row = el(
+          "div",
+          "lui-sim-item-row",
+          el("span", { className: "lui-sim-item-label", text: String(it?.label || it?.name || "") }),
+          valEl,
+        );
+        listEl.appendChild(row);
+        return { spec: it, valEl, prevNum: null };
+      });
+      itemsWrap.appendChild(listEl);
+      bodyMount.appendChild(itemsWrap);
+    }
+
+    if (typeof spec.footnote === "string" && spec.footnote.trim()) {
+      bodyMount.appendChild(el("p", { className: "lui-sim-footnote", text: spec.footnote.trim() }));
     }
 
     function buildScopeFromValues(valuesObj) {
@@ -1268,8 +1710,27 @@
       return scope;
     }
 
-    function computeScope() {
+    function computeScope(animate = false) {
       const scope = Object.create(null);
+      for (const inp of normalizedInputs) {
+        scope[inp.id] = currentValues[inp.id];
+      }
+      if (solveForSpec && solvedVarId && typeof solveForSpec.formulas[solvedVarId] === "string") {
+        let solvedVal = NaN;
+        try {
+          solvedVal = safeEvaluateFormula(solveForSpec.formulas[solvedVarId], scope);
+        } catch {
+          solvedVal = NaN;
+        }
+        const targetRef = sliderRefs.find((r) => r.inp.id === solvedVarId);
+        if (targetRef && Number.isFinite(solvedVal)) {
+          targetRef.syncControlUI(solvedVal);
+          scope[solvedVarId] = currentValues[solvedVarId];
+        }
+        for (const ref of sliderRefs) {
+          ref.setLocked(ref.inp.id === solvedVarId);
+        }
+      }
       for (const inp of normalizedInputs) {
         scope[inp.id] = currentValues[inp.id];
         const liveEls = liveFormulaValElsById.get(inp.id);
@@ -1294,7 +1755,107 @@
             scope[outSpec.id.trim()] = val;
           }
         }
-        ref.valueEl.textContent = formatValue(val, outSpec);
+        const prevNum = ref.prevNum;
+        ref.prevNum = val;
+        if (animate && Number.isFinite(prevNum) && Number.isFinite(val)) {
+          animateScalar(ref.valueEl, prevNum, val, 240, (cur) => {
+            ref.valueEl.textContent = formatValue(cur, outSpec);
+          });
+        } else {
+          ref.valueEl.textContent = formatValue(val, outSpec);
+        }
+      }
+      if (breakdownRefs) {
+        const segVals = breakdownRefs.segRefs.map((sr) => {
+          let v = NaN;
+          if (typeof sr.spec?.formula === "string" && sr.spec.formula.trim()) {
+            try {
+              v = safeEvaluateFormula(sr.spec.formula, scope);
+            } catch {
+              v = NaN;
+            }
+          }
+          return Number.isFinite(v) ? normalizeZero(v) : 0;
+        });
+        const totalPos = segVals.reduce((acc, v) => acc + Math.max(0, v), 0) || 1;
+        breakdownRefs.segRefs.forEach((sr, idx) => {
+          const val = segVals[idx];
+          const pct = Math.max(2, (Math.max(0, val) / totalPos) * 100);
+          sr.barSeg.style.flexGrow = pct.toFixed(2);
+          const fmtOpts = {
+            format: sr.spec?.format || breakdown.format || "currency",
+            decimals: typeof sr.spec?.decimals === "number" ? sr.spec.decimals : typeof breakdown.decimals === "number" ? breakdown.decimals : 0,
+            unit: sr.spec?.unit ?? breakdown.unit ?? "",
+            unitPosition: sr.spec?.unitPosition || breakdown.unitPosition || "",
+          };
+          const prevN = sr.prevNum;
+          sr.prevNum = val;
+          if (animate && Number.isFinite(prevN)) {
+            animateScalar(sr.valEl, prevN, val, 240, (cur) => {
+              sr.valEl.textContent = formatValue(cur, fmtOpts);
+            });
+          } else {
+            sr.valEl.textContent = formatValue(val, fmtOpts);
+          }
+        });
+        let heroVal = NaN;
+        if (typeof breakdown.heroFormula === "string" && breakdown.heroFormula.trim()) {
+          try {
+            heroVal = safeEvaluateFormula(breakdown.heroFormula, scope);
+          } catch {
+            heroVal = NaN;
+          }
+        } else {
+          heroVal = segVals.reduce((a, b) => a + b, 0);
+        }
+        const heroFmt = {
+          format: breakdown.format || "currency",
+          decimals: typeof breakdown.decimals === "number" ? breakdown.decimals : 0,
+          unit: breakdown.unit ?? "",
+          unitPosition: breakdown.unitPosition || "",
+        };
+        const prevHero = breakdownRefs.prevHero;
+        breakdownRefs.prevHero = heroVal;
+        if (animate && Number.isFinite(prevHero) && Number.isFinite(heroVal)) {
+          animateScalar(breakdownRefs.heroValEl, prevHero, heroVal, 260, (cur) => {
+            breakdownRefs.heroValEl.textContent = formatValue(cur, heroFmt);
+          });
+        } else {
+          breakdownRefs.heroValEl.textContent = formatValue(heroVal, heroFmt);
+        }
+        if (breakdownRefs.heroLabelEl && typeof breakdown.heroLabelTemplate === "string") {
+          breakdownRefs.heroLabelEl.textContent = interpolateTemplateText(breakdown.heroLabelTemplate, scope);
+        }
+      }
+      if (itemRefs.length > 0) {
+        for (const ir of itemRefs) {
+          let v = NaN;
+          if (typeof ir.spec?.formula === "string" && ir.spec.formula.trim()) {
+            try {
+              v = safeEvaluateFormula(ir.spec.formula, scope);
+            } catch {
+              v = NaN;
+            }
+          } else if (Number.isFinite(Number(ir.spec?.perUnit))) {
+            const firstId = normalizedInputs[0]?.id;
+            v = Number(ir.spec.perUnit) * (firstId ? scope[firstId] : 1);
+          }
+          const fmtOpts = {
+            unit: typeof ir.spec?.unit === "string" ? ir.spec.unit : "",
+            unitPosition: ir.spec?.unitPosition || "",
+            format: ir.spec?.format || "",
+            decimals: typeof ir.spec?.decimals === "number" ? ir.spec.decimals : null,
+          };
+          const prevN = ir.prevNum;
+          ir.prevNum = v;
+          if (animate && Number.isFinite(prevN) && Number.isFinite(v)) {
+            animateScalar(ir.valEl, prevN, v, 220, (cur) => {
+              ir.valEl.textContent = formatValue(cur, fmtOpts);
+            });
+          } else {
+            ir.valEl.textContent = formatValue(v, fmtOpts);
+          }
+        }
       }
       for (const pRef of presetBtnRefs) {
         const keys = Object.keys(pRef.preset.values);
@@ -1303,7 +1864,282 @@
           keys.every((k) => hasOwn(currentValues, k) && Math.abs(currentValues[k] - Number(pRef.preset.values[k])) < 1e-6);
         pRef.btn.classList.toggle("is-active", matches);
       }
+      if (presetSlider) presetSlider.sync(false);
       return scope;
+    }
+
+    function renderParametricScene(scope) {
+      if (!sceneRefs || !sceneSpec) return;
+      sceneRefs.lastScope = scope;
+      const { svg, captionEl, subCaptionEl, vbW, vbH, markerId } = sceneRefs;
+      clearNode(svg);
+      if (captionEl) {
+        captionEl.textContent =
+          typeof sceneSpec.captionTemplate === "string"
+            ? interpolateTemplateText(sceneSpec.captionTemplate, scope)
+            : String(sceneSpec.caption || "");
+      }
+      if (subCaptionEl && typeof sceneSpec.subcaptionTemplate === "string") {
+        subCaptionEl.textContent = interpolateTemplateText(sceneSpec.subcaptionTemplate, scope);
+      }
+
+      const ev = (v, fb = 0) => {
+        const n = evalNumOrFormula(v, scope);
+        return Number.isFinite(n) ? n : fb;
+      };
+      const resolveStroke = (rawColor, fb = "var(--text-strong)") => {
+        if (typeof rawColor !== "string" || !rawColor.trim()) return fb;
+        const c = rawColor.trim().toLowerCase();
+        if (c === "blue" || c === "sky") return "#3B82F6";
+        if (c === "emerald" || c === "green") return "var(--lui-emerald)";
+        if (c === "terracotta" || c === "warm") return "var(--lui-series-0)";
+        if (c === "amber") return "var(--lui-series-3)";
+        if (c === "ink" || c === "strong") return "var(--text-strong)";
+        if (c === "muted") return "var(--text-muted)";
+        if (/^#[0-9a-fA-F]{3,8}$/.test(c)) return c;
+        return fb;
+      };
+      const resolveFill = (rawFill, strokeColor) => {
+        if (rawFill === "none" || rawFill === false) return "none";
+        if (typeof rawFill === "string" && rawFill.trim()) {
+          const f = rawFill.trim().toLowerCase();
+          if (f === "blue-soft" || f === "sky-soft") return "rgba(59, 130, 246, 0.12)";
+          if (f === "emerald-soft") return "var(--lui-emerald-soft)";
+          if (f === "muted-soft") return "rgba(128, 134, 148, 0.14)";
+          if (f === "piston") return "rgba(128, 134, 148, 0.45)";
+          if (/^#[0-9a-fA-F]{3,8}$/.test(f) || /^rgba?\(/.test(f)) return f;
+        }
+        return strokeColor === "#3B82F6" ? "rgba(59, 130, 246, 0.12)" : "none";
+      };
+
+      const defs = svgEl("defs");
+      for (const [key, col] of [["ink", "var(--text-strong)"], ["blue", "#3B82F6"], ["emerald", "var(--lui-emerald)"]]) {
+        defs.appendChild(
+          svgEl(
+            "marker",
+            {
+              id: `${markerId}-${key}`,
+              viewBox: "0 0 10 10",
+              refX: "8.2",
+              refY: "5",
+              markerWidth: "7",
+              markerHeight: "7",
+              markerUnits: "userSpaceOnUse",
+              orient: "auto",
+            },
+            svgEl("path", {
+              d: "M1.5 2 L8.5 5 L1.5 8 Z",
+              fill: col,
+            }),
+          ),
+        );
+      }
+      svg.appendChild(defs);
+
+      let particleLayer = null;
+      let particleConfig = null;
+
+      for (const item of sceneSpec.elements.slice(0, 60)) {
+        if (!item || typeof item !== "object") continue;
+        const kind = String(item.kind || "").trim().toLowerCase();
+        const stroke = resolveStroke(item.stroke || item.color, kind === "text" ? "var(--text-strong)" : "#3B82F6");
+        const fill = resolveFill(item.fill, stroke);
+        const sw = safeFinite(ev(item.strokeWidth, 1.5), 1.5, 0.5, 6);
+        const dashed = item.dashed === true ? "4 3" : undefined;
+
+        if (kind === "polygon" && Array.isArray(item.points)) {
+          const pts = item.points
+            .map((p) => (Array.isArray(p) && p.length >= 2 ? `${ev(p[0], 0).toFixed(1)},${ev(p[1], 0).toFixed(1)}` : null))
+            .filter(Boolean);
+          if (pts.length >= 3) {
+            svg.appendChild(
+              svgEl("polygon", {
+                points: pts.join(" "),
+                fill,
+                stroke,
+                "stroke-width": sw.toFixed(1),
+                "stroke-linejoin": "round",
+                "stroke-dasharray": dashed,
+              }),
+            );
+          }
+        } else if (kind === "rect") {
+          const x = ev(item.x, 0);
+          const y = ev(item.y, 0);
+          const w = Math.max(0, ev(item.w ?? item.width, 40));
+          const h = Math.max(0, ev(item.h ?? item.height, 40));
+          const rx = Math.max(0, ev(item.rx, 0));
+          const rot = ev(item.rotate, 0);
+          const cx = ev(item.pivotX, x);
+          const cy = ev(item.pivotY, y);
+          svg.appendChild(
+            svgEl("rect", {
+              x: x.toFixed(1),
+              y: y.toFixed(1),
+              width: w.toFixed(1),
+              height: h.toFixed(1),
+              rx: rx.toFixed(1),
+              fill,
+              stroke,
+              "stroke-width": sw.toFixed(1),
+              "stroke-dasharray": dashed,
+              transform: Math.abs(rot) > 1e-4 ? `rotate(${rot.toFixed(2)} ${cx.toFixed(1)} ${cy.toFixed(1)})` : undefined,
+            }),
+          );
+        } else if (kind === "circle") {
+          svg.appendChild(
+            svgEl("circle", {
+              cx: ev(item.cx ?? item.x, vbW / 2).toFixed(1),
+              cy: ev(item.cy ?? item.y, vbH / 2).toFixed(1),
+              r: Math.max(0.5, ev(item.r, 12)).toFixed(1),
+              fill,
+              stroke,
+              "stroke-width": sw.toFixed(1),
+              "stroke-dasharray": dashed,
+            }),
+          );
+        } else if (kind === "ellipse") {
+          svg.appendChild(
+            svgEl("ellipse", {
+              cx: ev(item.cx ?? item.x, vbW / 2).toFixed(1),
+              cy: ev(item.cy ?? item.y, vbH / 2).toFixed(1),
+              rx: Math.max(0.5, ev(item.rx, 36)).toFixed(1),
+              ry: Math.max(0.5, ev(item.ry, 12)).toFixed(1),
+              fill,
+              stroke,
+              "stroke-width": sw.toFixed(1),
+              "stroke-dasharray": dashed,
+            }),
+          );
+        } else if (kind === "line" || kind === "arrow") {
+          const mKey = item.color === "blue" || item.stroke === "blue" ? "blue" : item.color === "emerald" ? "emerald" : "ink";
+          svg.appendChild(
+            svgEl("line", {
+              x1: ev(item.x1, 0).toFixed(1),
+              y1: ev(item.y1, 0).toFixed(1),
+              x2: ev(item.x2, 0).toFixed(1),
+              y2: ev(item.y2, 0).toFixed(1),
+              stroke,
+              "stroke-width": sw.toFixed(1),
+              "stroke-linecap": "round",
+              "stroke-dasharray": dashed,
+              "marker-end": kind === "arrow" ? `url(#${markerId}-${mKey})` : undefined,
+            }),
+          );
+        } else if (kind === "curve" && Array.isArray(item.points)) {
+          const pts = item.points
+            .map((p) => (Array.isArray(p) && p.length >= 2 ? { x: ev(p[0], 0), y: ev(p[1], 0) } : null))
+            .filter(Boolean);
+          if (pts.length >= 2) {
+            svg.appendChild(
+              svgEl("path", {
+                d: buildCatmullRomSvgPath(pts),
+                fill: item.fill ? fill : "none",
+                stroke,
+                "stroke-width": sw.toFixed(1),
+                "stroke-linecap": "round",
+                "stroke-dasharray": dashed,
+              }),
+            );
+          }
+        } else if (kind === "text") {
+          const txt =
+            typeof item.template === "string"
+              ? interpolateTemplateText(item.template, scope)
+              : String(item.text || item.label || "");
+          if (txt) {
+            svg.appendChild(
+              svgEl(
+                "text",
+                {
+                  x: ev(item.x, vbW / 2).toFixed(1),
+                  y: ev(item.y, vbH / 2).toFixed(1),
+                  "text-anchor": item.align === "start" || item.align === "end" ? item.align : "middle",
+                  fill: stroke,
+                  class: `lui-sim-scene-label${item.italic ? " is-italic" : ""}`,
+                },
+                txt,
+              ),
+            );
+          }
+        } else if (kind === "particles") {
+          const bx = ev(item.x, 90);
+          const by = ev(item.y, 90);
+          const bw = Math.max(20, ev(item.w ?? item.width, 140));
+          const bh = Math.max(16, ev(item.h ?? item.height, 80));
+          const count = Math.max(3, Math.min(28, Math.round(ev(item.count, 10))));
+          const speed = Math.max(0.25, Math.min(3.5, ev(item.speed, 1)));
+          const r = safeFinite(ev(item.r, 4.2), 4.2, 2, 8);
+          particleLayer = svgEl("g", { class: "lui-sim-particles" });
+          svg.appendChild(particleLayer);
+          particleConfig = { bx, by, bw, bh, count, speed, r, color: resolveStroke(item.color, "#3B82F6") };
+        }
+      }
+
+      if (particleLayer && particleConfig) {
+        const key = "main";
+        let state = sceneRefs.particleStates.get(key);
+        if (!state) {
+          state = [];
+          for (let i = 0; i < 28; i++) {
+            const ang = (i * 2.399963) % (Math.PI * 2);
+            state.push({
+              nx: ((i * 0.6180339) % 0.84) + 0.08,
+              ny: (((i * 0.381966) + 0.17) % 0.80) + 0.10,
+              vx: Math.cos(ang) * 0.65,
+              vy: Math.sin(ang) * 0.65,
+            });
+          }
+          sceneRefs.particleStates.set(key, state);
+        }
+        const renderDots = () => {
+          clearNode(particleLayer);
+          const { bx, by, bw, bh, count, r, color } = particleConfig;
+          for (let i = 0; i < count; i++) {
+            const p = state[i];
+            const px = bx + r + p.nx * Math.max(4, bw - r * 2);
+            const py = by + r + p.ny * Math.max(4, bh - r * 2);
+            particleLayer.appendChild(
+              svgEl("circle", {
+                cx: px.toFixed(1),
+                cy: py.toFixed(1),
+                r: r.toFixed(1),
+                fill: color,
+                "fill-opacity": "0.62",
+              }),
+            );
+          }
+        };
+        renderDots();
+        if (typeof requestAnimationFrame === "function" && !isReducedMotion()) {
+          if (sceneRefs.particleRaf && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(sceneRefs.particleRaf);
+          }
+          const tick = () => {
+            if (!svg.isConnected) {
+              sceneRefs.particleRaf = null;
+              return;
+            }
+            const dt = 0.008 * particleConfig.speed;
+            for (let i = 0; i < particleConfig.count; i++) {
+              const p = state[i];
+              p.nx += p.vx * dt;
+              p.ny += p.vy * dt;
+              if (p.nx < 0 || p.nx > 1) {
+                p.vx = -p.vx;
+                p.nx = Math.min(1, Math.max(0, p.nx));
+              }
+              if (p.ny < 0 || p.ny > 1) {
+                p.vy = -p.vy;
+                p.ny = Math.min(1, Math.max(0, p.ny));
+              }
+            }
+            renderDots();
+            sceneRefs.particleRaf = requestAnimationFrame(tick);
+          };
+          sceneRefs.particleRaf = requestAnimationFrame(tick);
+        }
+      }
     }
 
     const initialScope = buildScopeFromValues(initialValues);
@@ -1581,27 +2417,57 @@
         readoutEl.textContent = `${xLabelName} = ${xStr} → ${yStr}`;
       }
 
-      // Transparent pointer scrubber overlay for line plots
+      // Transparent pointer scrubber overlay for line plots (hover to inspect + drag to scrub primary xVar slider!)
       const overlay = svgEl("rect", {
         x: padL,
         y: padT,
         width: plotW,
         height: plotH,
         fill: "transparent",
-        style: "cursor: crosshair;",
+        style: `cursor: ${matchingSlider ? "ew-resize" : "crosshair"};`,
       });
-      overlay.addEventListener("mousemove", (ev) => {
+      let scrubbingPlot = false;
+      const updateFromPointer = (ev, commitSlider) => {
         const rect = svg.getBoundingClientRect?.();
         if (!rect || !rect.width) return;
         const svgX = ((ev.clientX - rect.left) / rect.width) * W;
         const ratio = Math.min(1, Math.max(0, (svgX - padL) / plotW));
+        if (commitSlider && matchingSlider && solvedVarId !== matchingSlider.id) {
+          const rawVal = matchingSlider.min + ratio * (matchingSlider.max - matchingSlider.min);
+          const snapped = Math.round((rawVal - matchingSlider.min) / matchingSlider.step) * matchingSlider.step + matchingSlider.min;
+          const ref = sliderRefs.find((r) => r.inp.id === matchingSlider.id);
+          if (ref) {
+            plotRefs.hoverIdx = null;
+            ref.syncControlUI(snapped);
+            recompute({ animate: false });
+            return;
+          }
+        }
         const idx = Math.round(ratio * steps);
         if (plotRefs.hoverIdx !== idx) {
           plotRefs.hoverIdx = idx;
           renderLivePlot(baseScope);
         }
+      };
+      overlay.addEventListener("pointerdown", (ev) => {
+        if (!matchingSlider || solvedVarId === matchingSlider.id) return;
+        scrubbingPlot = true;
+        try {
+          overlay.setPointerCapture?.(ev.pointerId);
+        } catch {}
+        updateFromPointer(ev, true);
+      });
+      overlay.addEventListener("pointermove", (ev) => {
+        updateFromPointer(ev, scrubbingPlot);
+      });
+      overlay.addEventListener("pointerup", () => {
+        scrubbingPlot = false;
+      });
+      overlay.addEventListener("mousemove", (ev) => {
+        if (!scrubbingPlot) updateFromPointer(ev, false);
       });
       overlay.addEventListener("mouseleave", () => {
+        scrubbingPlot = false;
         if (plotRefs.hoverIdx !== null) {
           plotRefs.hoverIdx = null;
           renderLivePlot(baseScope);
@@ -1614,9 +2480,10 @@
       return normalizedInputs.some((inp) => Math.abs(currentValues[inp.id] - initialValues[inp.id]) > 1e-9);
     }
 
-    function recompute() {
+    function recompute({ animate = false } = {}) {
       resetBtn.disabled = !isModified();
-      const scope = computeScope();
+      const scope = computeScope(animate);
+      renderParametricScene(scope);
       renderLivePlot(scope);
     }
 
@@ -1625,10 +2492,10 @@
         ref.syncControlUI(initialValues[ref.inp.id]);
       }
       if (plotRefs) plotRefs.hoverIdx = null;
-      recompute();
+      recompute({ animate: true });
     });
 
-    recompute();
+    recompute({ animate: false });
     return card;
   }
 
@@ -2834,22 +3701,26 @@
 
     const itemsState = rawItems.map((it, idx) =>
       typeof it === "string"
-        ? { id: `item-${idx}`, label: it, detail: "", checked: false, expanded: false }
+        ? { id: `item-${idx}`, label: it, detail: "", group: "", checked: false, expanded: false }
         : {
             id: String(it?.id || `item-${idx}`),
             label: String(it?.label || it?.title || it?.text || `Step ${idx + 1}`),
             detail: typeof it?.detail === "string" ? it.detail : "",
+            group: typeof it?.group === "string" ? it.group.trim() : typeof it?.section === "string" ? it.section.trim() : "",
             checked: Boolean(it?.checked),
             expanded: false,
           },
     );
 
+    const progressLabel = typeof spec.progressLabel === "string" && spec.progressLabel.trim() ? spec.progressLabel.trim() : "";
+    const progressUnit = typeof spec.progressUnit === "string" && spec.progressUnit.trim() ? spec.progressUnit.trim() : "";
+
     const progressMeta = el("div", "lui-progress-meta");
-    const progressFill = el("div", "lui-progress-fill");
+    const progressFill = el("div", "lui-progress-fill is-emerald");
     const listWrap = el("div", "lui-checklist");
 
     bodyMount.appendChild(progressMeta);
-    bodyMount.appendChild(el("div", "lui-progress-track", progressFill));
+    bodyMount.appendChild(el("div", "lui-progress-track is-rounded", progressFill));
     bodyMount.appendChild(listWrap);
 
     function renderItems() {
@@ -2858,12 +3729,26 @@
       const pct = (done / itemsState.length) * 100;
 
       clearNode(progressMeta);
-      progressMeta.appendChild(el("span", { text: `${done} of ${itemsState.length} completed` }));
-      progressMeta.appendChild(el("span", { text: `${Math.round(pct)}%` }));
+      if (progressLabel) {
+        progressMeta.appendChild(el("span", { className: "lui-progress-title", text: progressLabel }));
+        progressMeta.appendChild(
+          el("span", {
+            text: progressUnit ? `${done}/${itemsState.length} ${progressUnit}` : `${done}/${itemsState.length}`,
+          }),
+        );
+      } else {
+        progressMeta.appendChild(el("span", { text: `${done} of ${itemsState.length} completed` }));
+        progressMeta.appendChild(el("span", { text: `${Math.round(pct)}%` }));
+      }
       progressFill.style.width = `${pct.toFixed(1)}%`;
       progressFill.classList.toggle("is-complete", done === itemsState.length);
 
+      let lastGroup = null;
       itemsState.forEach((it) => {
+        if (it.group && it.group !== lastGroup) {
+          lastGroup = it.group;
+          listWrap.appendChild(el("div", { className: "lui-check-group-heading", text: it.group }));
+        }
         const checkBtn = el(
           "button",
           {
@@ -2978,9 +3863,10 @@
     const depth = Number(opts._depth || 0);
     let activeIdx = 0;
 
-    const tabList = el("div", { className: "lui-tablist", role: "tablist" });
+    const tabList = el("div", { className: "lui-tablist is-segmented", role: "tablist" });
     const tabPanel = el("div", { className: "lui-tabpanel", role: "tabpanel" });
     const tabBtns = [];
+    let tabSlider = null;
 
     function selectTab(nextIdx, focusBtn = false) {
       activeIdx = Math.max(0, Math.min(rawTabs.length - 1, nextIdx));
@@ -2990,6 +3876,7 @@
         btn.tabIndex = selected ? 0 : -1;
         if (selected && focusBtn) btn.focus();
       });
+      if (tabSlider) tabSlider.sync(false);
       renderPanel();
     }
 
@@ -3021,6 +3908,7 @@
       tabBtns.push(btn);
       tabList.appendChild(btn);
     });
+    tabSlider = attachSlidingPill(tabList, () => tabBtns, () => activeIdx);
 
     function renderPanel() {
       clearNode(tabPanel);
@@ -3044,6 +3932,153 @@
     bodyMount.appendChild(tabList);
     bodyMount.appendChild(tabPanel);
     renderPanel();
+    return card;
+  }
+
+  // ==========================================================================
+  // 8b. Interactive Selector / Customizer Widget (OpenAI "Make this trip yours")
+  // ==========================================================================
+
+  function renderSelector(spec, opts = {}) {
+    const rawGroups = Array.isArray(spec.groups) ? spec.groups : [];
+    const { card, bodyMount } = createCardShell(spec, opts);
+
+    if (rawGroups.length === 0) {
+      bodyMount.appendChild(el("div", { className: "lui-empty-note", text: "No customization options provided." }));
+      return card;
+    }
+
+    const groupsState = rawGroups.slice(0, 8).map((g, gIdx) => {
+      const mode = String(g?.mode || "single").toLowerCase() === "multi" ? "multi" : "single";
+      const rawOpts = Array.isArray(g?.options) ? g.options : [];
+      const options = rawOpts.slice(0, 12).map((o, oIdx) =>
+        typeof o === "string"
+          ? { id: `opt-${gIdx}-${oIdx}`, label: o, detail: "", selected: mode === "single" && oIdx === 0 }
+          : {
+              id: String(o?.id || `opt-${gIdx}-${oIdx}`),
+              label: String(o?.label || o?.title || `Option ${oIdx + 1}`),
+              detail: typeof o?.detail === "string" ? o.detail.trim() : "",
+              selected: Boolean(o?.selected),
+            },
+      );
+      if (mode === "single" && options.length > 0 && !options.some((o) => o.selected)) {
+        options[0].selected = true;
+      }
+      return {
+        id: String(g?.id || `grp-${gIdx}`),
+        label: String(g?.label || g?.title || `Choice ${gIdx + 1}`),
+        mode,
+        options,
+      };
+    });
+
+    const groupsWrap = el("div", "lui-selector-groups");
+    bodyMount.appendChild(groupsWrap);
+
+    const summaryEl = el("div", "lui-selector-summary");
+    const actionLabel = typeof spec.actionLabel === "string" && spec.actionLabel.trim() ? spec.actionLabel.trim() : "Apply choices";
+    const applyBtn =
+      typeof opts.onFollowUp === "function"
+        ? el(
+            "button",
+            {
+              type: "button",
+              className: "lui-tonal-btn is-primary",
+              onClick: () => {
+                const summary = buildSelectionSummary();
+                const tpl = typeof spec.promptTemplate === "string" && spec.promptTemplate.trim()
+                  ? spec.promptTemplate.trim()
+                  : `Tailor "${spec.title || "this plan"}" with my preferences: {{summary}}`;
+                opts.onFollowUp(tpl.replace(/\{\{summary\}\}/g, summary));
+              },
+            },
+            actionLabel,
+            iconSvg("arrowUpRight", 12),
+          )
+        : null;
+
+    function buildSelectionSummary() {
+      return groupsState
+        .map((g) => {
+          const picked = g.options.filter((o) => o.selected).map((o) => o.label);
+          return picked.length > 0 ? `${g.label}: ${picked.join(", ")}` : "";
+        })
+        .filter(Boolean)
+        .join(" · ");
+    }
+
+    function buildCompactSummary() {
+      const picks = [];
+      for (const g of groupsState) {
+        const chosen = g.options.filter((o) => o.selected).map((o) => o.label.replace(/\s*\([^)]*\)\s*/g, "").trim());
+        if (chosen.length === 1) picks.push(chosen[0]);
+        else if (chosen.length > 1) picks.push(`${chosen.length} selected`);
+      }
+      return picks.join(" · ");
+    }
+
+    function renderGroups() {
+      clearNode(groupsWrap);
+      for (const g of groupsState) {
+        const groupEl = el("div", "lui-selector-group");
+        groupEl.appendChild(el("div", { className: "lui-selector-group-label", text: g.label }));
+
+        if (g.mode === "multi") {
+          const chipsRow = el("div", { className: "lui-selector-chips", role: "group", "aria-label": g.label });
+          for (const opt of g.options) {
+            chipsRow.appendChild(
+              el("button", {
+                type: "button",
+                className: `lui-filter-chip${opt.selected ? " is-active" : ""}`,
+                "aria-pressed": String(opt.selected),
+                text: opt.label,
+                onClick: () => {
+                  opt.selected = !opt.selected;
+                  renderGroups();
+                },
+              }),
+            );
+          }
+          groupEl.appendChild(chipsRow);
+        } else {
+          const radioList = el("div", { className: "lui-selector-radios", role: "radiogroup", "aria-label": g.label });
+          for (const opt of g.options) {
+            radioList.appendChild(
+              el(
+                "button",
+                {
+                  type: "button",
+                  className: `lui-radio-row${opt.selected ? " is-selected" : ""}`,
+                  role: "radio",
+                  "aria-checked": String(opt.selected),
+                  onClick: () => {
+                    for (const o of g.options) o.selected = o === opt;
+                    renderGroups();
+                  },
+                },
+                el("span", "lui-radio-icon", radioIconSvg(opt.selected)),
+                el(
+                  "span",
+                  "lui-radio-copy",
+                  el("span", { className: "lui-radio-label", text: opt.label }),
+                  opt.detail ? el("span", { className: "lui-radio-detail", text: opt.detail }) : null,
+                ),
+              ),
+            );
+          }
+          groupEl.appendChild(radioList);
+        }
+        groupsWrap.appendChild(groupEl);
+      }
+
+      summaryEl.textContent = buildCompactSummary();
+    }
+
+    renderGroups();
+
+    if (applyBtn) {
+      bodyMount.appendChild(el("div", "lui-selector-footer", summaryEl, applyBtn));
+    }
     return card;
   }
 
@@ -3872,6 +4907,8 @@
     "line",
     "arrow",
     "polyline",
+    "polygon",
+    "path",
     "curve",
     "text",
     "zone",
@@ -3879,6 +4916,7 @@
   ]);
 
   const VISUAL_SEMANTIC_COLORS = Object.assign(Object.create(null), {
+    ink: { key: "ink", stroke: "var(--text-strong)", soft: "rgba(31, 30, 29, 0.08)", strong: "var(--text-strong)" },
     emerald: { key: "emerald", stroke: "var(--lui-emerald)", soft: "var(--lui-emerald-soft)", strong: "var(--lui-emerald-strong)" },
     green: { key: "emerald", stroke: "var(--lui-emerald)", soft: "var(--lui-emerald-soft)", strong: "var(--lui-emerald-strong)" },
     terracotta: { key: "terracotta", stroke: "var(--lui-series-0)", soft: "var(--accent-warm-soft)", strong: "var(--accent-warm-strong)" },
@@ -4076,10 +5114,22 @@
             })()
           : "";
 
+      const explodeArr = Array.isArray(raw.explode) ? raw.explode : null;
+      const explode = explodeArr
+        ? {
+            dx: safeFinite(explodeArr[0], 0, -240, 240),
+            dy: safeFinite(explodeArr[1], 0, -240, 240),
+            deg: safeFinite(explodeArr[2], 0, -180, 180),
+          }
+        : null;
+      const groupId = typeof raw.group === "string" ? raw.group.trim() : "";
+
       const def = {
         id,
         kind,
         layer,
+        groupId,
+        explode,
         label,
         sublabel,
         detail,
@@ -4088,13 +5138,13 @@
         pinNumber,
         dashed: raw.dashed === true || raw.strokeStyle === "dashed",
         filled: typeof raw.filled === "boolean" ? raw.filled : null,
-        strokeWidth: safeFinite(raw.strokeWidth ?? raw.stroke_width, kind === "arrow" || kind === "curve" || kind === "polyline" ? 1.8 : 1.4, 0.75, 6),
+        strokeWidth: safeFinite(raw.strokeWidth ?? raw.stroke_width, kind === "arrow" || kind === "curve" || kind === "polyline" || kind === "path" ? 1.8 : 1.4, 0.75, 8),
         opacity: raw.opacity !== undefined ? safeFinite(raw.opacity, 1, 0.08, 1) : null,
         raw,
         interactive:
           kind === "zone" || kind === "text"
             ? Boolean(detail || spotlight || raw.interactive === true)
-            : Boolean(label || detail || spotlight || kind === "pin"),
+            : Boolean(label || detail || spotlight || kind === "pin" || groupId),
       };
       elements.push(def);
       elementById.set(id, def);
@@ -4104,6 +5154,51 @@
       bodyMount.appendChild(el("div", { className: "lui-empty-note", text: "No visual elements provided." }));
       return card;
     }
+
+    // OpenAI 7-Speed Bicycle-style subsystem filter groups & continuous explode scrub
+    const groups = [];
+    if (Array.isArray(spec?.groups)) {
+      spec.groups.slice(0, 12).forEach((grp, idx) => {
+        if (!grp || typeof grp !== "object") return;
+        const id = typeof grp.id === "string" && grp.id.trim() ? grp.id.trim() : `grp-${idx}`;
+        const label = String(grp.label || id).trim();
+        const title = typeof grp.title === "string" ? grp.title.trim() : "";
+        const detail = typeof grp.detail === "string" ? grp.detail.trim() : typeof grp.caption === "string" ? grp.caption.trim() : "";
+        const elementIds = Array.isArray(grp.elementIds) ? grp.elementIds.map((x) => String(x || "").trim()).filter(Boolean) : null;
+        const callout =
+          grp.callout && typeof grp.callout === "object"
+            ? {
+                x: safeFinite(grp.callout.x, vbW / 2, 0, vbW),
+                y: safeFinite(grp.callout.y, vbH / 2, 0, vbH),
+                labelX: safeFinite(grp.callout.labelX ?? grp.callout.x, vbW / 2, 16, vbW - 16),
+                labelY: safeFinite(grp.callout.labelY, 22, 12, vbH - 12),
+                label: String(grp.callout.label || label).trim(),
+              }
+            : null;
+        groups.push({ id, label, title, detail, elementIds, callout, isAll: id.toLowerCase() === "all" || grp.all === true });
+      });
+    }
+    let activeGroupId =
+      typeof spec?.initialGroup === "string" && groups.some((g) => g.id === spec.initialGroup)
+        ? spec.initialGroup
+        : groups.length > 0
+          ? groups[0].id
+          : null;
+
+    const hasExplodeElements = elements.some((e) => e.explode && (e.explode.dx !== 0 || e.explode.dy !== 0 || e.explode.deg !== 0));
+    const scrubSpec =
+      spec?.scrub && typeof spec.scrub === "object"
+        ? spec.scrub
+        : hasExplodeElements
+          ? { initial: 0, min: 0, max: 1 }
+          : null;
+    let scrubProgress = scrubSpec ? safeFinite(scrubSpec.initial ?? scrubSpec.value, 0, 0, 1) : 0;
+    const useMatteStage =
+      spec?.style === "studio" ||
+      spec?.style === "matte" ||
+      Boolean(scrubSpec) ||
+      groups.length > 0 ||
+      elements.some((e) => e.kind === "path" || e.kind === "polygon");
 
     // State
     const declaredLayerIds = new Set(layers.map((l) => l.id));
@@ -4163,7 +5258,7 @@
     }
 
     // 2. Build SVG ONCE for in-place DOM updates preserving keyboard focus & CSS transitions
-    const svgWrap = el("div", "lui-visual-canvas");
+    const svgWrap = el("div", `lui-visual-canvas${useMatteStage ? " is-matte-stage" : ""}`);
     const svg = svgEl("svg", {
       class: "lui-visual-svg",
       viewBox: `${vbX} ${vbY} ${vbW} ${vbH}`,
@@ -4196,7 +5291,7 @@
           "stroke-linejoin": "round",
         }),
       );
-    for (const key of ["emerald", "terracotta", "teal", "blue", "amber", "violet", "muted"]) {
+    for (const key of ["ink", "emerald", "terracotta", "teal", "blue", "amber", "violet", "muted"]) {
       const mId = `${markerPrefix}-${key}`;
       markerIdsByColor[key] = mId;
       defsEl.appendChild(makeVisualMarker(mId, VISUAL_SEMANTIC_COLORS[key].stroke));
@@ -4498,17 +5593,17 @@
           const pill = buildEdgeLabelPill(mx, liftShortStraight ? my - 10 : my, def.label, 20);
           if (pill) g.appendChild(pill);
         }
-      } else if (def.kind === "polyline") {
+      } else if (def.kind === "polyline" || def.kind === "polygon") {
         const pts = Array.isArray(raw.points)
           ? raw.points.map((p) => parseVisualPoint(p, vbW, vbH)).filter(Boolean)
           : [];
         if (pts.length < 2) continue;
         const ptsAttr = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-        const closed = raw.closed === true;
+        const closed = def.kind === "polygon" || raw.closed === true;
         g.appendChild(
           svgEl(closed ? "polygon" : "polyline", {
             points: ptsAttr,
-            fill: closed && def.filled !== false ? c.soft : "none",
+            fill: closed && def.filled !== false ? (def.filled === true && c.key === "ink" ? c.stroke : c.soft) : "none",
             stroke: c.stroke,
             "stroke-width": def.strokeWidth.toFixed(1),
             "stroke-linecap": "round",
@@ -4522,6 +5617,32 @@
           const pill = buildEdgeLabelPill(mid.x, mid.y - 10, def.label, 20);
           if (pill) g.appendChild(pill);
         }
+      } else if (def.kind === "path") {
+        const safeD = sanitizeSvgPathD(raw.d);
+        if (!safeD) continue;
+        if (def.interactive) {
+          g.appendChild(svgEl("path", { d: safeD, fill: "none", stroke: "transparent", "stroke-width": "12" }));
+        }
+        const pathFill =
+          def.filled === true
+            ? c.key === "ink"
+              ? c.stroke
+              : c.soft
+            : def.filled === false
+              ? "none"
+              : "none";
+        g.appendChild(
+          svgEl("path", {
+            d: safeD,
+            fill: pathFill,
+            stroke: c.stroke,
+            "stroke-width": def.strokeWidth.toFixed(1),
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+            "stroke-dasharray": def.dashed ? "4 3" : undefined,
+            class: "lui-visual-path",
+          }),
+        );
       } else if (def.kind === "curve") {
         const pts = Array.isArray(raw.points)
           ? raw.points.map((p) => parseVisualPoint(p, vbW, vbH)).filter(Boolean)
@@ -4736,6 +5857,131 @@
       svg.appendChild(g);
     }
 
+    // Dynamic callout overlay group (OpenAI 7-Speed Bicycle leader line + label)
+    const calloutLayer = svgEl("g", { class: "lui-visual-callout-layer" });
+    svg.appendChild(calloutLayer);
+
+    // 2b. Continuous Explode / Scrub Capsule Slider directly beneath the studio stage
+    let scrubRangeEl = null;
+    if (scrubSpec) {
+      const scrubLabelText = typeof scrubSpec.label === "string" && scrubSpec.label.trim() ? scrubSpec.label.trim() : "";
+      scrubRangeEl = el("input", {
+        type: "range",
+        className: "lui-range is-studio-scrub",
+        min: "0",
+        max: "100",
+        step: "1",
+        value: String(Math.round(scrubProgress * 100)),
+        "aria-label": scrubLabelText || "Explode view",
+        style: { "--lui-pct": `${(scrubProgress * 100).toFixed(1)}%` },
+      });
+      const scrubWrap = el("div", "lui-visual-scrub-wrap");
+      if (scrubLabelText) {
+        scrubWrap.appendChild(el("div", { className: "lui-visual-scrub-label", text: scrubLabelText }));
+      }
+      scrubWrap.appendChild(scrubRangeEl);
+      bodyMount.appendChild(scrubWrap);
+      scrubRangeEl.addEventListener("input", () => {
+        scrubProgress = safeFinite(Number(scrubRangeEl.value) / 100, 0, 0, 1);
+        if (typeof scrubRangeEl.style?.setProperty === "function") {
+          scrubRangeEl.style.setProperty("--lui-pct", `${(scrubProgress * 100).toFixed(1)}%`);
+        }
+        applyExplodeTransforms();
+        updateCalloutLine();
+      });
+    }
+
+    // 2c. OpenAI Subsystem Filter Pill Chips (All, Frame, Wheels, Drivetrain, ...)
+    const groupBtnRefs = new Map();
+    let groupCopyEl = null;
+    if (groups.length > 0) {
+      const chipRow = el("div", { className: "lui-visual-filter-chips", role: "group", "aria-label": "Subsystems" });
+      for (const grp of groups) {
+        const isActive = grp.id === activeGroupId;
+        const cBtn = el("button", {
+          type: "button",
+          className: `lui-filter-chip${isActive ? " is-active" : ""}`,
+          "aria-pressed": String(isActive),
+          dataset: { groupId: grp.id },
+          text: grp.label,
+          onClick: () => {
+            activeGroupId = grp.id;
+            selectedId = null;
+            updateVisualView();
+          },
+        });
+        groupBtnRefs.set(grp.id, cBtn);
+        chipRow.appendChild(cBtn);
+      }
+      bodyMount.appendChild(chipRow);
+      groupCopyEl = el("div", "lui-visual-group-copy");
+      bodyMount.appendChild(groupCopyEl);
+    }
+
+    function applyExplodeTransforms() {
+      for (const { def, g } of elementRefs) {
+        if (!def.explode) continue;
+        const dx = def.explode.dx * scrubProgress;
+        const dy = def.explode.dy * scrubProgress;
+        const deg = def.explode.deg * scrubProgress;
+        if (Math.abs(dx) < 0.05 && Math.abs(dy) < 0.05 && Math.abs(deg) < 0.05) {
+          g.removeAttribute("transform");
+        } else if (Math.abs(deg) >= 0.05) {
+          const px = safeFinite(def.raw?.cx ?? def.raw?.x, vbW / 2, -vbW, vbW * 2);
+          const py = safeFinite(def.raw?.cy ?? def.raw?.y, vbH / 2, -vbH, vbH * 2);
+          g.setAttribute("transform", `translate(${dx.toFixed(1)} ${dy.toFixed(1)}) rotate(${deg.toFixed(1)} ${px.toFixed(1)} ${py.toFixed(1)})`);
+        } else {
+          g.setAttribute("transform", `translate(${dx.toFixed(1)} ${dy.toFixed(1)})`);
+        }
+      }
+    }
+
+    function updateCalloutLine() {
+      clearNode(calloutLayer);
+      const activeGrp = activeGroupId ? groups.find((g) => g.id === activeGroupId) : null;
+      if (!activeGrp || activeGrp.isAll || !activeGrp.callout) return;
+      const c = activeGrp.callout;
+      const memberRef = elementRefs.find((r) => r.def.groupId === activeGrp.id && r.def.explode);
+      const ox = memberRef ? memberRef.def.explode.dx * scrubProgress : 0;
+      const oy = memberRef ? memberRef.def.explode.dy * scrubProgress : 0;
+      const tx = c.x + ox;
+      const ty = c.y + oy;
+      const lx = c.labelX;
+      const ly = c.labelY;
+      calloutLayer.appendChild(
+        svgEl("line", {
+          x1: lx.toFixed(1),
+          y1: (ly + 6).toFixed(1),
+          x2: tx.toFixed(1),
+          y2: ty.toFixed(1),
+          stroke: "var(--text-strong)",
+          "stroke-width": "1.1",
+          "stroke-linecap": "round",
+          class: "lui-visual-callout-line",
+        }),
+      );
+      calloutLayer.appendChild(
+        svgEl("circle", {
+          cx: tx.toFixed(1),
+          cy: ty.toFixed(1),
+          r: "2.4",
+          fill: "var(--text-strong)",
+        }),
+      );
+      calloutLayer.appendChild(
+        svgEl(
+          "text",
+          {
+            x: lx.toFixed(1),
+            y: ly.toFixed(1),
+            "text-anchor": "middle",
+            class: "lui-visual-callout-label",
+          },
+          c.label,
+        ),
+      );
+    }
+
     // 3. Progressive stage stepper bar (if stages[] defined)
     const stageBtnRefs = [];
     let stageCaptionEl = null;
@@ -4780,15 +6026,33 @@
       bodyMount.appendChild(stageWrap);
     }
 
-    // 4. Borderless editorial inspector below canvas
-    const inspectorEl = el("div", "lui-visual-inspector");
-    bodyMount.appendChild(inspectorEl);
+    // 4. Borderless editorial inspector below canvas (omitted when groups[] provides its own OpenAI editorial copy)
+    const inspectorEl = groups.length > 0 && interactiveRefs.every((r) => !r.def.detail && !r.def.spotlight) ? null : el("div", "lui-visual-inspector");
+    if (inspectorEl) bodyMount.appendChild(inspectorEl);
 
     function updateVisualView() {
       const activeStage = activeStageIdx >= 0 ? stages[activeStageIdx] : null;
       const stageHlSet =
         activeStage && activeStage.highlightIds.length > 0 ? new Set(activeStage.highlightIds) : null;
+      const activeGrp = activeGroupId ? groups.find((g) => g.id === activeGroupId) : null;
+      const groupActiveFilter = activeGrp && !activeGrp.isAll ? activeGrp : null;
       const focusId = hoveredId || selectedId;
+
+      // Sync group chips & editorial copy
+      for (const [gid, cBtn] of groupBtnRefs.entries()) {
+        const isAct = gid === activeGroupId;
+        cBtn.classList.toggle("is-active", isAct);
+        cBtn.setAttribute("aria-pressed", String(isAct));
+      }
+      if (groupCopyEl && activeGrp) {
+        clearNode(groupCopyEl);
+        if (activeGrp.title) {
+          groupCopyEl.appendChild(el("div", { className: "lui-visual-group-title", text: activeGrp.title }));
+        }
+        if (activeGrp.detail) {
+          groupCopyEl.appendChild(el("p", { className: "lui-visual-group-detail", text: activeGrp.detail }));
+        }
+      }
 
       // Sync layer buttons
       for (const [lid, { btn, iconSlot }] of layerBtnRefs.entries()) {
@@ -4821,7 +6085,15 @@
         const isFocus = def.id === focusId;
         const isSelected = def.id === selectedId;
         const isStageHl = Boolean(stageHlSet && stageHlSet.has(def.id));
-        const isDimmed = isLayerVisible && (focusId ? !isFocus : Boolean(stageHlSet && !isStageHl));
+        const inActiveGroup = !groupActiveFilter
+          ? true
+          : groupActiveFilter.elementIds
+            ? groupActiveFilter.elementIds.includes(def.id)
+            : def.groupId === groupActiveFilter.id;
+        const isGroupDimmed = isLayerVisible && Boolean(groupActiveFilter && !inActiveGroup);
+        const isDimmed =
+          isLayerVisible &&
+          (isGroupDimmed || (focusId ? !isFocus : Boolean(stageHlSet && !isStageHl)));
 
         const cls = [
           "lui-visual-el",
@@ -4831,6 +6103,7 @@
           isFocus ? "is-active" : "",
           isSelected ? "is-selected" : "",
           isStageHl ? "is-stage-highlight" : "",
+          isGroupDimmed ? "is-group-dimmed" : "",
           isDimmed ? "is-dimmed" : "",
         ]
           .filter(Boolean)
@@ -4848,6 +6121,11 @@
           }
         }
       }
+
+      applyExplodeTransforms();
+      updateCalloutLine();
+
+      if (!inspectorEl) return;
 
       // Update editorial inspector
       clearNode(inspectorEl);
@@ -5167,6 +6445,10 @@
         return renderMetrics(spec, opts);
       case "tabs":
         return renderTabs(spec, opts);
+      case "selector":
+      case "configurator":
+      case "preferences":
+        return renderSelector(spec, opts);
       default:
         return renderFallbackCard(
           typeof spec.title === "string" && spec.title.trim() ? spec.title.trim() : "Unsupported interactive widget",
