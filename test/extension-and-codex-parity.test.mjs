@@ -11489,8 +11489,13 @@ rl.on("line", (line) => {
         interactionMode: "agent",
         permissionMode: "auto",
         messages: [
-          { role: "user", text: "Review the practicals ledger.", ts: 1 },
-          { role: "assistant", text: "I have reviewed all 4 practicals in the ledger.", ts: 2 },
+          { role: "user", text: "Review the practicals ledger.", attachments: [{ name: "ledger.pdf" }], ts: 1 },
+          {
+            role: "assistant",
+            text: `I have reviewed all 4 practicals in the ledger. ${"DETAILS ".repeat(1500)}END_MARKER`,
+            toolCalls: [{ toolCallId: "tc-1", name: "browser_tab_state", title: "Inspect Ledger Tab", status: "completed" }],
+            ts: 2,
+          },
         ],
       },
     },
@@ -11532,8 +11537,10 @@ rl.on("line", (line) => {
   assert.equal(log.prompts.length, 1);
   assert.equal(log.prompts[0].sid, "migrated-cli-1");
   assert.match(log.prompts[0].text, /<prior_conversation_history>/);
+  assert.match(log.prompts[0].text, /\[Attachments: ledger\.pdf\]/);
+  assert.match(log.prompts[0].text, /\[Tools used: Inspect Ledger Tab\]/);
   assert.match(log.prompts[0].text, /Review the practicals ledger\./);
-  assert.match(log.prompts[0].text, /I have reviewed all 4 practicals in the ledger\./);
+  assert.match(log.prompts[0].text, /END_MARKER/, "Long >12k-char prior messages must carry over verbatim without 2400-char truncation");
 
   const createdEvt = spEvents.find((e) => e?.type === "sidepanel:agentEvent" && e?.payload?.event === "session_created");
   assert.ok(createdEvt, "Side Panel must receive session_created migration event");

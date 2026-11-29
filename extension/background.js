@@ -739,17 +739,38 @@ function buildLegacyMigrationHistoryBlock(rec, currentAssistantMsg = null) {
       endIdx -= 1;
     }
   }
-  const prior = allMsgs.slice(0, endIdx).filter((m) => m && typeof m.text === "string" && m.text.trim());
+  const prior = allMsgs.slice(0, endIdx).filter((m) => {
+    if (!m || typeof m !== "object") return false;
+    const hasText = typeof m.text === "string" && m.text.trim().length > 0;
+    const hasTools = Array.isArray(m.toolCalls) && m.toolCalls.length > 0;
+    const hasAttachments = Array.isArray(m.attachments) && m.attachments.length > 0;
+    return hasText || hasTools || hasAttachments;
+  });
   if (prior.length === 0) return "";
-  const recent = prior.slice(-20);
-  const MAX_CHARS = 14_000;
+  // Generous 500k-char (~125k token) safety ceiling so full conversations carry over verbatim without truncating messages.
+  const MAX_CHARS = 500_000;
   const lines = [];
   let total = 0;
-  for (let i = recent.length - 1; i >= 0; i--) {
-    const m = recent[i];
+  for (let i = prior.length - 1; i >= 0; i--) {
+    const m = prior[i];
     const roleLabel = m.role === "assistant" ? "Assistant" : "User";
-    const body = sanitizeForContextEnvelope(m.text.trim()).slice(0, 2400);
-    const entry = `${roleLabel}: ${body}`;
+    const parts = [];
+    if (Array.isArray(m.attachments) && m.attachments.length > 0) {
+      const names = m.attachments
+        .map((a) => sanitizeForContextEnvelope(a?.name || a?.type || "attachment"))
+        .filter(Boolean);
+      if (names.length > 0) parts.push(`[Attachments: ${names.join(", ")}]`);
+    }
+    if (Array.isArray(m.toolCalls) && m.toolCalls.length > 0) {
+      const tools = m.toolCalls
+        .map((tc) => sanitizeForContextEnvelope(tc?.title || tc?.name || "tool"))
+        .filter(Boolean);
+      if (tools.length > 0) parts.push(`[Tools used: ${tools.join("; ")}]`);
+    }
+    const body = typeof m.text === "string" ? sanitizeForContextEnvelope(m.text.trim()) : "";
+    if (body) parts.push(body);
+    if (parts.length === 0) continue;
+    const entry = `${roleLabel}: ${parts.join("\n")}`;
     if (total + entry.length > MAX_CHARS && lines.length > 0) break;
     lines.unshift(entry);
     total += entry.length + 2;
@@ -757,7 +778,7 @@ function buildLegacyMigrationHistoryBlock(rec, currentAssistantMsg = null) {
   if (lines.length === 0) return "";
   return (
     "<prior_conversation_history>\n" +
-    "This thread was seamlessly continued from an earlier Chrome Side Panel session after switching to standard `agy acp` storage. Continue naturally with full awareness of the prior turns below:\n\n" +
+    "This thread was seamlessly continued from an earlier Chrome Side Panel session after switching to standard `agy acp` storage. Continue naturally with full awareness of every prior turn below:\n\n" +
     lines.join("\n\n") +
     "\n</prior_conversation_history>"
   );
