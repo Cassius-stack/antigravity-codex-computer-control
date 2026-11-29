@@ -11407,5 +11407,149 @@ rl.on("line", (line) => {
   spPort.disconnect();
 });
 
+test("Legacy Cross-App Session Auto-Migration: Seamless Continuation from app-data-dir 'antigravity' to Plain 'agy acp'", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-v11-migrate-"));
+  const sockDir = path.join(tmpDir, "socks");
+  const chromeSessionsFile = path.join(tmpDir, "chrome-sessions.json");
+  const mockAgyPath = path.join(tmpDir, "mock-agy-migrate");
+  const logPath = path.join(tmpDir, "migrate-log.json");
+
+  const legacySid = "2261fd18-e36e-4305-9976-f8dee0c392db";
+  const mockAgyScript = `#!/usr/bin/env node
+import fs from "node:fs";
+import readline from "node:readline";
+const args = process.argv.slice(2);
+if (args[0] === "models") { console.log("gemini-4-neon-high (Gemini 4 Neon (High))"); process.exit(0); }
+if (args[0] !== "acp") process.exit(1);
+const logPath = ${JSON.stringify(logPath)};
+const log = { prompts: [], resumeErrors: [] };
+const flush = () => fs.writeFileSync(logPath, JSON.stringify(log, null, 2));
+let seq = 1;
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") {
+    send({ jsonrpc: "2.0", id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: "Mock Migrate ACP", version: "1.0.0" } } });
+    return;
+  }
+  if (method === "session/resume" && params?.sessionId === ${JSON.stringify(legacySid)}) {
+    log.resumeErrors.push(params.sessionId);
+    flush();
+    send({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32000, message: "Session not found: ${legacySid} belongs to another app (app data dir \\"antigravity\\") and cannot be loaded or resumed here" },
+    });
+    return;
+  }
+  if (method === "session/new") {
+    const sid = "migrated-cli-" + (seq++);
+    send({ jsonrpc: "2.0", id, result: { sessionId: sid, modes: { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }] } } });
+    return;
+  }
+  if (method === "session/load") {
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params?.sessionId, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "<browser_sidepanel_context>\\n[Surface: Chrome Side Panel]\\n\\n<prior_conversation_history>\\nold\\n</prior_conversation_history>\\n</browser_sidepanel_context>\\n\\nContinue the ledger analysis" } } } });
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params?.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Continued seamlessly!" } } } });
+    send({ jsonrpc: "2.0", id, result: { sessionId: params?.sessionId } });
+    return;
+  }
+  if (method === "session/prompt") {
+    const text = (params?.prompt || []).find((b) => b.type === "text")?.text || "";
+    log.prompts.push({ sid: params?.sessionId, text });
+    flush();
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: params?.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Continued seamlessly!" } } } });
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  send({ jsonrpc: "2.0", id, result: {} });
+});
+`;
+  fs.writeFileSync(mockAgyPath, mockAgyScript, { mode: 0o755 });
+  fs.writeFileSync(chromeSessionsFile, JSON.stringify({ version: 1, sessionIds: [legacySid] }, null, 2), "utf8");
+
+  const env = launchNativeHostWithRealExtension({
+    sockDir,
+    brand: "chrome",
+    extraHostEnv: {
+      AGY_BIN: mockAgyPath,
+      AG_CHROME_SESSIONS_FILE: chromeSessionsFile,
+      AG_ACP_APP_DATA_DIR: "",
+      AG_ACP_DEFAULT_CWD: tmpDir,
+    },
+    initialTabs: [{ id: 21, windowId: 1, active: true, url: "https://example.test/ledger", title: "Ledger" }],
+    initialLocalStorage: {
+      agChromeSessionIndex: [legacySid],
+      [`agChromeSession:${legacySid}`]: {
+        sessionId: legacySid,
+        title: "Practicals Ledger Review",
+        createdAt: Date.now() - 60_000,
+        updatedAt: Date.now() - 10_000,
+        interactionMode: "agent",
+        permissionMode: "auto",
+        messages: [
+          { role: "user", text: "Review the practicals ledger.", ts: 1 },
+          { role: "assistant", text: "I have reviewed all 4 practicals in the ledger.", ts: 2 },
+        ],
+      },
+    },
+  });
+  t.after(async () => {
+    await env.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  await env.waitForSocket();
+  const spEvents = [];
+  const spPort = env.connectSidePanelPort(21);
+  spPort.onMessage((m) => spEvents.push(m));
+  await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 21 });
+
+  // 1. Changing config on a legacy session before sending must defer cleanly (not throw cross-app error!)
+  const cfgRes = await env.sendRuntimeMessage({
+    type: "sidepanel:setConfig",
+    payload: { sessionId: legacySid, modeId: "plan" },
+  });
+  assert.equal(cfgRes?.ok, true, `setConfig on legacy cross-app session must succeed gracefully; got: ${JSON.stringify(cfgRes)}`);
+
+  // 2. Sending a follow-up prompt in the legacy session must auto-migrate seamlessly with prior history!
+  const promptRes = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      tabId: 21,
+      sessionId: legacySid,
+      userText: "Continue the ledger analysis",
+      interactionMode: "chat",
+      includeActiveTab: false,
+    },
+  });
+  assert.equal(promptRes?.ok, true, `Legacy cross-app session prompt must auto-migrate seamlessly; got: ${JSON.stringify(promptRes)}`);
+  assert.equal(promptRes.sessionId, "migrated-cli-1");
+
+  const log = JSON.parse(fs.readFileSync(logPath, "utf8"));
+  assert.deepEqual(log.resumeErrors, [legacySid, legacySid]);
+  assert.equal(log.prompts.length, 1);
+  assert.equal(log.prompts[0].sid, "migrated-cli-1");
+  assert.match(log.prompts[0].text, /<prior_conversation_history>/);
+  assert.match(log.prompts[0].text, /Review the practicals ledger\./);
+  assert.match(log.prompts[0].text, /I have reviewed all 4 practicals in the ledger\./);
+
+  const createdEvt = spEvents.find((e) => e?.type === "sidepanel:agentEvent" && e?.payload?.event === "session_created");
+  assert.ok(createdEvt, "Side Panel must receive session_created migration event");
+  assert.equal(createdEvt.payload.sessionId, "migrated-cli-1");
+  assert.equal(createdEvt.payload.previousSessionId, legacySid);
+
+  // 3. Reloading the migrated session must preserve ALL pre-migration messages + post-migration replay!
+  const loadRes = await env.sendRuntimeMessage({ type: "sidepanel:loadSession", tabId: 21, sessionId: "migrated-cli-1" });
+  assert.equal(loadRes?.ok, true);
+  assert.equal(loadRes.session.messages.length, 4, "Pre-migration 2 messages + post-migration 2 messages must all be preserved");
+  assert.equal(loadRes.session.messages[0].text, "Review the practicals ledger.");
+  assert.equal(loadRes.session.messages[2].text, "Continue the ledger analysis");
+  assert.equal(loadRes.session.messages[3].text, "Continued seamlessly!");
+
+  spPort.disconnect();
+});
+
 
 

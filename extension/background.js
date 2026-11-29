@@ -715,12 +715,52 @@ function sanitizeForContextEnvelope(rawText) {
   return String(rawText)
     .replace(/<\/browser_sidepanel_context>/gi, "<\\/browser_sidepanel_context>")
     .replace(/<browser_sidepanel_context>/gi, "<\\browser_sidepanel_context>")
+    .replace(/<\/prior_conversation_history>/gi, "<\\/prior_conversation_history>")
+    .replace(/<prior_conversation_history\b/gi, "<\\prior_conversation_history")
     .replace(/<\/session_brief>/gi, "<\\/session_brief>")
     .replace(/<session_brief\b/gi, "<\\session_brief")
     .replace(/<\/user_preferences>/gi, "<\\/user_preferences>")
     .replace(/<user_preferences\b/gi, "<\\user_preferences")
     .replace(/<\/attached_file>/gi, "<\\/attached_file>")
     .replace(/<attached_file\b/gi, "<\\attached_file");
+}
+
+function isCrossAppSessionError(err) {
+  const msg = String(err?.message || err || "");
+  return /belongs to another app|cannot be loaded or resumed here|session not found/i.test(msg);
+}
+
+function buildLegacyMigrationHistoryBlock(rec, currentAssistantMsg = null) {
+  const allMsgs = Array.isArray(rec?.messages) ? rec.messages : [];
+  let endIdx = allMsgs.length;
+  if (currentAssistantMsg && endIdx > 0 && allMsgs[endIdx - 1] === currentAssistantMsg) {
+    endIdx -= 1;
+    if (endIdx > 0 && allMsgs[endIdx - 1]?.role === "user") {
+      endIdx -= 1;
+    }
+  }
+  const prior = allMsgs.slice(0, endIdx).filter((m) => m && typeof m.text === "string" && m.text.trim());
+  if (prior.length === 0) return "";
+  const recent = prior.slice(-20);
+  const MAX_CHARS = 14_000;
+  const lines = [];
+  let total = 0;
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const m = recent[i];
+    const roleLabel = m.role === "assistant" ? "Assistant" : "User";
+    const body = sanitizeForContextEnvelope(m.text.trim()).slice(0, 2400);
+    const entry = `${roleLabel}: ${body}`;
+    if (total + entry.length > MAX_CHARS && lines.length > 0) break;
+    lines.unshift(entry);
+    total += entry.length + 2;
+  }
+  if (lines.length === 0) return "";
+  return (
+    "<prior_conversation_history>\n" +
+    "This thread was seamlessly continued from an earlier Chrome Side Panel session after switching to standard `agy acp` storage. Continue naturally with full awareness of the prior turns below:\n\n" +
+    lines.join("\n\n") +
+    "\n</prior_conversation_history>"
+  );
 }
 
 function stripInjectedBrowserContext(rawText) {
@@ -3156,40 +3196,94 @@ function handleAgentStreamEvent(params = {}) {
     if (!broadcastTabId && existingPerm?.tabId) broadcastTabId = existingPerm.tabId;
     if (!effectiveSid && existingPerm?.sessionId) effectiveSid = existingPerm.sessionId;
   } else if (event === "session_created" && sessionId) {
+    let migratedFromSid = null;
     if (turn) {
+      const oldSid = turn.migratingFromSessionId ? String(turn.migratingFromSessionId).trim() : "";
+      const oldRec = oldSid && oldSid !== sessionId ? chromeSessions.get(oldSid) : null;
       turn.sessionId = sessionId;
       if (turn.tabId && !isInlineTurn) {
         updateTabPanelState(turn.tabId, { sessionId });
       }
       const now = Date.now();
-      const record = {
-        sessionId,
-        title: turn.initialTitle || "New Browser Chat",
-        createdAt: now,
-        updatedAt: now,
-        interactionMode: turn.interactionMode || "agent",
-        permissionMode: turn.permissionMode || "auto",
-        modelId: turn.modelId || "",
-        cwd: turn.cwd || "",
-        originUrl: turn.originUrl || "",
-        originTitle: turn.originTitle || "",
-        scheduledTaskName: turn.scheduledTaskName || null,
-        sessionBrief: typeof turn.sessionBrief === "string" ? turn.sessionBrief : "",
-        isInlineOnly: Boolean(isInlineTurn),
-        messages: [
-          {
-            role: "user",
-            text: turn.userText,
-            attachments: turn.attachments || [],
-            ts: now,
-          },
-          turn.assistantMsg,
-        ],
-      };
-      chromeSessions.set(sessionId, record);
-      schedulePersistChromeSessions(sessionId);
+      if (oldRec && typeof oldRec === "object") {
+        migratedFromSid = oldSid;
+        turn.migratingFromSessionId = null;
+        const existingMsgs = Array.isArray(oldRec.messages) ? oldRec.messages : [];
+        let prefixEnd = existingMsgs.length;
+        if (prefixEnd > 0 && existingMsgs[prefixEnd - 1] === turn.assistantMsg) {
+          prefixEnd -= 1;
+          if (prefixEnd > 0 && existingMsgs[prefixEnd - 1]?.role === "user") {
+            prefixEnd -= 1;
+          }
+        }
+        const migratedPrefixMessages = existingMsgs.slice(0, prefixEnd).map((m) => ({ ...m }));
+        const migratedRec = {
+          ...oldRec,
+          sessionId,
+          updatedAt: now,
+          migratedFromSessionId: oldSid,
+          migratedPrefixMessages,
+          messages: existingMsgs,
+        };
+        chromeSessions.delete(oldSid);
+        lastSentContextHashBySession.delete(oldSid);
+        dirtyChromeSessionIds.delete(oldSid);
+        chromeSessions.set(sessionId, migratedRec);
+        let migratedTabStates = false;
+        for (const [tid, st] of tabPanelStateByTabId.entries()) {
+          if (st && st.sessionId === oldSid) {
+            tabPanelStateByTabId.set(tid, { ...st, sessionId, updatedAt: now });
+            migratedTabStates = true;
+          }
+        }
+        if (migratedTabStates) {
+          persistTabPanelStates().catch(() => {});
+        }
+        for (const [, meta] of sidepanelPortMeta.entries()) {
+          if (meta && meta.sessionId === oldSid) {
+            meta.sessionId = sessionId;
+          }
+        }
+        for (const [tid, mappedSid] of inlineSessionByTabId.entries()) {
+          if (mappedSid === oldSid) {
+            inlineSessionByTabId.set(tid, sessionId);
+          }
+        }
+        callNativeAgentRpc("agent.deleteSession", { sessionId: oldSid }, 5_000).catch(() => {});
+        schedulePersistChromeSessions(sessionId);
+      } else {
+        const record = {
+          sessionId,
+          title: turn.initialTitle || "New Browser Chat",
+          createdAt: now,
+          updatedAt: now,
+          interactionMode: turn.interactionMode || "agent",
+          permissionMode: turn.permissionMode || "auto",
+          modelId: turn.modelId || "",
+          cwd: turn.cwd || "",
+          originUrl: turn.originUrl || "",
+          originTitle: turn.originTitle || "",
+          scheduledTaskName: turn.scheduledTaskName || null,
+          sessionBrief: typeof turn.sessionBrief === "string" ? turn.sessionBrief : "",
+          isInlineOnly: Boolean(isInlineTurn),
+          messages: [
+            {
+              role: "user",
+              text: turn.userText,
+              attachments: turn.attachments || [],
+              ts: now,
+            },
+            turn.assistantMsg,
+          ],
+        };
+        chromeSessions.set(sessionId, record);
+        schedulePersistChromeSessions(sessionId);
+      }
     }
     if (isInlineTurn) return;
+    if (migratedFromSid) {
+      params = { ...params, previousSessionId: migratedFromSid };
+    }
   } else if (event === "session_update" && sessionId && update) {
     const rec = chromeSessions.get(sessionId);
     if (rec) {
@@ -3737,15 +3831,51 @@ async function runSidePanelPrompt({
   let turnError = null;
   let finalResult = null;
   try {
-    const res = await callNativeAgentRpc("agent.prompt", {
-      requestId,
-      sessionId,
-      promptBlocks,
-      modeId: effectiveModeId,
-      modelId: modelId || null,
-      thoughtLevel: thoughtLevel || null,
-      cwd: effectiveCwd,
-    });
+    let res;
+    try {
+      res = await callNativeAgentRpc("agent.prompt", {
+        requestId,
+        sessionId,
+        promptBlocks,
+        modeId: effectiveModeId,
+        modelId: modelId || null,
+        thoughtLevel: thoughtLevel || null,
+        cwd: effectiveCwd,
+      });
+    } catch (promptErr) {
+      const legacyRec = sessionId ? chromeSessions.get(sessionId) : null;
+      if (!sessionId || !legacyRec || !isCrossAppSessionError(promptErr)) {
+        throw promptErr;
+      }
+      const historyBlock = buildLegacyMigrationHistoryBlock(legacyRec, assistantMsg);
+      const migratedPromptBlocks = promptBlocks.map((b, idx) => {
+        if (idx === promptBlocks.length - 1 && b?.type === "text" && typeof b.text === "string" && historyBlock) {
+          const closeTag = "\n</browser_sidepanel_context>";
+          const closeIdx = b.text.indexOf(closeTag);
+          if (closeIdx !== -1) {
+            return {
+              ...b,
+              text: `${b.text.slice(0, closeIdx)}\n\n${historyBlock}${b.text.slice(closeIdx)}`,
+            };
+          }
+          return { ...b, text: `${historyBlock}\n\n${b.text}` };
+        }
+        return b;
+      });
+      const activeTurnObj = activeTurnByRequest.get(requestId);
+      if (activeTurnObj) {
+        activeTurnObj.migratingFromSessionId = sessionId;
+      }
+      res = await callNativeAgentRpc("agent.prompt", {
+        requestId,
+        sessionId: null,
+        promptBlocks: migratedPromptBlocks,
+        modeId: effectiveModeId,
+        modelId: modelId || null,
+        thoughtLevel: thoughtLevel || null,
+        cwd: effectiveCwd,
+      });
+    }
     const finalSessionId = res?.sessionId || sessionId;
     if (!isInlineAsk && finalSessionId && activeContextHash) {
       setContextHashForSession(finalSessionId, activeContextHash);
@@ -12218,7 +12348,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           schedulePersistChromeSessions(sid);
         }
         if (live?.ok && Array.isArray(live.messages) && live.messages.length > 0) {
-          const localUserMsgs = (latestRec.messages || []).filter((m) => m && m.role === "user");
+          const prefixMsgs = Array.isArray(latestRec.migratedPrefixMessages) ? latestRec.migratedPrefixMessages : [];
+          const localUserMsgs = (latestRec.messages || []).slice(prefixMsgs.length).filter((m) => m && m.role === "user");
           let userTurnIdx = 0;
           const cleanedMessages = live.messages.map((m) => {
             if (m.role === "user") {
@@ -12235,7 +12366,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
               attachments: [],
             };
           });
-          latestRec.messages = cleanedMessages;
+          latestRec.messages = prefixMsgs.length > 0 ? [...prefixMsgs, ...cleanedMessages] : cleanedMessages;
           if (live.title) latestRec.title = live.title;
           schedulePersistChromeSessions(sid);
         }

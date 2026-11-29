@@ -3172,15 +3172,19 @@ function renderSiteAccessConfirmationCard(refs, gateInfo, retryCallback) {
 }
 
 function handleIncomingAgentEvent(payload = {}) {
-  const { event, requestId, sessionId, update, tabId } = payload;
+  const { event, requestId, sessionId, previousSessionId, update, tabId } = payload;
   const matchesTab = !(
     typeof BOUND_TAB_ID === "number" &&
     BOUND_TAB_ID &&
     tabId &&
     Number(tabId) !== BOUND_TAB_ID
   );
+  const matchesMigratedSession = Boolean(
+    previousSessionId && state.currentSessionId && state.currentSessionId === previousSessionId,
+  );
   const matchesSession = Boolean(
-    state.currentSessionId && sessionId && sessionId === state.currentSessionId,
+    matchesMigratedSession ||
+      (state.currentSessionId && sessionId && sessionId === state.currentSessionId),
   );
   if (!matchesTab && !matchesSession) {
     return;
@@ -3210,7 +3214,7 @@ function handleIncomingAgentEvent(payload = {}) {
   }
 
   if (event === "session_created" && sessionId) {
-    if (matchesTab && requestId === state.activeRequestId) {
+    if ((matchesTab && requestId === state.activeRequestId) || matchesMigratedSession) {
       state.currentSessionId = sessionId;
       if (typeof syncTabPanelState === "function") {
         syncTabPanelState({ sessionId }, true);

@@ -1261,7 +1261,19 @@ class AcpSidePanelBridge {
       return { ok: true, sessionId: rawSid, modeId: derivedModeId };
     }
 
-    const sid = await this.ensureSessionResumed(rawSid);
+    let sid;
+    try {
+      sid = await this.ensureSessionResumed(rawSid);
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      if (/belongs to another app|cannot be loaded or resumed here|session not found/i.test(msg)) {
+        if (derivedModeId) this.currentModeId = derivedModeId;
+        if (modelId) this.currentModelId = modelId;
+        if (normThought) this.currentThoughtLevel = normThought;
+        return { ok: true, deferred: true, sessionId: rawSid, modeId: this.currentModeId };
+      }
+      throw err;
+    }
     await this._applySessionConfig(sid, {
       modeId: derivedModeId,
       modelId,
