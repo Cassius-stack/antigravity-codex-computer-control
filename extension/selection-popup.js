@@ -3,8 +3,14 @@
   if (window.__agSelectionPopupInstalled) return;
 
   const HOST_ID = "__ag-selection-popup-host";
+  const ANN_HOST_ID = "__ag-annotation-host";
   const PICKER_ROOT_ID = "__ag-element-picker-root";
   const INLINE_PORT_NAME = "ag-inline-ask";
+  const SP_SINGLETON_EVENT = "__ag_sp_singleton__";
+  const SP_TOKEN_ATTR = "data-ag-sp-token";
+  const SPATIAL_SYNC_EVENT = "__ag_spatial_sync__";
+  const SP_RECT_ATTR = "data-ag-sp-rect";
+  const ANN_RECTS_ATTR = "data-ag-ann-rects";
   const MIN_NON_WS_CHARS = 2;
   const MAX_SELECTION_CHARS = 2400;
   const VIEWPORT_MARGIN = 12;
@@ -17,17 +23,80 @@
   const DEFAULT_CONFIG_FALLBACK = { enabled: true, policy: "allow", theme: "light" };
 
   const SVG_NS = "http://www.w3.org/2000/svg";
+  const instanceToken = `agsp-${Math.random().toString(36).slice(2, 10)}-${Date.now()}`;
 
-  function removeOrphanHosts() {
+  function removeOrphanHosts(keepEl = null) {
     try {
+      const nodes = document.querySelectorAll?.('#__ag-selection-popup-host, [data-ag-sp-host="1"]') || [];
+      for (const el of nodes) {
+        if (el && el !== keepEl) {
+          try {
+            el.remove?.();
+          } catch {}
+        }
+      }
+    } catch {}
+    try {
+      let guard = 0;
       let existing = document.getElementById(HOST_ID);
-      while (existing) {
+      while (existing && existing !== keepEl && guard++ < 16) {
         existing.remove?.();
         const next = document.getElementById(HOST_ID);
         if (next === existing) break;
         existing = next;
       }
     } catch {}
+  }
+
+  function broadcastSingletonTakeover() {
+    try {
+      document.documentElement?.setAttribute?.(SP_TOKEN_ATTR, instanceToken);
+      if (typeof Event === "function" && typeof document.dispatchEvent === "function") {
+        document.dispatchEvent(new Event(SP_SINGLETON_EVENT));
+      }
+    } catch {}
+  }
+
+  function publishSpatialRect(visible, rect = null) {
+    try {
+      const rootEl = document.documentElement;
+      if (!rootEl) return;
+      if (visible && rect && Number.isFinite(rect.left) && Number.isFinite(rect.top) && Number.isFinite(rect.width) && Number.isFinite(rect.height)) {
+        rootEl.setAttribute?.(
+          SP_RECT_ATTR,
+          JSON.stringify({
+            visible: true,
+            mode,
+            left: Math.round(rect.left),
+            top: Math.round(rect.top),
+            right: Math.round(rect.left + rect.width),
+            bottom: Math.round(rect.top + rect.height),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+          }),
+        );
+      } else {
+        rootEl.removeAttribute?.(SP_RECT_ATTR);
+      }
+      if (typeof Event === "function" && typeof document.dispatchEvent === "function") {
+        document.dispatchEvent(new Event(SPATIAL_SYNC_EVENT));
+      }
+    } catch {}
+  }
+
+  function getActiveAnnotationRects() {
+    try {
+      const annHost = document.getElementById(ANN_HOST_ID);
+      if (!annHost || !annHost.isConnected || annHost.style?.display === "none") return [];
+      const raw = document.documentElement?.getAttribute?.(ANN_RECTS_ATTR);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((r) => r && Number.isFinite(r.left) && Number.isFinite(r.top) && Number.isFinite(r.right) && Number.isFinite(r.bottom))
+        : [];
+    } catch {
+      return [];
+    }
   }
 
   function getChromeRuntime() {
@@ -47,6 +116,7 @@
     return;
   }
 
+  broadcastSingletonTakeover();
   window.__agSelectionPopupInstalled = true;
 
   let config = {
@@ -75,6 +145,7 @@
 
   // Expanded card elements
   let expandedWrapEl = null;
+  let headerEl = null;
   let previewTextEl = null;
   let newInlineThreadBtn = null;
   let expandedCloseBtn = null;
@@ -93,6 +164,11 @@
   // Selection & session state
   let mode = "hidden"; // "hidden" | "input" | "streaming" | "answer" | "error"
   let isPointerDown = false;
+  let isDraggingPopup = false;
+  let isUserDragged = false;
+  let draggedPos = null;
+  let activeDragCleanup = null;
+  let lastDragEndTs = 0;
   let interactingWithPopup = false;
   let interactingResetTimer = null;
   let pointerDownSnapshot = null;
@@ -134,6 +210,15 @@
     });
   }
 
+  registerListener(document, SP_SINGLETON_EVENT, () => {
+    try {
+      const activeTok = document.documentElement?.getAttribute?.(SP_TOKEN_ATTR);
+      if (activeTok && activeTok !== instanceToken) {
+        teardownInvalidated();
+      }
+    } catch {}
+  });
+
   function isRuntimeContextInvalidated() {
     if (contextInvalidated) return true;
     const rt = getChromeRuntime();
@@ -152,6 +237,16 @@
   function teardownInvalidated() {
     if (contextInvalidated) return;
     contextInvalidated = true;
+
+    if (activeDragCleanup) {
+      try {
+        activeDragCleanup();
+      } catch {}
+      activeDragCleanup = null;
+    }
+    isDraggingPopup = false;
+    isUserDragged = false;
+    draggedPos = null;
 
     clearTimeout(evalTimer);
     evalTimer = null;
@@ -176,6 +271,7 @@
     inlineTurnCount = 0;
 
     closeActivePort();
+    publishSpatialRect(false);
 
     while (listenerCleanups.length > 0) {
       const cleanup = listenerCleanups.pop();
@@ -192,6 +288,7 @@
     hostEl = null;
     shadowRoot = null;
     cardEl = null;
+    headerEl = null;
 
     try {
       window.__agSelectionPopupInstalled = false;
@@ -548,6 +645,12 @@
           0 3px 10px rgba(0, 0, 0, 0.46),
           0 12px 32px rgba(0, 0, 0, 0.56),
           0 24px 60px rgba(0, 0, 0, 0.76);
+        --sp-shadow-drag:
+          0 6px 16px rgba(0, 0, 0, 0.54),
+          0 18px 44px rgba(0, 0, 0, 0.66),
+          0 32px 72px rgba(0, 0, 0, 0.84);
+        --sp-grabber: rgba(255, 255, 255, 0.16);
+        --sp-grabber-hover: rgba(255, 255, 255, 0.34);
         --sp-shimmer-base: #838998;
         --sp-shimmer-peak: #F4F5F8;
         --sp-danger: #F87171;
@@ -588,6 +691,11 @@
         --sp-shadow:
           0 3px 10px rgba(20, 18, 15, 0.06),
           0 14px 40px rgba(20, 18, 15, 0.13);
+        --sp-shadow-drag:
+          0 6px 16px rgba(20, 18, 15, 0.09),
+          0 22px 54px rgba(20, 18, 15, 0.20);
+        --sp-grabber: rgba(31, 30, 29, 0.14);
+        --sp-grabber-hover: rgba(31, 30, 29, 0.32);
         --sp-shimmer-base: #726D64;
         --sp-shimmer-peak: #1F1E1D;
         --sp-danger: #C82828;
@@ -624,6 +732,23 @@
         gap: 6px;
         width: 100%;
         height: 100%;
+        cursor: grab;
+        touch-action: none;
+      }
+
+      .ag-sp-card.is-dragging {
+        cursor: grabbing !important;
+        user-select: none !important;
+        box-shadow: var(--sp-shadow-drag) !important;
+        transform: scale(1.012);
+        transition:
+          box-shadow 140ms var(--sp-ease-standard),
+          transform 140ms var(--sp-ease-spring);
+      }
+
+      .ag-sp-card.is-dragging .ag-sp-header,
+      .ag-sp-card.is-dragging .ag-sp-compact-bar {
+        cursor: grabbing !important;
       }
 
       .ag-sp-spark {
@@ -747,8 +872,30 @@
         display: flex;
         flex-direction: column;
         gap: 5px;
-        padding: 14px 12px 6px 16px;
+        padding: 15px 12px 6px 16px;
         background: transparent;
+        cursor: grab;
+        touch-action: none;
+        user-select: none;
+      }
+
+      .ag-sp-grabber {
+        position: absolute;
+        top: 6px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 26px;
+        height: 3px;
+        border-radius: 999px;
+        background: var(--sp-grabber);
+        pointer-events: none;
+        transition: background 140ms var(--sp-ease-standard), width 140ms var(--sp-ease-standard);
+      }
+
+      .ag-sp-header:hover .ag-sp-grabber,
+      .ag-sp-card.is-dragging .ag-sp-grabber {
+        background: var(--sp-grabber-hover);
+        width: 32px;
       }
 
       .ag-sp-header-top {
@@ -902,7 +1049,7 @@
       .ag-sp-md h4 {
         margin: 12px 0 4px;
         font-family: var(--font-serif);
-        font-weight: 560;
+        font-weight: 600;
         line-height: 1.32;
         letter-spacing: -0.015em;
         color: var(--sp-text-strong);
@@ -1130,6 +1277,7 @@
 
     hostEl = createEl("div", null, {
       id: HOST_ID,
+      "data-ag-sp-host": "1",
       "data-ag-cua-overlay": "1",
       "data-ag-cua-ignore": "true",
       "aria-hidden": "true",
@@ -1186,7 +1334,8 @@
     // Expanded Answer Card
     expandedWrapEl = createEl("div", "ag-sp-expanded ag-sp-hidden");
 
-    const headerEl = createEl("div", "ag-sp-header");
+    headerEl = createEl("div", "ag-sp-header");
+    headerEl.appendChild(createEl("div", "ag-sp-grabber", { "aria-hidden": "true" }));
     const headerTopEl = createEl("div", "ag-sp-header-top");
     headerTopEl.appendChild(buildGeminiSparkSvg(14));
     previewTextEl = createEl("div", "ag-sp-preview");
@@ -1288,6 +1437,102 @@
       return false;
     };
 
+    const isInteractiveButton = (target) => {
+      if (!target) return false;
+      for (const btn of [
+        compactSubmitBtn,
+        compactCloseBtn,
+        newInlineThreadBtn,
+        expandedCloseBtn,
+        stopBtn,
+        copyBtn,
+        continueBtn,
+      ]) {
+        if (btn && (target === btn || btn.contains?.(target))) return true;
+      }
+      return Boolean(target.closest?.("button, a, input, textarea"));
+    };
+
+    const isDragHandleTarget = (target) => {
+      if (!target || isInteractiveButton(target) || isSelectableTextTarget(target)) return false;
+      if (mode === "input") {
+        return Boolean(compactBarEl && (target === compactBarEl || compactBarEl.contains?.(target) || target === cardEl));
+      }
+      return Boolean(headerEl && (target === headerEl || headerEl.contains?.(target)));
+    };
+
+    const startCardDrag = (ev) => {
+      if (!cardEl || mode === "hidden") return;
+      if (ev && typeof ev.button === "number" && ev.button !== 0) return;
+      if (!isDragHandleTarget(ev?.target)) return;
+
+      const measured = typeof cardEl.getBoundingClientRect === "function" ? cardEl.getBoundingClientRect() : null;
+      const startLeft = parseFloat(cardEl.style.left) || (measured ? measured.left : VIEWPORT_MARGIN);
+      const startTop = parseFloat(cardEl.style.top) || (measured ? measured.top : VIEWPORT_MARGIN);
+      const cardW = (measured && measured.width > 20 ? measured.width : cardEl.offsetWidth) || (mode === "input" ? COMPACT_MAX_WIDTH : EXPANDED_MAX_WIDTH);
+      const cardH = (measured && measured.height > 20 ? measured.height : cardEl.offsetHeight) || (mode === "input" ? 38 : 184);
+      const startX = Number(ev?.clientX ?? 0);
+      const startY = Number(ev?.clientY ?? 0);
+      let moved = false;
+
+      const onMove = (mv) => {
+        if (contextInvalidated || mode === "hidden") return;
+        const dx = Number(mv?.clientX ?? startX) - startX;
+        const dy = Number(mv?.clientY ?? startY) - startY;
+        if (!moved && Math.hypot(dx, dy) < 3) return;
+        if (!moved) {
+          moved = true;
+          isDraggingPopup = true;
+          isUserDragged = true;
+          setClass(cardEl, "is-dragging", true);
+        }
+        mv?.preventDefault?.();
+        const vw = Math.max(240, window.innerWidth || document.documentElement?.clientWidth || 1024);
+        const vh = Math.max(200, window.innerHeight || document.documentElement?.clientHeight || 768);
+        const maxL = Math.max(VIEWPORT_MARGIN, vw - cardW - VIEWPORT_MARGIN);
+        const maxT = Math.max(VIEWPORT_MARGIN, vh - cardH - VIEWPORT_MARGIN);
+        const nextLeft = Math.round(Math.max(VIEWPORT_MARGIN, Math.min(maxL, startLeft + dx)));
+        const nextTop = Math.round(Math.max(VIEWPORT_MARGIN, Math.min(maxT, startTop + dy)));
+        draggedPos = { left: nextLeft, top: nextTop };
+        cardEl.style.left = `${nextLeft}px`;
+        cardEl.style.top = `${nextTop}px`;
+        publishSpatialRect(true, { left: nextLeft, top: nextTop, width: cardW, height: cardH });
+      };
+
+      const finish = () => {
+        if (typeof window.removeEventListener === "function") {
+          window.removeEventListener("pointermove", onMove, true);
+          window.removeEventListener("pointerup", finish, true);
+          window.removeEventListener("pointercancel", finish, true);
+          window.removeEventListener("mousemove", onMove, true);
+          window.removeEventListener("mouseup", finish, true);
+        }
+        activeDragCleanup = null;
+        setClass(cardEl, "is-dragging", false);
+        if (moved) {
+          isDraggingPopup = false;
+          lastDragEndTs = Date.now();
+        }
+      };
+
+      if (activeDragCleanup) {
+        try {
+          activeDragCleanup();
+        } catch {}
+      }
+      activeDragCleanup = finish;
+      if (typeof window.addEventListener === "function") {
+        if (ev?.type === "mousedown") {
+          window.addEventListener("mousemove", onMove, true);
+          window.addEventListener("mouseup", finish, true);
+        } else {
+          window.addEventListener("pointermove", onMove, true);
+          window.addEventListener("pointerup", finish, true);
+          window.addEventListener("pointercancel", finish, true);
+        }
+      }
+    };
+
     const onCardPointerOrMouseDown = (ev) => {
       interactingWithPopup = true;
       clearTimeout(interactingResetTimer);
@@ -1299,6 +1544,7 @@
       if (ev && !isSelectableTextTarget(ev.target)) {
         ev.preventDefault?.();
       }
+      startCardDrag(ev);
     };
 
     cardEl.addEventListener?.("pointerdown", onCardPointerOrMouseDown);
@@ -1647,6 +1893,12 @@
     return { left: 24, top: 24, right: 224, bottom: 44, width: 200, height: 20 };
   }
 
+  function rectsOverlap(a, b, pad = 8) {
+    const ix = Math.max(0, Math.min(a.right, b.right + pad) - Math.max(a.left, b.left - pad));
+    const iy = Math.max(0, Math.min(a.bottom, b.bottom + pad) - Math.max(a.top, b.top - pad));
+    return ix * iy;
+  }
+
   function positionCard(anchorRect) {
     if (!cardEl || mode === "hidden") return;
     const rect = anchorRect || activeAnchorRect || { left: 24, top: 24, right: 224, bottom: 44, width: 200, height: 20 };
@@ -1662,29 +1914,81 @@
 
     const cardW = layoutW || (measured && measured.width > 20 ? measured.width : fallbackW);
     const cardH = layoutH || (measured && measured.height > 20 ? measured.height : fallbackH);
+    const maxLeft = Math.max(VIEWPORT_MARGIN, vw - cardW - VIEWPORT_MARGIN);
+    const maxTop = Math.max(VIEWPORT_MARGIN, vh - cardH - VIEWPORT_MARGIN);
+
+    // Preserve user-dragged position across streaming updates & resizes (clamped inside viewport)
+    if (isUserDragged && draggedPos) {
+      const clampedLeft = Math.round(Math.max(VIEWPORT_MARGIN, Math.min(maxLeft, draggedPos.left)));
+      const clampedTop = Math.round(Math.max(VIEWPORT_MARGIN, Math.min(maxTop, draggedPos.top)));
+      draggedPos = { left: clampedLeft, top: clampedTop };
+      cardEl.style.left = `${clampedLeft}px`;
+      cardEl.style.top = `${clampedTop}px`;
+      publishSpatialRect(true, { left: clampedLeft, top: clampedTop, width: cardW, height: cardH });
+      return;
+    }
 
     const centerX = rect.left + rect.width / 2;
-    let left = Math.round(centerX - cardW / 2);
-    const maxLeft = Math.max(VIEWPORT_MARGIN, vw - cardW - VIEWPORT_MARGIN);
-    left = Math.max(VIEWPORT_MARGIN, Math.min(maxLeft, left));
+    const baseLeft = Math.round(Math.max(VIEWPORT_MARGIN, Math.min(maxLeft, centerX - cardW / 2)));
 
     // Clamp anchor Y slightly into viewport in case of tall selections spanning offscreen
     const clampedBottom = Math.max(VIEWPORT_MARGIN, Math.min(vh - VIEWPORT_MARGIN, rect.bottom));
     const clampedTop = Math.max(VIEWPORT_MARGIN, Math.min(vh - VIEWPORT_MARGIN, rect.top));
 
-    let top = Math.round(clampedBottom + ANCHOR_GAP);
-    if (top + cardH > vh - VIEWPORT_MARGIN) {
-      const aboveTop = Math.round(clampedTop - ANCHOR_GAP - cardH);
-      if (aboveTop >= VIEWPORT_MARGIN) {
-        top = aboveTop;
-      } else {
-        const maxTop = Math.max(VIEWPORT_MARGIN, vh - cardH - VIEWPORT_MARGIN);
-        top = Math.max(VIEWPORT_MARGIN, Math.min(maxTop, top));
+    const belowTop = Math.round(clampedBottom + ANCHOR_GAP);
+    const aboveTop = Math.round(clampedTop - ANCHOR_GAP - cardH);
+    const belowFits = belowTop + cardH <= vh - VIEWPORT_MARGIN;
+    const aboveFits = aboveTop >= VIEWPORT_MARGIN;
+
+    let left = baseLeft;
+    let top = belowFits
+      ? belowTop
+      : aboveFits
+        ? aboveTop
+        : Math.max(VIEWPORT_MARGIN, Math.min(maxTop, belowTop));
+
+    // Yield gracefully clear of any active on-page annotation notes so two popups never stack
+    const annRects = getActiveAnnotationRects();
+    if (annRects.length > 0) {
+      const scoreCand = (cl, ct, bias) => {
+        const box = { left: cl, top: ct, right: cl + cardW, bottom: ct + cardH };
+        let pen = bias;
+        for (const ar of annRects) {
+          const ov = rectsOverlap(box, ar, 8);
+          if (ov > 0) pen += 100000 + ov * 10;
+        }
+        return pen;
+      };
+      const cands = [];
+      if (belowFits) cands.push({ left: baseLeft, top: belowTop, bias: 0 });
+      if (aboveFits) cands.push({ left: baseLeft, top: aboveTop, bias: 6 });
+      const rightL = Math.round(rect.right + ANCHOR_GAP);
+      if (rightL + cardW <= vw - VIEWPORT_MARGIN) {
+        cands.push({ left: rightL, top: Math.round(Math.max(VIEWPORT_MARGIN, Math.min(maxTop, clampedTop))), bias: 14 });
       }
+      const leftL = Math.round(rect.left - ANCHOR_GAP - cardW);
+      if (leftL >= VIEWPORT_MARGIN) {
+        cands.push({ left: leftL, top: Math.round(Math.max(VIEWPORT_MARGIN, Math.min(maxTop, clampedTop))), bias: 18 });
+      }
+      if (cands.length === 0) {
+        cands.push({ left, top, bias: 0 });
+      }
+      let best = cands[0];
+      let bestPen = Infinity;
+      for (const c of cands) {
+        const p = scoreCand(c.left, c.top, c.bias);
+        if (p < bestPen) {
+          bestPen = p;
+          best = c;
+        }
+      }
+      left = best.left;
+      top = best.top;
     }
 
     cardEl.style.left = `${left}px`;
     cardEl.style.top = `${top}px`;
+    publishSpatialRect(true, { left, top, width: cardW, height: cardH });
   }
 
   // =========================================================================
@@ -1711,12 +2015,22 @@
     if (!hostEl || !cardEl) return;
 
     if (nextMode === "hidden") {
+      if (activeDragCleanup) {
+        try {
+          activeDragCleanup();
+        } catch {}
+      }
+      isDraggingPopup = false;
+      isUserDragged = false;
+      draggedPos = null;
       setClass(cardEl, "is-entering", false);
+      setClass(cardEl, "is-dragging", false);
       setClass(cardEl, "ag-sp-hidden", true);
       cardEl.setAttribute("data-mode", "hidden");
       hostEl.style.display = "none";
       hostEl.setAttribute("aria-hidden", "true");
       updateScrollFadeState();
+      publishSpatialRect(false);
       return;
     }
 
@@ -1758,6 +2072,8 @@
 
   function showCompactPopup(selectionText, range, anchorRect, sig) {
     if (!ensureShadowUI()) return;
+    isUserDragged = false;
+    draggedPos = null;
     activeSelectionText = selectionText;
     activeRange = range;
     activeAnchorRect = anchorRect;
@@ -2225,13 +2541,15 @@
 
     const currentSig = getCurrentSelectionSignature();
 
-    // Avoid reopening from a trailing selectionchange if user just dismissed this selection
+    // Avoid reopening or clobbering an open card from a trailing selectionchange
     if (source === "selectionchange") {
       if (valid.text === dismissedSelectionText) return;
-      if (valid.text === lastSentSelectionText && mode !== "hidden") return;
+      if (mode === "streaming" || mode === "answer" || mode === "error") return;
+      if ((valid.text === lastSentSelectionText || valid.text === activeSelectionText) && mode !== "hidden") return;
     }
 
-    // Do not clobber an active streaming response on accidental selectionchange
+    // Do not clobber an active response while dragging or on accidental selectionchange
+    if (isDraggingPopup) return;
     if (mode === "streaming" && source === "selectionchange") return;
 
     // Coalesce duplicate dblclick + pointerup on the exact same already-displayed selection
@@ -2506,7 +2824,7 @@
     }
     if (ev && typeof ev.button === "number" && ev.button === 2) return;
 
-    if (isEventInsideOwnHost(ev)) {
+    if (isEventInsideOwnHost(ev) || isDraggingPopup) {
       interactingWithPopup = true;
       clearTimeout(interactingResetTimer);
       pointerDownSnapshot = null;
@@ -2522,6 +2840,8 @@
     };
     if (mode === "input") {
       hidePopupQuietly();
+    } else if (mode === "answer" || mode === "error" || mode === "streaming") {
+      closeAndCancel();
     }
   };
 
@@ -2548,7 +2868,7 @@
     isPointerDown = false;
     if (ev && typeof ev.button === "number" && ev.button === 2 && !wasPointerDown) return;
 
-    if (isEventInsideOwnHost(ev)) {
+    if (isEventInsideOwnHost(ev) || isDraggingPopup || Date.now() - lastDragEndTs < 100) {
       pointerDownSnapshot = null;
       finishPopupInteraction();
       return;

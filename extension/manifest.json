@@ -61,6 +61,7 @@
     "scripting",
     "nativeMessaging",
     "alarms",
+    "notifications",
     "offscreen",
     "contextMenus"
   ],

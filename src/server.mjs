@@ -88,6 +88,21 @@ function normalizeAnnotationEndpoint(raw) {
   return out;
 }
 
+const SUPPORTED_ANNOTATE_DISMISS_MODES = new Set(["auto", "action", "click_outside", "manual"]);
+
+function normalizeAnnotateDismissOn(raw) {
+  if (raw == null) return undefined;
+  const trimmed = String(raw).trim().toLowerCase().replace(/-/g, "_");
+  if (!trimmed) return undefined;
+  const mapped = trimmed === "outside" ? "click_outside" : trimmed;
+  if (!SUPPORTED_ANNOTATE_DISMISS_MODES.has(mapped)) {
+    throw new TypeError(
+      `Unsupported browser_annotate dismiss_on '${mapped}'. Supported: ${Array.from(SUPPORTED_ANNOTATE_DISMISS_MODES).join(", ")}`,
+    );
+  }
+  return mapped;
+}
+
 function normalizeAnnotationTourStep(raw) {
   if (!raw || typeof raw !== "object") return raw;
   const out = { ...raw };
@@ -109,6 +124,11 @@ function normalizeAnnotationTourStep(raw) {
   if (raw.scroll_into_view !== undefined || raw.scrollIntoView !== undefined) {
     out.scroll_into_view = Boolean(raw.scroll_into_view ?? raw.scrollIntoView);
     delete out.scrollIntoView;
+  }
+  const dismissOn = normalizeAnnotateDismissOn(raw.dismiss_on ?? raw.dismissOn);
+  if (dismissOn !== undefined) {
+    out.dismiss_on = dismissOn;
+    delete out.dismissOn;
   }
   return out;
 }
@@ -162,6 +182,10 @@ function normalizeAnnotateSpec(raw = {}, isSubItem = false) {
   }
   if (raw.advance_on_click !== undefined || raw.advanceOnClick !== undefined) {
     out.advance_on_click = Boolean(raw.advance_on_click ?? raw.advanceOnClick);
+  }
+  const dismissOn = normalizeAnnotateDismissOn(raw.dismiss_on ?? raw.dismissOn);
+  if (dismissOn !== undefined) {
+    out.dismiss_on = dismissOn;
   }
   if (raw.id != null) out.id = String(raw.id);
   if (raw.clear_existing !== undefined || raw.clearExisting !== undefined) {
@@ -1939,6 +1963,7 @@ export function createComputerUseServer({
                 detail: { type: "string" },
                 badge: { anyOf: [{ type: "string" }, { type: "number" }] },
                 color: { type: "string", enum: ["emerald", "amber", "terracotta", "slate"] },
+                dismiss_on: { type: "string", enum: ["auto", "action", "click_outside", "manual"] },
               },
               additionalProperties: true,
             },
@@ -2062,6 +2087,7 @@ export function createComputerUseServer({
                 dim: { type: "boolean" },
                 color: { type: "string", enum: ["emerald", "amber", "terracotta", "slate"] },
                 scroll_into_view: { type: "boolean" },
+                dismiss_on: { type: "string", enum: ["auto", "action", "click_outside", "manual"] },
               },
               additionalProperties: true,
             },
@@ -2069,7 +2095,13 @@ export function createComputerUseServer({
           start_index: { type: "number", description: "For action='tour': starting 0-based step index (default 0)." },
           advance_on_click: {
             type: "boolean",
-            description: "For action='tour': passively advance when the user clicks the spotlighted target (never blocks clicks).",
+            description: "For action='tour': passively advance when the user activates the spotlighted target (defaults to true unless false or dismiss_on='manual'; never blocks clicks).",
+          },
+          dismiss_on: {
+            type: "string",
+            enum: ["auto", "action", "click_outside", "manual"],
+            description:
+              "Dismissal lifecycle: 'auto' (default — interactive controls & tour steps auto-resolve on user action; passive notes dismiss on outside click), 'action', 'click_outside', or 'manual'.",
           },
           id: { type: "string", description: "Optional annotation ID to update in-place or remove via action='clear'." },
           clear_existing: {

@@ -2104,3 +2104,1401 @@ test("v9 Editorial Ink On-Page Overlay Contracts: Seeded PRNG Determinism, Non-I
   const rootDark = vmDark.elementsById.get("__ag-annotation-host").shadowRoot.querySelector(".ag-ann-root");
   assert.equal(rootDark.getAttribute("data-theme"), "dark", "Dark #0d0f12 page must resolve data-theme='dark'");
 });
+
+test("v11 Ephemeral Spatial Annotation Engine: Strict Singleton, Target/Rect Deduplication, Zero-Collision Solver, Action-Bound Auto-Resolve, Click-Outside Dismissal, Per-Note Close, 60fps Drag + Live Editorial Ink Tether & Smart Minimal Whisper Bar", () => {
+  const createInteractiveSpatialVm = () => {
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const pendingTimers = new Map();
+    let timerSeq = 1;
+
+    const makeNode = (tag, ns = null) => {
+      const attrs = new Map();
+      const cls = new Set();
+      const listeners = new Map();
+      let txt = "";
+      const node = {
+        nodeType: 1,
+        namespaceURI: ns,
+        tagName: String(tag).toUpperCase(),
+        id: "",
+        type: "",
+        parentElement: null,
+        parentNode: null,
+        children: [],
+        childNodes: [],
+        shadowRoot: null,
+        isConnected: true,
+        style: { cssText: "", display: "", opacity: "", transform: "", left: "", top: "", width: "", height: "", marginRight: "", background: "", color: "" },
+        _rect: { left: 120, top: 140, width: 160, height: 42, right: 280, bottom: 182 },
+        _computedStyle: null,
+        classList: {
+          add: (...c) => c.forEach((k) => cls.add(k)),
+          remove: (...c) => c.forEach((k) => cls.delete(k)),
+          toggle: (k, f) => {
+            const on = f === undefined ? !cls.has(k) : Boolean(f);
+            if (on) cls.add(k);
+            else cls.delete(k);
+            return on;
+          },
+          contains: (k) => cls.has(k),
+        },
+        set className(v) {
+          cls.clear();
+          String(v || "").split(/\s+/).filter(Boolean).forEach((k) => cls.add(k));
+        },
+        get className() {
+          return [...cls].join(" ");
+        },
+        set textContent(v) {
+          txt = String(v ?? "");
+          if (txt === "") {
+            node.children = [];
+            node.childNodes = [];
+          }
+        },
+        get textContent() {
+          return txt || node.children.map((c) => c.textContent || "").join("");
+        },
+        set innerHTML(_v) {
+          throw new Error("Trusted Types CSP violation: innerHTML forbidden");
+        },
+        set outerHTML(_v) {
+          throw new Error("Trusted Types CSP violation: outerHTML forbidden");
+        },
+        insertAdjacentHTML() {
+          throw new Error("Trusted Types CSP violation: insertAdjacentHTML forbidden");
+        },
+        setAttribute(k, v) {
+          const s = String(v);
+          attrs.set(k, s);
+          if (k === "id") node.id = s;
+          else if (k === "class") node.className = s;
+          else if (k === "type") node.type = s;
+        },
+        getAttribute: (k) => (k === "id" ? node.id || null : attrs.get(k) ?? null),
+        hasAttribute: (k) => attrs.has(k) || (k === "id" && Boolean(node.id)),
+        removeAttribute: (k) => attrs.delete(k),
+        appendChild(ch) {
+          if (ch && typeof ch === "object") {
+            ch.parentElement = node;
+            ch.parentNode = node;
+            ch.isConnected = true;
+            node.children.push(ch);
+            node.childNodes.push(ch);
+          }
+          return ch;
+        },
+        removeChild(ch) {
+          node.children = node.children.filter((c) => c !== ch);
+          node.childNodes = node.childNodes.filter((c) => c !== ch);
+          if (ch) {
+            ch.parentElement = null;
+            ch.parentNode = null;
+            ch.isConnected = false;
+          }
+          return ch;
+        },
+        remove() {
+          node.isConnected = false;
+          if (node.parentNode) {
+            node.parentNode.children = node.parentNode.children.filter((c) => c !== node);
+            node.parentNode.childNodes = node.parentNode.childNodes.filter((c) => c !== node);
+          }
+          node.parentElement = null;
+          node.parentNode = null;
+        },
+        contains(target) {
+          let cur = target;
+          while (cur) {
+            if (cur === node) return true;
+            cur = cur.parentElement;
+          }
+          return false;
+        },
+        getRootNode() {
+          let cur = node;
+          while (cur.parentElement) cur = cur.parentElement;
+          return cur;
+        },
+        attachShadow() {
+          const sr = makeNode("shadow-root");
+          sr.nodeType = 11;
+          sr.host = node;
+          node.shadowRoot = sr;
+          return sr;
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) {
+          listeners.get(type)?.delete(fn);
+        },
+        dispatchEvent(ev) {
+          const eventObj = typeof ev === "string" ? { type: ev, target: node } : { target: node, ...ev };
+          if (!eventObj.preventDefault) eventObj.preventDefault = () => {};
+          if (!eventObj.stopPropagation) eventObj.stopPropagation = () => {};
+          for (const fn of [...(listeners.get(eventObj.type) || [])]) fn(eventObj);
+          return true;
+        },
+        getBoundingClientRect() {
+          if (cls.has("ag-ann-card")) {
+            const left = parseFloat(node.style.left) || 0;
+            const top = parseFloat(node.style.top) || 0;
+            const w = cls.has("ag-ann-micro") ? 136 : 210;
+            const h = cls.has("ag-ann-micro") ? 28 : 72;
+            return { left, top, right: left + w, bottom: top + h, width: w, height: h };
+          }
+          return { ...node._rect };
+        },
+        scrollIntoView() {},
+        closest(sel) {
+          let cur = node;
+          while (cur) {
+            if (cur.matches?.(sel)) return cur;
+            cur = cur.parentElement;
+          }
+          return null;
+        },
+        matches(sel) {
+          for (const part of String(sel).split(",").map((s) => s.trim())) {
+            if (!part) continue;
+            if (part.startsWith("#")) {
+              if (node.id === part.slice(1)) return true;
+            } else if (part.startsWith(".")) {
+              if (part.slice(1).split(".").every((t) => cls.has(t))) return true;
+            } else {
+              const attrM = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(part);
+              if (attrM) {
+                const val = node.getAttribute(attrM[1]);
+                if (attrM[2] === undefined ? val !== null : val === attrM[2]) return true;
+              } else if (node.tagName.toLowerCase() === part.toLowerCase()) {
+                return true;
+              }
+            }
+          }
+          return false;
+        },
+        querySelector(sel) {
+          return node.querySelectorAll(sel)[0] || null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = (root) => {
+            for (const c of root.children || []) {
+              if (c.matches?.(sel)) out.push(c);
+              walk(c);
+            }
+          };
+          walk(node);
+          return out;
+        },
+      };
+      return node;
+    };
+
+    const docRoot = makeNode("html");
+    const body = makeNode("body");
+    docRoot.appendChild(body);
+
+    const stickyHeader = makeNode("header");
+    stickyHeader.setAttribute("id", "top-nav");
+    stickyHeader._rect = { left: 0, top: 0, width: 1200, height: 54, right: 1200, bottom: 54 };
+    stickyHeader._computedStyle = { display: "flex", visibility: "visible", opacity: "1", position: "fixed", backgroundColor: "rgb(255, 255, 255)" };
+    body.appendChild(stickyHeader);
+
+    const btnA = makeNode("button");
+    btnA.setAttribute("id", "btn-deploy");
+    btnA.textContent = "Deploy Release";
+    btnA._rect = { left: 100, top: 72, width: 140, height: 38, right: 240, bottom: 110 };
+    body.appendChild(btnA);
+
+    const btnB = makeNode("button");
+    btnB.setAttribute("id", "btn-pause");
+    btnB.textContent = "Pause Rollout";
+    btnB._rect = { left: 256, top: 72, width: 132, height: 38, right: 388, bottom: 110 };
+    body.appendChild(btnB);
+
+    const btnC = makeNode("button");
+    btnC.setAttribute("id", "btn-rollback");
+    btnC.textContent = "Rollback";
+    btnC._rect = { left: 404, top: 72, width: 116, height: 38, right: 520, bottom: 110 };
+    body.appendChild(btnC);
+
+    const textInput = makeNode("input");
+    textInput.setAttribute("id", "audit-note");
+    textInput.setAttribute("type", "text");
+    textInput._rect = { left: 540, top: 72, width: 220, height: 38, right: 760, bottom: 110 };
+    body.appendChild(textInput);
+
+    const regionSelect = makeNode("select");
+    regionSelect.setAttribute("id", "region-select");
+    regionSelect._rect = { left: 780, top: 72, width: 150, height: 38, right: 930, bottom: 110 };
+    body.appendChild(regionSelect);
+
+    const passiveMetric = makeNode("div");
+    passiveMetric.setAttribute("id", "metric-p95");
+    passiveMetric.textContent = "p95 Latency: 18.4 ms";
+    passiveMetric._rect = { left: 140, top: 260, width: 220, height: 76, right: 360, bottom: 336 };
+    body.appendChild(passiveMetric);
+
+    const doc = {
+      nodeType: 9,
+      documentElement: docRoot,
+      body,
+      createElement: (t) => makeNode(t),
+      createElementNS: (ns, t) => makeNode(t, ns),
+      getElementById: (id) => docRoot.querySelector(`#${id}`),
+      querySelector: (sel) => docRoot.querySelector(sel),
+      querySelectorAll: (sel) => docRoot.querySelectorAll(sel),
+      elementFromPoint: () => body,
+      addEventListener: (type, fn) => {
+        if (!docListeners.has(type)) docListeners.set(type, new Set());
+        docListeners.get(type).add(fn);
+      },
+      removeEventListener: (type, fn) => {
+        docListeners.get(type)?.delete(fn);
+      },
+      dispatchEvent: (ev) => {
+        const eventObj = typeof ev === "string" ? { type: ev, target: body } : ev;
+        for (const fn of [...(docListeners.get(eventObj.type) || [])]) fn(eventObj);
+        return true;
+      },
+    };
+    for (const el of [stickyHeader, btnA, btnB, btnC, textInput, regionSelect, passiveMetric]) {
+      el.ownerDocument = doc;
+    }
+
+    const flushTimers = () => {
+      const entries = [...pendingTimers.entries()];
+      pendingTimers.clear();
+      for (const [, fn] of entries) fn();
+    };
+
+    const ctx = vm.createContext({
+      window: null,
+      document: doc,
+      innerWidth: 1200,
+      innerHeight: 760,
+      scrollX: 0,
+      scrollY: 0,
+      performance: { now: () => 1000 },
+      Event: class Event { constructor(type) { this.type = type; } },
+      CustomEvent: class CustomEvent { constructor(type, opts = {}) { this.type = type; this.detail = opts.detail; } },
+      PointerEvent: function PointerEvent() {},
+      getComputedStyle: (el) =>
+        el?._computedStyle || {
+          display: "block",
+          visibility: "visible",
+          opacity: "1",
+          position: "static",
+          pointerEvents: "auto",
+          backgroundColor: el === body || el === docRoot ? "rgb(250, 249, 245)" : "rgba(0, 0, 0, 0)",
+          borderTopWidth: "0px",
+        },
+      matchMedia: () => ({ matches: false }),
+      MutationObserver: class MutationObserver { observe() {} disconnect() {} },
+      requestAnimationFrame: (fn) => { fn(1016); return 1; },
+      cancelAnimationFrame: () => {},
+      setTimeout: (fn) => {
+        const id = timerSeq++;
+        pendingTimers.set(id, fn);
+        return id;
+      },
+      clearTimeout: (id) => {
+        pendingTimers.delete(id);
+      },
+      addEventListener: (type, fn) => {
+        if (!winListeners.has(type)) winListeners.set(type, new Set());
+        winListeners.get(type).add(fn);
+      },
+      removeEventListener: (type, fn) => {
+        winListeners.get(type)?.delete(fn);
+      },
+      dispatchEvent: (ev) => {
+        for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+      CSS: { escape: (s) => s },
+      Node: { ELEMENT_NODE: 1 },
+    });
+    ctx.window = ctx;
+    doc.defaultView = ctx;
+    return { ctx, doc, docRoot, body, btnA, btnB, btnC, textInput, regionSelect, passiveMetric, flushTimers, makeNode };
+  };
+
+  // 1. Strict Singleton Host Enforcement: pre-existing duplicate stale hosts are all swept cleanly
+  {
+    const env = createInteractiveSpatialVm();
+    const stale1 = env.makeNode("div");
+    stale1.setAttribute("id", "__ag-annotation-host");
+    const stale2 = env.makeNode("div");
+    stale2.setAttribute("id", "__ag-annotation-host");
+    env.docRoot.appendChild(stale1);
+    env.docRoot.appendChild(stale2);
+    assert.equal(env.doc.querySelectorAll("#__ag-annotation-host").length, 2);
+
+    const res = vm.runInContext(
+      buildAnnotatePageExpr({ action: "spotlight", selector: "#btn-deploy", label: "Deploy", color: "emerald" }),
+      env.ctx,
+    );
+    assert.equal(res.ok, true);
+    assert.equal(env.doc.querySelectorAll("#__ag-annotation-host").length, 1, "Must enforce strictly 1 #__ag-annotation-host");
+
+    // Smart minimal whisper bar: hidden for single annotation with card!
+    const sr = env.doc.getElementById("__ag-annotation-host").shadowRoot;
+    assert.equal(sr.querySelector(".ag-ann-whisper").style.display, "none", "Single card annotation must NOT show redundant bottom whisper bar");
+  }
+
+  // 2. Target & Coordinate Deduplication (same element, same action OR dual note-bearing actions, near-identical rect/point)
+  {
+    const env = createInteractiveSpatialVm();
+    const r1 = vm.runInContext(
+      buildAnnotatePageExpr({ action: "spotlight", selector: "#btn-deploy", label: "First label", color: "emerald" }),
+      env.ctx,
+    );
+    assert.equal(r1.count, 1);
+
+    // Repeat spotlight on same button with clear_existing: false -> MUST update in-place, NOT spawn a 2nd popup!
+    const r2 = vm.runInContext(
+      buildAnnotatePageExpr({ action: "spotlight", selector: "#btn-deploy", label: "Updated label", color: "amber" }),
+      env.ctx,
+    );
+    assert.equal(r2.count, 1, "Repeated spotlight on same element must deduplicate in-place");
+    const sr = env.doc.getElementById("__ag-annotation-host").shadowRoot;
+    assert.equal(sr.querySelectorAll(".ag-ann-card").length, 1);
+    assert.match(sr.querySelector(".ag-ann-label").textContent, /Updated label/);
+
+    // Callout WITH note on same element -> MUST deduplicate in-place instead of stacking 2 cards!
+    const r3 = vm.runInContext(
+      buildAnnotatePageExpr({ action: "callout", selector: "#btn-deploy", label: "Callout replaces note" }),
+      env.ctx,
+    );
+    assert.equal(r3.count, 1, "Note-bearing callout on same element as spotlight must deduplicate in-place");
+
+    // Point callout deduplication within 16px
+    vm.runInContext(buildAnnotatePageExpr({ clear_existing: true, action: "callout", x: 320, y: 240, label: "Pin A" }), env.ctx);
+    const rPin = vm.runInContext(
+      buildAnnotatePageExpr({ action: "callout", x: 328, y: 247, label: "Pin A Updated" }),
+      env.ctx,
+    );
+    assert.equal(rPin.count, 1, "Point callouts within 16px must deduplicate in-place");
+
+    // Region deduplication within 16px
+    vm.runInContext(
+      buildAnnotatePageExpr({ clear_existing: true, action: "box", region: { x: 100, y: 200, width: 180, height: 50 }, label: "Box A" }),
+      env.ctx,
+    );
+    const rReg = vm.runInContext(
+      buildAnnotatePageExpr({ action: "box", region: { x: 106, y: 204, width: 175, height: 48 }, label: "Box A Updated" }),
+      env.ctx,
+    );
+    assert.equal(rReg.count, 1, "Region annotations within 16px must deduplicate in-place");
+  }
+
+  // 3. Zero-Collision Spatial Layout + Sticky Header Awareness + Multi-Note Whisper Bar
+  {
+    const env = createInteractiveSpatialVm();
+    const res = vm.runInContext(
+      buildAnnotatePageExpr({
+        clear_existing: true,
+        items: [
+          { id: "c1", action: "spotlight", selector: "#btn-deploy", label: "Deploy", detail: "Ship 25%" },
+          { id: "c2", action: "spotlight", selector: "#btn-pause", label: "Pause", detail: "Freeze traffic" },
+          { id: "c3", action: "spotlight", selector: "#btn-rollback", label: "Rollback", detail: "Revert edge" },
+        ],
+      }),
+      env.ctx,
+    );
+    assert.equal(res.count, 3);
+    const sr = env.doc.getElementById("__ag-annotation-host").shadowRoot;
+    const cards = sr.querySelectorAll(".ag-ann-card");
+    assert.equal(cards.length, 3);
+    const rects = cards.map((c) => c.getBoundingClientRect());
+    for (const r of rects) {
+      assert.ok(r.top >= 62, `Card top (${r.top}) must stay below 54px sticky top navbar`);
+    }
+    for (let i = 0; i < rects.length; i++) {
+      for (let j = i + 1; j < rects.length; j++) {
+        const ix = Math.max(0, Math.min(rects[i].right, rects[j].right) - Math.max(rects[i].left, rects[j].left));
+        const iy = Math.max(0, Math.min(rects[i].bottom, rects[j].bottom) - Math.max(rects[i].top, rects[j].top));
+        assert.equal(ix * iy, 0, `Clustered notes ${i} and ${j} must have ZERO overlap`);
+      }
+    }
+    assert.equal(sr.querySelector(".ag-ann-whisper").style.display, "inline-flex", "2+ annotations must show minimal Clear all whisper bar");
+  }
+
+  // 4. Action-Bound Auto-Resolve (button click, text input typing, select change, tour step advance) NEVER eating user events
+  {
+    const env = createInteractiveSpatialVm();
+    vm.runInContext(
+      buildAnnotatePageExpr({ clear_existing: true, action: "spotlight", selector: "#btn-deploy", label: "Promote" }),
+      env.ctx,
+    );
+    const sr = env.doc.getElementById("__ag-annotation-host").shadowRoot;
+    const card = sr.querySelector(".ag-ann-card");
+    assert.equal(card.getAttribute("data-ann-dismiss"), "action");
+    assert.match(card.querySelector(".ag-ann-cue").textContent, /Click to resolve/);
+
+    // Clicking unrelated whitespace does NOT dismiss an action-bound note
+    env.doc.dispatchEvent({ type: "pointerdown", button: 0, target: env.body, preventDefault() {}, stopPropagation() {} });
+    env.flushTimers();
+    assert.ok(env.doc.getElementById("__ag-annotation-host"), "Action-bound note must remain when clicking unrelated whitespace");
+
+    // Clicking the target button resolves cleanly WITHOUT swallowing the click!
+    let prevented = false;
+    let stopped = false;
+    env.doc.dispatchEvent({
+      type: "click",
+      target: env.btnA,
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+    });
+    assert.equal(prevented, false, "Action-bound listener must NEVER call preventDefault()");
+    assert.equal(stopped, false, "Action-bound listener must NEVER call stopPropagation()");
+    assert.equal(card.classList.contains("ag-ann-completing"), true, "Action-bound click must trigger micro-completion animation");
+    assert.equal(card.querySelector(".ag-ann-close").classList.contains("is-complete"), true, "Micro-completion must show emerald check accent");
+    env.flushTimers();
+    assert.equal(env.doc.getElementById("__ag-annotation-host"), null, "After ~260ms micro-completion, sole action-bound host must unmount");
+
+    // Text input: clicking to focus does NOT resolve prematurely; typing (input event) resolves cleanly!
+    vm.runInContext(
+      buildAnnotatePageExpr({ clear_existing: true, action: "spotlight", selector: "#audit-note", label: "Add note" }),
+      env.ctx,
+    );
+    const inpCard = env.doc.getElementById("__ag-annotation-host").shadowRoot.querySelector(".ag-ann-card");
+    assert.match(inpCard.querySelector(".ag-ann-cue").textContent, /Type to resolve/);
+    env.doc.dispatchEvent({ type: "click", target: env.textInput, preventDefault() {}, stopPropagation() {} });
+    env.flushTimers();
+    assert.ok(env.doc.getElementById("__ag-annotation-host"), "Focusing text input must not dismiss note before typing");
+    env.doc.dispatchEvent({ type: "input", target: env.textInput, preventDefault() {}, stopPropagation() {} });
+    env.flushTimers();
+    assert.equal(env.doc.getElementById("__ag-annotation-host"), null, "Typing into target input must auto-resolve note");
+
+    // Select control: change resolves cleanly
+    vm.runInContext(
+      buildAnnotatePageExpr({ clear_existing: true, action: "spotlight", selector: "#region-select", label: "Pick region" }),
+      env.ctx,
+    );
+    env.doc.dispatchEvent({ type: "change", target: env.regionSelect, preventDefault() {}, stopPropagation() {} });
+    env.flushTimers();
+    assert.equal(env.doc.getElementById("__ag-annotation-host"), null, "Changing target select must auto-resolve note");
+
+    // Tour default auto action-advance: clicking step 1 -> step 2 -> final click dissolves cleanly
+    vm.runInContext(
+      buildAnnotatePageExpr({
+        action: "tour",
+        steps: [
+          { selector: "#btn-deploy", label: "Step 1" },
+          { selector: "#btn-pause", label: "Step 2" },
+        ],
+      }),
+      env.ctx,
+    );
+    assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext(buildGetAnnotationStateExpr(), env.ctx).activeTour)), { index: 0, total: 2 });
+    env.doc.dispatchEvent({ type: "click", target: env.btnA, preventDefault() {}, stopPropagation() {} });
+    env.flushTimers();
+    assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext(buildGetAnnotationStateExpr(), env.ctx).activeTour)), { index: 1, total: 2 });
+    env.doc.dispatchEvent({ type: "click", target: env.btnB, preventDefault() {}, stopPropagation() {} });
+    env.flushTimers();
+    assert.equal(env.doc.getElementById("__ag-annotation-host"), null, "Completing final tour step must dissolve host cleanly");
+  }
+
+  // 5. Passive Click-Outside Dismissal (NEVER eating clicks) vs manual mode
+  {
+    const env = createInteractiveSpatialVm();
+    vm.runInContext(
+      buildAnnotatePageExpr({ clear_existing: true, action: "callout", selector: "#metric-p95", label: "Healthy SLO" }),
+      env.ctx,
+    );
+    const sr = env.doc.getElementById("__ag-annotation-host").shadowRoot;
+    const card = sr.querySelector(".ag-ann-card");
+    assert.equal(card.getAttribute("data-ann-dismiss"), "click_outside");
+    assert.equal(card.querySelector(".ag-ann-cue"), null, "Passive note must not show action-bound cue");
+
+    let prevented = false;
+    env.doc.dispatchEvent({ type: "pointerdown", button: 0, target: env.body, preventDefault() { prevented = true; }, stopPropagation() {} });
+    assert.equal(prevented, false, "Click-outside dismissal must NEVER swallow user click");
+    assert.equal(card.classList.contains("ag-ann-dismissing"), true);
+    env.flushTimers();
+    assert.equal(env.doc.getElementById("__ag-annotation-host"), null, "Passive note must unmount after click-outside");
+
+    // Manual mode ignores click-outside
+    vm.runInContext(
+      buildAnnotatePageExpr({ clear_existing: true, action: "callout", selector: "#metric-p95", label: "Pinned", dismiss_on: "manual" }),
+      env.ctx,
+    );
+    env.doc.dispatchEvent({ type: "pointerdown", button: 0, target: env.body, preventDefault() {}, stopPropagation() {} });
+    env.flushTimers();
+    assert.ok(env.doc.getElementById("__ag-annotation-host"), "Manual annotation must persist on click-outside");
+  }
+
+  // 6. Per-Note × Dismiss + Silky 60fps Drag-to-Move + Live Curved Editorial Ink Tether + Scroll Offset Persistence
+  {
+    const env = createInteractiveSpatialVm();
+    vm.runInContext(
+      buildAnnotatePageExpr({
+        clear_existing: true,
+        items: [
+          { id: "n1", action: "spotlight", selector: "#btn-deploy", label: "Deploy", dismiss_on: "manual" },
+          { id: "n2", action: "callout", selector: "#metric-p95", label: "SLO", dismiss_on: "manual" },
+        ],
+      }),
+      env.ctx,
+    );
+    const sr = env.doc.getElementById("__ag-annotation-host").shadowRoot;
+    const card1 = sr.querySelectorAll(".ag-ann-card").find((c) => c.getAttribute("data-ann-id") === "n1");
+    const initLeft = parseFloat(card1.style.left);
+    const initTop = parseFloat(card1.style.top);
+
+    // Drag card1 +260px right, +110px down -> live Editorial Ink tether renders immediately!
+    card1.dispatchEvent({ type: "pointerdown", button: 0, target: card1, clientX: initLeft + 20, clientY: initTop + 15 });
+    env.ctx.dispatchEvent({ type: "pointermove", clientX: initLeft + 280, clientY: initTop + 125, preventDefault() {} });
+    assert.equal(card1.classList.contains("is-dragging"), true, "Card must lift with .is-dragging while dragging");
+    const draggedLeft = parseFloat(card1.style.left);
+    const draggedTop = parseFloat(card1.style.top);
+    assert.ok(draggedLeft > initLeft + 200, "Dragging card must update style.left smoothly");
+    assert.ok(draggedTop > initTop + 80, "Dragging card must update style.top smoothly");
+    const tetherG = sr.querySelector(".ag-ann-tether");
+    assert.ok(tetherG, "Dragging note away from target must render live curved Editorial Ink tether");
+    assert.ok(tetherG.querySelectorAll("path").length >= 3, "Tether must draw dual-pass Bezier filament + organic halo ring");
+    env.ctx.dispatchEvent({ type: "pointerup", clientX: initLeft + 280, clientY: initTop + 125 });
+    assert.equal(card1.classList.contains("is-dragging"), false);
+
+    // Scroll reproject preserves relative drag offset & tether!
+    env.btnA._rect = { left: 100, top: 172, width: 140, height: 38, right: 240, bottom: 210 };
+    env.ctx.dispatchEvent({ type: "scroll" });
+    const reprojectedCard1 = sr.querySelectorAll(".ag-ann-card").find((c) => c.getAttribute("data-ann-id") === "n1");
+    assert.ok(
+      Math.abs(parseFloat(reprojectedCard1.style.top) - (draggedTop + 100)) <= 2,
+      "Persisted relative drag offset must track target cleanly across scroll/reproject",
+    );
+    assert.ok(sr.querySelector(".ag-ann-tether"), "Live Editorial Ink tether must persist across scroll/reproject");
+
+    // Click per-note × on n2 -> removes ONLY n2, preserving dragged n1
+    const card2 = sr.querySelectorAll(".ag-ann-card").find((c) => c.getAttribute("data-ann-id") === "n2");
+    card2.querySelector(".ag-ann-close").dispatchEvent({ type: "click" });
+    env.flushTimers();
+    const afterClose2 = vm.runInContext(buildGetAnnotationStateExpr(), env.ctx);
+    assert.deepEqual(JSON.parse(JSON.stringify(afterClose2.ids)), ["n1"], "Clicking × on n2 must remove only n2");
+
+    // Click per-note × on final remaining note n1 -> tears down entire host!
+    const lastCard1 = sr.querySelectorAll(".ag-ann-card").find((c) => c.getAttribute("data-ann-id") === "n1");
+    lastCard1.querySelector(".ag-ann-close").dispatchEvent({ type: "click" });
+    env.flushTimers();
+    assert.equal(env.doc.getElementById("__ag-annotation-host"), null, "Dismissing last note via × must unmount host cleanly");
+  }
+});
+
+test("v11 Selection Popup & Cross-System Spatial Sync: Singleton Takeover, Click-Outside in All Modes, Drag-to-Move Persistence, Selectionchange Guard & Annotation Yield Coordination", async () => {
+  const popupScriptSrc = fs.readFileSync(new URL("../extension/selection-popup.js", import.meta.url), "utf8");
+
+  // Static invariant checks on selection-popup.js
+  assert.doesNotMatch(popupScriptSrc, /font-weight:\s*(?:480|520|550|560|620)\b/, "selection-popup.js must have ZERO snap-to-bold font weights");
+  assert.doesNotMatch(popupScriptSrc, /\bborder:\s*[1-9]\d*(?:\.\d+)?px\s+solid/i, "selection-popup.js must have ZERO solid borders");
+  assert.doesNotMatch(popupScriptSrc, /0\s+0\s+0\s+(?:0?\.[1-9]|[1-9](?:\.\d+)?)px/, "selection-popup.js must have ZERO outline rings");
+
+  const docListeners = new Map();
+  const winListeners = new Map();
+  let currentSelText = "";
+  let currentRangeRect = { left: 160, top: 260, right: 420, bottom: 282, width: 260, height: 22 };
+  let mockPort = null;
+
+  const makeNode = (tag, ns = null) => {
+    const cls = new Set();
+    const attrs = new Map();
+    const listeners = new Map();
+    let ownText = "";
+    const el = {
+      nodeType: 1,
+      namespaceURI: ns,
+      tagName: String(tag || "div").toUpperCase(),
+      id: "",
+      parentElement: null,
+      parentNode: null,
+      children: [],
+      childNodes: [],
+      style: { cssText: "", left: "", top: "", display: "", pointerEvents: "", marginRight: "", background: "", color: "" },
+      shadowRoot: null,
+      value: "",
+      disabled: false,
+      isConnected: true,
+      scrollHeight: 120,
+      scrollTop: 0,
+      clientHeight: 120,
+      _rect: { left: 160, top: 260, width: 260, height: 60, right: 420, bottom: 320 },
+      get firstChild() { return this.children[0] || null; },
+      get className() { return [...cls].join(" "); },
+      set className(v) { cls.clear(); String(v || "").split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
+      classList: {
+        add: (...c) => c.forEach((k) => cls.add(k)),
+        remove: (...c) => c.forEach((k) => cls.delete(k)),
+        delete: (k) => cls.delete(k),
+        contains: (k) => cls.has(k),
+      },
+      get textContent() { return ownText + this.children.map((c) => c.textContent || "").join(""); },
+      set textContent(v) { ownText = String(v ?? ""); this.children = []; this.childNodes = []; },
+      set innerHTML(_v) { throw new Error("TrustedHTML violation"); },
+      setAttribute(k, v) {
+        const s = String(v);
+        attrs.set(k, s);
+        if (k === "id") el.id = s;
+        if (k === "class") el.className = s;
+      },
+      getAttribute: (k) => (k === "id" ? el.id || null : attrs.get(k) ?? null),
+      hasAttribute: (k) => attrs.has(k) || (k === "id" && Boolean(el.id)),
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild(c) {
+        if (c && typeof c === "object") {
+          c.parentElement = el;
+          c.parentNode = el;
+          c.isConnected = true;
+          el.children.push(c);
+          el.childNodes.push(c);
+        }
+        return c;
+      },
+      removeChild(c) {
+        el.children = el.children.filter((x) => x !== c);
+        el.childNodes = el.childNodes.filter((x) => x !== c);
+        if (c) { c.parentElement = null; c.parentNode = null; c.isConnected = false; }
+        return c;
+      },
+      remove() {
+        el.isConnected = false;
+        if (el.parentElement) el.parentElement.removeChild(el);
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) { if (cur === el) return true; cur = cur.parentElement; }
+        return false;
+      },
+      getRootNode() {
+        let cur = el;
+        while (cur.parentElement) cur = cur.parentElement;
+        return cur;
+      },
+      attachShadow() {
+        const sr = makeNode("shadow-root");
+        sr.nodeType = 11;
+        sr.host = el;
+        sr.activeElement = null;
+        el.shadowRoot = sr;
+        return sr;
+      },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+      },
+      removeEventListener(ev, fn) {
+        listeners.get(ev)?.delete(fn);
+      },
+      dispatch(ev, payload = {}) {
+        const obj = { type: ev, target: el, preventDefault() {}, stopPropagation() {}, ...payload };
+        for (const fn of [...(listeners.get(ev) || [])]) fn(obj);
+      },
+      focus() {},
+      blur() {},
+      getBoundingClientRect() {
+        if (cls.has("ag-sp-card")) {
+          const left = parseFloat(el.style.left) || 0;
+          const top = parseFloat(el.style.top) || 0;
+          const w = el.getAttribute("data-mode") === "input" ? 300 : 368;
+          const h = el.getAttribute("data-mode") === "input" ? 38 : 190;
+          return { left, top, right: left + w, bottom: top + h, width: w, height: h };
+        }
+        if (cls.has("ag-ann-card")) {
+          const left = parseFloat(el.style.left) || 0;
+          const top = parseFloat(el.style.top) || 0;
+          return { left, top, right: left + 210, bottom: top + 68, width: 210, height: 68 };
+        }
+        return { ...el._rect };
+      },
+      closest(sel) {
+        let cur = el;
+        while (cur) { if (cur.matches?.(sel)) return cur; cur = cur.parentElement; }
+        return null;
+      },
+      matches(sel) {
+        for (const part of String(sel).split(",").map((s) => s.trim())) {
+          if (!part) continue;
+          if (part.startsWith("#") && el.id === part.slice(1)) return true;
+          if (part.startsWith(".") && part.slice(1).split(".").every((t) => cls.has(t))) return true;
+          const attrM = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(part);
+          if (attrM) {
+            const val = el.getAttribute(attrM[1]);
+            if (attrM[2] === undefined ? val !== null : val === attrM[2]) return true;
+          }
+          if (el.tagName.toLowerCase() === part.toLowerCase()) return true;
+        }
+        return false;
+      },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] ?? null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (root) => {
+          for (const c of root.children || []) {
+            if (c.matches?.(sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(el);
+        return out;
+      },
+    };
+    return el;
+  };
+
+  const docRoot = makeNode("html");
+  const body = makeNode("body");
+  docRoot.appendChild(body);
+  const articleP = makeNode("p");
+  articleP.setAttribute("id", "article-p");
+  articleP.textContent = "Tail latency exceeds 45ms across two consecutive windows.";
+  articleP._rect = { left: 160, top: 260, width: 420, height: 48, right: 580, bottom: 308 };
+  body.appendChild(articleP);
+
+  // Inject TWO stale orphaned hosts to prove strict singleton sweep on boot!
+  const orphan1 = makeNode("div");
+  orphan1.setAttribute("id", "__ag-selection-popup-host");
+  const orphan2 = makeNode("div");
+  orphan2.setAttribute("id", "__ag-selection-popup-host");
+  docRoot.appendChild(orphan1);
+  docRoot.appendChild(orphan2);
+
+  const doc = {
+    nodeType: 9,
+    title: "Spatial Sync Spec",
+    documentElement: docRoot,
+    body,
+    activeElement: articleP,
+    createElement: (t) => makeNode(t),
+    createElementNS: (ns, t) => makeNode(t, ns),
+    createTextNode: (txt) => ({ nodeType: 3, textContent: String(txt), parentElement: articleP }),
+    getElementById: (id) => docRoot.querySelector(`#${id}`),
+    querySelector: (sel) => docRoot.querySelector(sel),
+    querySelectorAll: (sel) => docRoot.querySelectorAll(sel),
+    elementFromPoint: () => body,
+    addEventListener: (ev, fn) => {
+      if (!docListeners.has(ev)) docListeners.set(ev, new Set());
+      docListeners.get(ev).add(fn);
+    },
+    removeEventListener: (ev, fn) => {
+      docListeners.get(ev)?.delete(fn);
+    },
+    dispatchEvent: (ev) => {
+      const obj = typeof ev === "string" ? { type: ev, target: body } : ev;
+      for (const fn of [...(docListeners.get(obj.type) || [])]) fn(obj);
+      return true;
+    },
+  };
+  articleP.ownerDocument = doc;
+
+  const makePopupVm = () => {
+    const ctx = vm.createContext({
+      window: null,
+      document: doc,
+      location: { href: "https://docs.example.test/spatial" },
+      innerWidth: 1200,
+      innerHeight: 800,
+      scrollX: 0,
+      scrollY: 0,
+      setTimeout,
+      clearTimeout,
+      requestAnimationFrame: (fn) => { fn(16); return 1; },
+      cancelAnimationFrame: () => {},
+      Math, String, Number, Boolean, Array, Object, Map, Set, Promise, RegExp, JSON, Date,
+      Event: class Event { constructor(type) { this.type = type; } },
+      CustomEvent: class CustomEvent { constructor(type, opts = {}) { this.type = type; this.detail = opts.detail; } },
+      PointerEvent: function PointerEvent() {},
+      MutationObserver: class MutationObserver { observe() {} disconnect() {} },
+      getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1", position: "static", backgroundColor: "rgb(255, 255, 255)" }),
+      matchMedia: () => ({ matches: false }),
+      CSS: { escape: (s) => s },
+      Node: { ELEMENT_NODE: 1 },
+      crypto: { randomUUID: () => "sp-uuid-1" },
+      navigator: { clipboard: { writeText: async () => {} } },
+      chrome: {
+        runtime: {
+          id: "ag-ext-v1",
+          onMessage: { addListener() {}, removeListener() {} },
+          sendMessage: async (msg) => {
+            if (msg?.type === "selection:getConfig") return { ok: true, enabled: true, policy: "allow", theme: "light", tabId: 5 };
+            return { ok: true };
+          },
+          connect: () => {
+            const handlers = [];
+            mockPort = {
+              postMessage(req) {
+                handlers.forEach((fn) =>
+                  fn({ type: "done", requestId: req.requestId, sessionId: "inline-s1", fullText: "Answer prose **verified**." }),
+                );
+              },
+              onMessage: { addListener: (fn) => handlers.push(fn) },
+              onDisconnect: { addListener() {} },
+              disconnect() {},
+            };
+            return mockPort;
+          },
+        },
+      },
+    });
+    ctx.window = ctx;
+    ctx.addEventListener = (ev, fn) => {
+      if (!winListeners.has(ev)) winListeners.set(ev, new Set());
+      winListeners.get(ev).add(fn);
+    };
+    ctx.removeEventListener = (ev, fn) => {
+      winListeners.get(ev)?.delete(fn);
+    };
+    ctx.dispatchEvent = (ev) => {
+      for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev);
+      return true;
+    };
+    ctx.getSelection = () => ({
+      rangeCount: currentSelText ? 1 : 0,
+      isCollapsed: !currentSelText,
+      anchorNode: articleP,
+      focusNode: articleP,
+      toString: () => currentSelText,
+      getRangeAt: () => ({ startOffset: 0, endOffset: currentSelText.length, getBoundingClientRect: () => currentRangeRect }),
+    });
+    return ctx;
+  };
+
+  // Boot instance 1 -> sweeps both stale orphan hosts
+  const vm1 = makePopupVm();
+  vm.runInContext(popupScriptSrc, vm1, { filename: "extension/selection-popup.js" });
+  assert.equal(doc.querySelectorAll("#__ag-selection-popup-host").length, 0, "Orphan hosts must be swept on boot");
+
+  // Simulate extension reload creating a NEW isolated world (vm2) -> triggers singleton takeover & tears down vm1!
+  const vm2 = makePopupVm();
+  vm.runInContext(popupScriptSrc, vm2, { filename: "extension/selection-popup.js" });
+  assert.equal(vm1.__agSelectionPopupInstalled, false, "Older extension-reload instance must tear itself down on singleton takeover");
+  assert.equal(vm2.__agSelectionPopupInstalled, true);
+
+  // Mount passive annotation right below #article-p, then open selection-popup -> passive note must yield cleanly!
+  vm.runInContext(
+    buildAnnotatePageExpr({ clear_existing: true, action: "callout", selector: "#article-p", label: "Passive Note" }),
+    vm2,
+  );
+  assert.equal(doc.querySelectorAll("#__ag-annotation-host").length, 1);
+
+  currentSelText = "Tail latency exceeds 45ms";
+  doc.dispatchEvent({ type: "pointerup", target: articleP, clientX: 280, clientY: 270 });
+  await new Promise((r) => setTimeout(r, 45));
+
+  assert.equal(doc.querySelectorAll("#__ag-selection-popup-host").length, 1, "Strictly 1 #__ag-selection-popup-host mounted");
+  const spHost = doc.getElementById("__ag-selection-popup-host");
+  const card = spHost.shadowRoot.querySelector(".ag-sp-card");
+  assert.equal(card.getAttribute("data-mode"), "input");
+  assert.ok(docRoot.getAttribute("data-ag-sp-rect"), "Visible selection popup must publish data-ag-sp-rect for cross-system spatial sync");
+
+  // Submit question -> transitions to answer mode
+  const inp = spHost.shadowRoot.querySelector(".ag-sp-input");
+  inp.value = "Why two windows?";
+  spHost.shadowRoot.querySelector(".ag-sp-send-btn").dispatch("click");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(card.getAttribute("data-mode"), "answer");
+
+  // Trailing selectionchange MUST NOT clobber the open expanded answer card back to compact pill!
+  doc.dispatchEvent({ type: "selectionchange" });
+  await new Promise((r) => setTimeout(r, 175));
+  assert.equal(card.getAttribute("data-mode"), "answer", "Trailing selectionchange must NOT clobber an open answer card");
+
+  // Drag expanded answer card by its header -> moves smoothly & persists dragged position across resize!
+  const header = spHost.shadowRoot.querySelector(".ag-sp-header");
+  const beforeLeft = parseFloat(card.style.left);
+  const beforeTop = parseFloat(card.style.top);
+  card.dispatch("pointerdown", { button: 0, target: header, clientX: beforeLeft + 50, clientY: beforeTop + 14 });
+  vm2.dispatchEvent({ type: "pointermove", clientX: beforeLeft + 210, clientY: beforeTop - 80, preventDefault() {} });
+  assert.equal(card.classList.contains("is-dragging"), true);
+  vm2.dispatchEvent({ type: "pointerup", clientX: beforeLeft + 210, clientY: beforeTop - 80 });
+  assert.equal(card.classList.contains("is-dragging"), false);
+  const afterLeft = parseFloat(card.style.left);
+  const afterTop = parseFloat(card.style.top);
+  assert.ok(afterLeft > beforeLeft + 100, "Dragging selection-popup header must move card horizontally");
+  assert.ok(afterTop < beforeTop - 40, "Dragging selection-popup header must move card vertically");
+
+  // Resize preserves dragged position
+  vm2.dispatchEvent({ type: "resize" });
+  assert.equal(parseFloat(card.style.left), afterLeft, "Resize must preserve user-dragged position");
+
+  // Clicking outside while in answer mode cleanly closes card WITHOUT swallowing user click!
+  let outsidePrevented = false;
+  let outsideStopped = false;
+  doc.dispatchEvent({
+    type: "pointerdown",
+    button: 0,
+    target: body,
+    clientX: 40,
+    clientY: 40,
+    preventDefault() { outsidePrevented = true; },
+    stopPropagation() { outsideStopped = true; },
+  });
+  assert.equal(outsidePrevented, false, "Click-outside dismissal in selection-popup must NEVER call preventDefault()");
+  assert.equal(outsideStopped, false, "Click-outside dismissal in selection-popup must NEVER call stopPropagation()");
+  assert.equal(card.getAttribute("data-mode"), "hidden", "Clicking outside in answer mode must dismiss the popup cleanly");
+  assert.equal(docRoot.getAttribute("data-ag-sp-rect"), null, "Hidden selection popup must clear data-ag-sp-rect");
+});
+
+test("v11 Phase 2 Dual-World Parity: extension/background.js Ephemeral Spatial Engine, Tour Item-Clearing Fix, #291 Micro-Polishes & browser_annotate dismiss_on", () => {
+  const bgSrc = fs.readFileSync(path.join(process.cwd(), "extension", "background.js"), "utf8");
+  const axSrc = fs.readFileSync(path.join(process.cwd(), "src", "browser-ax.mjs"), "utf8");
+  const srvSrc = fs.readFileSync(path.join(process.cwd(), "src", "server.mjs"), "utf8");
+  const spSrc = fs.readFileSync(path.join(process.cwd(), "extension", "selection-popup.js"), "utf8");
+
+  const startIdx = bgSrc.indexOf("function clearPageAnnotationsInTab(targetId)");
+  const endIdx = bgSrc.indexOf("async function resolveTargetTabForAnnotation(tabId)");
+  assert.ok(startIdx > 0 && endIdx > startIdx, "Must locate annotation engine block in extension/background.js");
+  const bgAnnBlock = bgSrc.slice(startIdx, endIdx);
+  const axAnnBlock = axSrc.slice(axSrc.indexOf("export function buildAnnotatePageExpr"));
+
+  // 1. Dual-world parity & strict security/visual invariant audit
+  for (const [label, code] of [
+    ["src/browser-ax.mjs (annotations)", axAnnBlock],
+    ["extension/background.js (annotations)", bgAnnBlock],
+    ["extension/selection-popup.js", spSrc],
+  ]) {
+    assert.doesNotMatch(code, /\.(innerHTML|outerHTML)\b|insertAdjacentHTML|\beval\s*\(|new\s+Function\b/, `${label} must have zero unsafe HTML/eval sinks`);
+    assert.doesNotMatch(code, /border\s*:\s*[1-9](?:\.\d+)?px\s+solid/i, `${label} must have zero border: 1px+ solid CSS`);
+    assert.doesNotMatch(code, /0\s+0\s+0\s+[1-9](?:\.\d+)?px/i, `${label} must have zero 0 0 0 Npx ring shadows`);
+    assert.doesNotMatch(code, /inset\s+0\s+1px\s+0/i, `${label} must have zero inset 0 1px 0 hairlines`);
+    assert.doesNotMatch(code, /font-weight\s*:\s*(480|520|550|560|620)\b/i, `${label} must avoid snap-to-bold font weights`);
+  }
+  for (const [label, code] of [
+    ["src/browser-ax.mjs", axAnnBlock],
+    ["extension/background.js", bgAnnBlock],
+  ]) {
+    assert.match(code, /\.ag-ann-close[\s\S]*?width:\s*24px;[\s\S]*?height:\s*24px;/i, `${label} must provide 24x24 .ag-ann-close hit target`);
+    assert.match(code, /siblingTextStrips/, `${label} must implement multi-line text-strip clearance`);
+    assert.match(code, /hasAdjacentControls/, `${label} must implement sibling control-row clearance`);
+    assert.match(code, /ag-ann-tether/, `${label} must render curved Editorial Ink drag tethers`);
+    assert.match(code, /data-ag-ann-host/, `${label} must tag hosts for strict singleton sweeping`);
+    assert.match(code, /data-ag-sp-rect/, `${label} must coordinate with selection-popup rect`);
+  }
+
+  // 2. browser_annotate schema + normalizeAnnotateSpec dismiss_on contract in src/server.mjs
+  assert.match(srvSrc, /SUPPORTED_ANNOTATE_DISMISS_MODES/, "src/server.mjs must define SUPPORTED_ANNOTATE_DISMISS_MODES");
+  const normStart = srvSrc.indexOf("const SUPPORTED_ANNOTATE_ACTIONS");
+  const normEnd = srvSrc.indexOf("function formatCanonicalTabId");
+  assert.ok(normStart > 0 && normEnd > normStart);
+  const normCtx = vm.createContext({ Set, Map, Number, String, Boolean, Array, Object, TypeError, Math, RegExp });
+  vm.runInContext(
+    `function normalizeElementTarget(v) { return v == null ? undefined : Number(v); }\n${srvSrc.slice(normStart, normEnd)}\nthis.normalizeAnnotateSpec = normalizeAnnotateSpec;`,
+    normCtx,
+  );
+  const normSingle = normCtx.normalizeAnnotateSpec({ action: "callout", selector: "#p", label: "Note", dismissOn: "click-outside" });
+  assert.equal(normSingle.dismiss_on, "click_outside");
+  const normBatch = normCtx.normalizeAnnotateSpec({
+    dismiss_on: "manual",
+    items: [{ action: "spotlight", selector: "#btn", dismiss_on: "action" }],
+  });
+  assert.equal(normBatch.dismiss_on, "manual");
+  assert.equal(normBatch.items[0].dismiss_on, "action");
+  const normTour = normCtx.normalizeAnnotateSpec({
+    action: "tour",
+    dismiss_on: "auto",
+    steps: [{ selector: "#a", dismissOn: "outside" }],
+  });
+  assert.equal(normTour.dismiss_on, "auto");
+  assert.equal(normTour.steps[0].dismiss_on, "click_outside");
+  assert.throws(
+    () => normCtx.normalizeAnnotateSpec({ action: "spotlight", selector: "#btn", dismiss_on: "invalid_mode" }),
+    /Unsupported browser_annotate dismiss_on/,
+  );
+
+  // 3. Execute extension/background.js runPageAnnotationEngineInTab & clearPageAnnotationsInTab in isolated VM
+  const createIsolatedBgVm = () => {
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const pendingTimers = new Map();
+    const runtimeMessages = [];
+    let timerSeq = 1;
+
+    const flushTimers = () => {
+      let guard = 0;
+      while (pendingTimers.size > 0 && guard++ < 32) {
+        const entries = [...pendingTimers.entries()];
+        pendingTimers.clear();
+        for (const [, fn] of entries) fn();
+      }
+    };
+
+    const makeNode = (tag, ns = null, rect = null) => {
+      const attrs = new Map();
+      const cls = new Set();
+      const listeners = new Map();
+      const children = [];
+      let textContentVal = "";
+      let styleCss = "";
+      const styleObj = {
+        get cssText() { return styleCss; },
+        set cssText(v) { styleCss = String(v || ""); },
+        display: "",
+        left: "",
+        top: "",
+        background: "",
+        color: "",
+        marginRight: "",
+        animationDelay: "",
+        animationDuration: "",
+      };
+      const node = {
+        nodeType: 1,
+        namespaceURI: ns,
+        tagName: String(tag).toUpperCase(),
+        parentElement: null,
+        parentNode: null,
+        children,
+        get childNodes() { return children; },
+        get firstChild() { return children[0] || null; },
+        style: styleObj,
+        shadowRoot: null,
+        _rect: rect || { left: 100, top: 120, width: 120, height: 34, right: 220, bottom: 154 },
+        _computedStyle: null,
+        get id() { return attrs.get("id") || ""; },
+        set id(v) { attrs.set("id", String(v)); },
+        get className() { return [...cls].join(" "); },
+        set className(v) {
+          cls.clear();
+          for (const c of String(v || "").split(/\s+/).filter(Boolean)) cls.add(c);
+          attrs.set("class", [...cls].join(" "));
+        },
+        classList: {
+          add: (...names) => { names.forEach((n) => cls.add(n)); attrs.set("class", [...cls].join(" ")); },
+          remove: (...names) => { names.forEach((n) => cls.delete(n)); attrs.set("class", [...cls].join(" ")); },
+          contains: (n) => cls.has(n),
+        },
+        get textContent() {
+          if (textContentVal) return textContentVal;
+          return children.map((c) => c.textContent || "").join("");
+        },
+        set textContent(v) { textContentVal = String(v ?? ""); },
+        get isConnected() {
+          let cur = node;
+          while (cur) {
+            if (cur === docRoot) return true;
+            cur = cur.parentElement || cur._shadowHost || null;
+          }
+          return false;
+        },
+        setAttribute(k, v) {
+          attrs.set(String(k), String(v));
+          if (k === "class") node.className = v;
+        },
+        getAttribute: (k) => (attrs.has(String(k)) ? attrs.get(String(k)) : null),
+        hasAttribute: (k) => attrs.has(String(k)),
+        removeAttribute: (k) => attrs.delete(String(k)),
+        appendChild(ch) {
+          if (!ch) return ch;
+          if (ch.parentElement && ch.parentElement !== node) ch.remove?.();
+          ch.parentElement = node;
+          ch.parentNode = node;
+          children.push(ch);
+          return ch;
+        },
+        removeChild(ch) {
+          const i = children.indexOf(ch);
+          if (i >= 0) {
+            children.splice(i, 1);
+            ch.parentElement = null;
+            ch.parentNode = null;
+          }
+          return ch;
+        },
+        remove() {
+          if (node.parentElement) node.parentElement.removeChild(node);
+        },
+        contains(other) {
+          let cur = other;
+          while (cur) {
+            if (cur === node) return true;
+            cur = cur.parentElement;
+          }
+          return false;
+        },
+        getRootNode() {
+          let cur = node;
+          while (cur.parentElement) cur = cur.parentElement;
+          return cur;
+        },
+        attachShadow() {
+          const sr = makeNode("#shadow-root");
+          sr._shadowHost = node;
+          node.shadowRoot = sr;
+          return sr;
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type).add(fn);
+        },
+        removeEventListener(type, fn) {
+          listeners.get(type)?.delete(fn);
+        },
+        dispatch(type, extra = {}) {
+          const ev = { type, target: node, button: 0, preventDefault() {}, stopPropagation() {}, ...extra };
+          for (const fn of [...(listeners.get(type) || [])]) fn(ev);
+          return ev;
+        },
+        getBoundingClientRect() {
+          if (cls.has("ag-ann-card")) {
+            const l = parseFloat(styleObj.left) || 0;
+            const t = parseFloat(styleObj.top) || 0;
+            const w = cls.has("ag-ann-micro") ? 136 : 210;
+            const h = cls.has("ag-ann-micro") ? 28 : 60;
+            return { left: l, top: t, width: w, height: h, right: l + w, bottom: t + h };
+          }
+          return { ...node._rect };
+        },
+        scrollIntoView() {},
+        matches(sel) {
+          for (const rawPart of String(sel).split(",")) {
+            const part = rawPart.trim();
+            if (!part) continue;
+            if (part.includes(":not(")) {
+              const baseTag = part.split(":")[0].trim().toLowerCase();
+              if (baseTag && node.tagName.toLowerCase() === baseTag && attrs.get("type") !== "hidden") return true;
+              continue;
+            }
+            if (part.startsWith("#") && node.id === part.slice(1)) return true;
+            if (part.startsWith(".") && cls.has(part.slice(1))) return true;
+            const attrM = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(part);
+            if (attrM) {
+              if (attrM[2] === undefined ? attrs.has(attrM[1]) : attrs.get(attrM[1]) === attrM[2]) return true;
+            }
+            if (node.tagName.toLowerCase() === part.toLowerCase()) return true;
+          }
+          return false;
+        },
+        closest(sel) {
+          let cur = node;
+          while (cur && cur.nodeType === 1) {
+            if (cur.matches(sel)) return cur;
+            cur = cur.parentElement;
+          }
+          return null;
+        },
+        querySelector(sel) { return node.querySelectorAll(sel)[0] || null; },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = (root) => {
+            for (const c of root.children || []) {
+              if (c.matches?.(sel)) out.push(c);
+              walk(c);
+            }
+          };
+          walk(node);
+          return out;
+        },
+      };
+      return node;
+    };
+
+    const docRoot = makeNode("html", null, { left: 0, top: 0, width: 1200, height: 760, right: 1200, bottom: 760 });
+    const body = makeNode("body", null, { left: 0, top: 0, width: 1200, height: 760, right: 1200, bottom: 760 });
+    docRoot.appendChild(body);
+
+    const btnDeploy = makeNode("button", null, { left: 100, top: 220, width: 120, height: 34, right: 220, bottom: 254 });
+    btnDeploy.setAttribute("id", "btn-deploy");
+    btnDeploy.textContent = "Deploy 25%";
+    const btnPause = makeNode("button", null, { left: 234, top: 220, width: 110, height: 34, right: 344, bottom: 254 });
+    btnPause.setAttribute("id", "btn-pause");
+    btnPause.textContent = "Pause";
+    const textFilter = makeNode("input", null, { left: 358, top: 220, width: 180, height: 34, right: 538, bottom: 254 });
+    textFilter.setAttribute("id", "text-filter");
+    textFilter.setAttribute("type", "text");
+
+    // Two-line enclosing paragraph with inline highlighted phrase on line 1 (top 400..420 inside 398..452 <p>)
+    const multiLineP = makeNode("p", null, { left: 100, top: 398, width: 520, height: 54, right: 620, bottom: 452 });
+    multiLineP.setAttribute("id", "multi-line-p");
+    multiLineP.textContent = "Line one contains the auto-halt rule that wraps onto line two descenders.";
+    const inlinePhrase = makeNode("span", null, { left: 240, top: 400, width: 150, height: 20, right: 390, bottom: 420 });
+    inlinePhrase.setAttribute("id", "inline-phrase");
+    inlinePhrase.textContent = "auto-halt rule";
+    multiLineP.appendChild(inlinePhrase);
+
+    body.appendChild(btnDeploy);
+    body.appendChild(btnPause);
+    body.appendChild(textFilter);
+    body.appendChild(multiLineP);
+
+    const doc = {
+      nodeType: 9,
+      documentElement: docRoot,
+      body,
+      activeElement: body,
+      createElement: (t) => makeNode(t),
+      createElementNS: (ns, t) => makeNode(t, ns),
+      getElementById: (id) => docRoot.querySelector(`#${id}`),
+      querySelector: (s) => docRoot.querySelector(s),
+      querySelectorAll: (s) => docRoot.querySelectorAll(s),
+      addEventListener: (t, fn) => {
+        if (!docListeners.has(t)) docListeners.set(t, new Set());
+        docListeners.get(t).add(fn);
+      },
+      removeEventListener: (t, fn) => docListeners.get(t)?.delete(fn),
+      dispatchEvent: (ev) => {
+        const obj = typeof ev === "string" ? { type: ev, target: body } : ev;
+        for (const fn of [...(docListeners.get(obj.type) || [])]) fn(obj);
+        return true;
+      },
+    };
+
+    const ctx = vm.createContext({
+      window: null,
+      document: doc,
+      chrome: {
+        runtime: {
+          sendMessage: (m) => {
+            runtimeMessages.push(m);
+            return Promise.resolve({ ok: true });
+          },
+        },
+      },
+      innerWidth: 1200,
+      innerHeight: 760,
+      scrollX: 0,
+      scrollY: 0,
+      performance: { now: () => 1000 },
+      Event: class Event { constructor(type) { this.type = type; } },
+      CustomEvent: class CustomEvent { constructor(type, opts = {}) { this.type = type; this.detail = opts.detail; } },
+      PointerEvent: function PointerEvent() {},
+      getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1", position: "static", backgroundColor: "rgb(250, 249, 245)" }),
+      matchMedia: () => ({ matches: false }),
+      MutationObserver: class MutationObserver { observe() {} disconnect() {} },
+      requestAnimationFrame: (fn) => { fn(1016); return 1; },
+      cancelAnimationFrame: () => {},
+      setTimeout: (fn) => {
+        const id = timerSeq++;
+        pendingTimers.set(id, fn);
+        return id;
+      },
+      clearTimeout: (id) => pendingTimers.delete(id),
+      addEventListener: (t, fn) => {
+        if (!winListeners.has(t)) winListeners.set(t, new Set());
+        winListeners.get(t).add(fn);
+      },
+      removeEventListener: (t, fn) => winListeners.get(t)?.delete(fn),
+      dispatchEvent: (ev) => {
+        for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev);
+        return true;
+      },
+      CSS: { escape: (s) => s },
+      Node: { ELEMENT_NODE: 1 },
+    });
+    ctx.window = ctx;
+    doc.defaultView = ctx;
+    vm.runInContext(`${bgAnnBlock}\nthis.clearPageAnnotationsInTab = clearPageAnnotationsInTab;\nthis.runPageAnnotationEngineInTab = runPageAnnotationEngineInTab;`, ctx);
+    return { ctx, doc, docRoot, body, btnDeploy, btnPause, textFilter, multiLineP, inlinePhrase, flushTimers, makeNode, runtimeMessages };
+  };
+
+  // 3a. Strict singleton sweep, dedup, sibling control avoidance & multi-line text-strip clearance
+  {
+    const env = createIsolatedBgVm();
+    const staleA = env.makeNode("div");
+    staleA.setAttribute("id", "__ag-annotation-host");
+    const staleB = env.makeNode("div");
+    staleB.setAttribute("id", "__ag-annotation-host");
+    env.docRoot.appendChild(staleA);
+    env.docRoot.appendChild(staleB);
+
+    const r1 = env.ctx.runPageAnnotationEngineInTab({
+      action: "spotlight",
+      selector: "#btn-deploy",
+      label: "Deploy Canary",
+      detail: "Click to resolve",
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.count, 1);
+    assert.equal(env.doc.querySelectorAll("#__ag-annotation-host").length, 1, "background.js must sweep duplicate hosts");
+
+    // Verify #291 sibling control avoidance: card must NOT overlap sibling #btn-pause or #text-filter!
+    const sr = env.doc.getElementById("__ag-annotation-host").shadowRoot;
+    const card = sr.querySelector(".ag-ann-card");
+    const cRect = card.getBoundingClientRect();
+    const overlap = (a, b) =>
+      Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
+      Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+    assert.equal(overlap(cRect, env.btnPause.getBoundingClientRect()), 0, "Card must not cover sibling button #btn-pause");
+    assert.equal(overlap(cRect, env.textFilter.getBoundingClientRect()), 0, "Card must not cover sibling input #text-filter");
+    assert.equal(sr.querySelector(".ag-ann-whisper").style.display, "none", "Single card annotation must hide redundant whisper bar");
+
+    // Repeated callout on same element deduplicates in-place instead of creating 2 notes
+    const r2 = env.ctx.runPageAnnotationEngineInTab({
+      action: "callout",
+      selector: "#btn-deploy",
+      label: "Updated Deploy",
+    });
+    assert.equal(r2.count, 1, "background.js must deduplicate note-bearing callout on same element");
+    assert.equal(sr.querySelectorAll(".ag-ann-card").length, 1);
+
+    // Multi-line enclosing paragraph clearance (#291): note for inline line-1 phrase must clear line-2 bottom (452px)
+    const rLine = env.ctx.runPageAnnotationEngineInTab({
+      clear_existing: true,
+      action: "underline",
+      selector: "#inline-phrase",
+      label: "Auto-Halt Rule",
+    });
+    assert.equal(rLine.count, 1);
+    const lineCardRect = sr.querySelector(".ag-ann-card").getBoundingClientRect();
+    assert.ok(
+      lineCardRect.top >= 458 || lineCardRect.bottom <= 394,
+      `Inline phrase card (top=${lineCardRect.top}, bottom=${lineCardRect.bottom}) must clear enclosing 2-line <p> (398..452)`,
+    );
+
+    // Drag card -> live curved Editorial Ink tether renders & persists across resize
+    const startL = parseFloat(card.style.left) || lineCardRect.left;
+    const startT = parseFloat(card.style.top) || lineCardRect.top;
+    const lineCard = sr.querySelector(".ag-ann-card");
+    lineCard.dispatch("pointerdown", { button: 0, target: lineCard, clientX: startL + 30, clientY: startT + 15 });
+    env.ctx.dispatchEvent({ type: "pointermove", clientX: startL + 220, clientY: startT + 90, preventDefault() {} });
+    assert.ok(sr.querySelectorAll(".ag-ann-tether").length === 1, "background.js drag must render live Editorial Ink tether");
+    env.ctx.dispatchEvent({ type: "pointerup", clientX: startL + 220, clientY: startT + 90 });
+    const draggedLeft = parseFloat(lineCard.style.left);
+    env.ctx.dispatchEvent({ type: "resize" });
+    assert.equal(parseFloat(sr.querySelector(".ag-ann-card").style.left), draggedLeft, "background.js resize must preserve dragged offset");
+
+    // Passive note click-outside dismissal (never eats click!)
+    let prevented = false;
+    env.doc.dispatchEvent({ type: "pointerdown", button: 0, target: env.body, preventDefault() { prevented = true; } });
+    assert.equal(prevented, false);
+    env.flushTimers();
+    assert.equal(env.doc.getElementById("__ag-annotation-host"), null, "Passive note must unmount on outside click");
+  }
+
+  // 3b. Tour clears stale ctrl.items + defaults advanceOnClick=true + action-bound input/button resolve
+  {
+    const env = createIsolatedBgVm();
+    // Add a standalone item first
+    env.ctx.runPageAnnotationEngineInTab({ action: "spotlight", selector: "#btn-pause", label: "Old Standalone" });
+    // Now start a 2-step tour WITHOUT clear_existing -> MUST clear old ctrl.items (Phase 2 bug fix!)
+    const tRes = env.ctx.runPageAnnotationEngineInTab({
+      action: "tour",
+      steps: [
+        { selector: "#btn-deploy", label: "Step 1: Deploy" },
+        { selector: "#text-filter", label: "Step 2: Filter" },
+      ],
+    });
+    assert.equal(tRes.count, 2);
+    assert.deepEqual(JSON.parse(JSON.stringify(tRes.activeTour)), { index: 0, total: 2 });
+    const sr = env.doc.getElementById("__ag-annotation-host").shadowRoot;
+    assert.equal(sr.querySelectorAll(".ag-ann-card").length, 1, "Tour start must clear pre-existing standalone ctrl.items so only active step renders");
+    assert.equal(sr.querySelector(".ag-ann-whisper-status").textContent, "01 / 02");
+    assert.match(sr.querySelector(".ag-ann-cue").textContent, /Click to continue/);
+
+    // Click step 1 button -> micro-check completes & advances to step 2
+    env.doc.dispatchEvent({ type: "click", target: env.btnDeploy, clientX: 150, clientY: 235 });
+    assert.equal(sr.querySelector(".ag-ann-close").classList.contains("is-complete"), true);
+    env.flushTimers();
+    assert.equal(sr.querySelector(".ag-ann-whisper-status").textContent, "02 / 02");
+    assert.match(sr.querySelector(".ag-ann-cue").textContent, /Type to finish/);
+
+    // Type into step 2 text input -> completes & cleanly dissolves host + notifies count=0!
+    env.doc.dispatchEvent({ type: "input", target: env.textFilter });
+    env.flushTimers();
+    assert.equal(env.doc.getElementById("__ag-annotation-host"), null, "Final tour step input action must cleanly dissolve host");
+    assert.ok(env.runtimeMessages.some((m) => m.type === "page:annotationsChanged" && m.count === 0));
+  }
+});

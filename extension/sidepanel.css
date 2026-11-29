@@ -1053,6 +1053,7 @@ html[data-theme="dark"] .primary-pill-btn {
    ============================================================================ */
 
 .picker-banner,
+.due-reminder-banner,
 .notice-card {
   position: relative;
   z-index: 20;
@@ -1068,12 +1069,63 @@ html[data-theme="dark"] .primary-pill-btn {
   padding: 11px 14px;
 }
 
-.picker-banner {
+.picker-banner,
+.due-reminder-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
+}
+
+.due-reminder-banner {
+  flex-wrap: wrap;
+}
+
+.due-reminder-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 140px;
+}
+
+.due-reminder-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-warm);
+  flex-shrink: 0;
+}
+
+.due-reminder-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.due-reminder-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.due-reminder-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.due-reminder-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .recording-info {
@@ -1384,6 +1436,11 @@ html[data-theme="dark"] .primary-pill-btn {
   gap: 12px;
 }
 
+.settings-inline-row.is-wrap-safe {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
 .settings-label-stack {
   display: flex;
   flex-direction: column;
@@ -1427,6 +1484,67 @@ html[data-theme="dark"] .primary-pill-btn {
   font-size: 11.5px;
   line-height: 1.44;
   color: var(--text-muted);
+}
+
+.settings-hint code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--fill-subtle);
+  color: var(--text-secondary);
+}
+
+.settings-acp-tip {
+  margin-top: 2px;
+}
+
+.settings-schedules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.settings-schedule-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--fill-subtle);
+}
+
+.settings-schedule-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.settings-schedule-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-schedule-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-schedule-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 /* Borderless Shadow-Only Elevated Inputs */

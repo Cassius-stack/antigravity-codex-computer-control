@@ -96,7 +96,7 @@ const state = {
   sessionTitle: "New thread",
   sessionBrief: "",
   interactionMode: "agent", // Always Task mode
-  permissionMode: "auto", // "auto" | "ask" | "full"
+  permissionMode: "auto", // Official ACP mode: "auto" | "default" | "accept-edits" | "plan"
   modelId: "gemini-4-carbon-medium",
   thoughtLevel: "medium", // "low" | "medium" | "high" | "xhigh"
   userSelectedModel: false,
@@ -164,6 +164,7 @@ const state = {
   shortcuts: { builtin: [], custom: [] },
   agySkills: [],
   schedules: [],
+  dueTasks: [],
   bridgeStatus: null,
   agentStatus: null,
   schedInterval: 60,
@@ -252,6 +253,7 @@ const sitePolicySegmentedEl = document.getElementById("site-policy-segmented");
 const configuredSitesListEl = document.getElementById("configured-sites-list");
 const settingsApprovalSegmentedEl = document.getElementById("settings-approval-segmented");
 const settingsApprovalHintEl = document.getElementById("settings-approval-hint");
+const settingsSchedulesListEl = document.getElementById("settings-schedules-list");
 const settingsInlinePopupToggle = document.getElementById("settings-inline-popup-toggle");
 const settingsCwdInput = document.getElementById("settings-cwd-input");
 const settingsInstructionsInput = document.getElementById("settings-instructions-input");
@@ -267,6 +269,13 @@ const saveSettingsBtn = document.getElementById("save-settings-btn");
 
 const elementPickerBar = document.getElementById("element-picker-bar");
 const cancelElementPickerBtn = document.getElementById("cancel-element-picker-btn");
+
+const dueReminderBanner = document.getElementById("due-reminder-banner");
+const dueReminderTitleEl = document.getElementById("due-reminder-title");
+const dueReminderSubEl = document.getElementById("due-reminder-sub");
+const dueRunNowBtn = document.getElementById("due-run-now-btn");
+const dueSnoozeBtn = document.getElementById("due-snooze-btn");
+const dueDismissBtn = document.getElementById("due-dismiss-btn");
 
 const setupBanner = document.getElementById("setup-banner");
 const setupBannerTitle = document.getElementById("setup-banner-title");
@@ -1633,29 +1642,46 @@ function updateModeUI() {
   setInteractionMode("agent");
 }
 
+function normalizeAcpModeId(rawMode) {
+  const raw = String(rawMode || "").trim().toLowerCase();
+  if (raw === "ask" || raw === "default") return "default";
+  if (raw === "accept-edits" || raw === "accept_edits" || raw === "acceptedits") return "accept-edits";
+  if (raw === "plan") return "plan";
+  if (raw === "auto" || raw === "full") return "auto";
+  return "auto";
+}
+
 const APPROVAL_HINTS = {
-  auto: "Auto approves safe page reads and prompts before changing state.",
-  ask: "Prompts for your approval before running any browser or shell tool.",
-  full: "Automatically approves tool actions for autonomous tasks.",
+  auto: "Maps to ACP auto mode — Antigravity approves safe actions and prompts before privileged tools.",
+  default: "Maps to ACP default mode — prompts for your approval before running tools or edits.",
+  "accept-edits": "Maps to ACP accept-edits mode — auto-approves workspace edits and prompts for other tools.",
+  plan: "Maps to ACP plan mode — plans step-by-step before making changes.",
+};
+
+const APPROVAL_LABELS = {
+  auto: "Auto",
+  default: "Ask",
+  "accept-edits": "Accept Edits",
+  plan: "Plan",
 };
 
 function updateApprovalUI() {
-  const perm = ["auto", "ask", "full"].includes(state.permissionMode) ? state.permissionMode : "auto";
+  const perm = normalizeAcpModeId(state.permissionMode);
   state.permissionMode = perm;
   if (approvalCycleBtn) {
     approvalCycleBtn.dataset.perm = perm;
   }
   if (approvalInlineLabel) {
-    approvalInlineLabel.textContent = perm === "full" ? "Full" : perm === "ask" ? "Ask" : "Auto";
+    approvalInlineLabel.textContent = APPROVAL_LABELS[perm] || "Auto";
   }
   if (permissionSegmentedEl) {
     for (const seg of permissionSegmentedEl.querySelectorAll(".seg-btn")) {
-      seg.classList.toggle("active", seg.dataset.perm === perm);
+      seg.classList.toggle("active", normalizeAcpModeId(seg.dataset.perm) === perm);
     }
   }
   if (settingsApprovalSegmentedEl) {
     for (const seg of settingsApprovalSegmentedEl.querySelectorAll(".seg-btn")) {
-      seg.classList.toggle("active", seg.dataset.perm === perm);
+      seg.classList.toggle("active", normalizeAcpModeId(seg.dataset.perm) === perm);
     }
   }
   if (settingsApprovalHintEl) {
@@ -2004,12 +2030,139 @@ function renderSettingsPopover() {
   settingsCwdInput.value = state.settings.cwd || "";
   settingsInstructionsInput.value = state.settings.customInstructions || "";
   syncSessionBriefUI(true);
+  renderSettingsSchedulesList();
   if (settingsInlinePopupToggle) {
     const enabled = state.settings.inlineSelectionPopup !== false;
     settingsInlinePopupToggle.checked = enabled;
     settingsInlinePopupToggle.setAttribute("aria-checked", enabled ? "true" : "false");
   }
   applyTheme(state.settings.theme);
+}
+
+function renderSettingsSchedulesList() {
+  if (!settingsSchedulesListEl) return;
+  const tasks = Array.isArray(state.schedules) ? state.schedules : [];
+  settingsSchedulesListEl.replaceChildren();
+  if (tasks.length === 0) {
+    settingsSchedulesListEl.classList.add("hidden");
+    return;
+  }
+  settingsSchedulesListEl.classList.remove("hidden");
+  for (const task of tasks) {
+    const row = document.createElement("div");
+    row.className = "settings-schedule-row";
+    row.dataset.taskId = String(task.id || "");
+
+    const meta = document.createElement("div");
+    meta.className = "settings-schedule-meta";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "settings-schedule-name";
+    nameEl.textContent = task.name || "Reminder";
+
+    const subEl = document.createElement("span");
+    subEl.className = "settings-schedule-sub";
+    const statusText = task.due
+      ? "Due now"
+      : task.lastStatus
+        ? String(task.lastStatus)
+        : `Every ${Math.max(1, Number(task.intervalMinutes) || 60)}m`;
+    subEl.textContent = `${statusText}${task.prompt ? ` · ${task.prompt.slice(0, 60)}` : ""}`;
+
+    meta.append(nameEl, subEl);
+
+    const actions = document.createElement("div");
+    actions.className = "settings-schedule-actions";
+
+    const runBtn = document.createElement("button");
+    runBtn.type = "button";
+    runBtn.className = "tonal-btn compact";
+    runBtn.textContent = "Run";
+    runBtn.addEventListener("click", async () => {
+      runBtn.disabled = true;
+      try {
+        await runDueScheduledTask(task.id);
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "tonal-btn compact";
+    delBtn.textContent = "Remove";
+    delBtn.addEventListener("click", async () => {
+      const res = await sendRuntimeMessage({
+        type: "sidepanel:deleteSchedule",
+        payload: { id: task.id },
+      }).catch(() => null);
+      if (res?.tasks) {
+        state.schedules = res.tasks;
+        state.dueTasks = Array.isArray(res.dueTasks)
+          ? res.dueTasks
+          : state.schedules.filter((t) => t && t.due === true);
+        renderDueReminderBanner();
+        renderSettingsSchedulesList();
+      }
+    });
+
+    actions.append(runBtn, delBtn);
+    row.append(meta, actions);
+    settingsSchedulesListEl.appendChild(row);
+  }
+}
+
+let activeDueTaskId = null;
+
+function renderDueReminderBanner() {
+  if (!dueReminderBanner) return;
+  const due = Array.isArray(state.dueTasks) ? state.dueTasks.filter((t) => t && t.id) : [];
+  if (due.length === 0) {
+    activeDueTaskId = null;
+    dueReminderBanner.classList.add("hidden");
+    dueReminderBanner.dataset.taskId = "";
+    return;
+  }
+  const topTask = due[0];
+  activeDueTaskId = topTask.id;
+  dueReminderBanner.dataset.taskId = String(topTask.id);
+  const extraSuffix = due.length > 1 ? ` (+${due.length - 1} more)` : "";
+  if (dueReminderTitleEl) {
+    dueReminderTitleEl.textContent = `Due now · ${topTask.name || "Scheduled reminder"}${extraSuffix}`;
+  }
+  if (dueReminderSubEl) {
+    dueReminderSubEl.textContent = String(topTask.prompt || "").slice(0, 120);
+  }
+  dueReminderBanner.classList.remove("hidden");
+}
+
+async function runDueScheduledTask(taskId) {
+  if (!taskId) return null;
+  if (dueRunNowBtn) dueRunNowBtn.disabled = true;
+  try {
+    const activeTid = BOUND_TAB_ID || state.activeTab?.tabId || state.activeTab?.id || null;
+    const res = await sendRuntimeMessage({
+      type: "sidepanel:runScheduleNow",
+      id: taskId,
+      tabId: activeTid,
+    });
+    state.dueTasks = (state.dueTasks || []).filter((t) => t && t.id !== taskId);
+    renderDueReminderBanner();
+    if (res?.ok && res.sessionId) {
+      closeAllSheets();
+      await loadChromeSessionIntoView(res.sessionId).catch(() => {});
+    } else if (res?.error && typeof showComposerNotice === "function") {
+      showComposerNotice(res.error);
+    }
+    return res;
+  } catch (err) {
+    if (typeof showComposerNotice === "function") {
+      showComposerNotice(err?.message || "Failed to run reminder.");
+    }
+    return null;
+  } finally {
+    if (dueRunNowBtn) dueRunNowBtn.disabled = false;
+  }
 }
 
 function renderRecordingUI(rec = state.recording) {
@@ -2859,7 +3012,8 @@ function parseToolArguments(toolCall) {
 }
 
 async function applyPermissionModeChange(nextMode) {
-  state.permissionMode = nextMode;
+  const normMode = normalizeAcpModeId(nextMode);
+  state.permissionMode = normMode;
   updateApprovalUI();
   await sendRuntimeMessage({
     type: "sidepanel:saveSettings",
@@ -2869,9 +3023,8 @@ async function applyPermissionModeChange(nextMode) {
     type: "sidepanel:setConfig",
     payload: {
       sessionId: state.currentSessionId || null,
-      requestId: state.activeRequestId || null,
+      modeId: state.permissionMode,
       permissionMode: state.permissionMode,
-      autoApprovePermissions: state.permissionMode === "full",
     },
   }).catch(() => {});
 }
@@ -2918,18 +3071,26 @@ function renderPermissionRequestCard(refs, payload) {
     (parsedArgs ? JSON.stringify(parsedArgs, null, 2) : "") ||
     toolTitle;
 
-  card.innerHTML = `
-    <div class="perm-header">Approve ${escapeHtml(displayName)}?</div>
-    <div class="perm-detail">${escapeHtml(detailText)}</div>
-    <div class="perm-actions"></div>
-  `;
-  const actionsRow = card.querySelector(".perm-actions");
+  const headerEl = document.createElement("div");
+  headerEl.className = "perm-header";
+  headerEl.textContent = `Approve ${displayName}?`;
+
+  const detailEl = document.createElement("div");
+  detailEl.className = "perm-detail";
+  detailEl.textContent = detailText;
+
+  const actionsRow = document.createElement("div");
+  actionsRow.className = "perm-actions";
+
+  card.append(headerEl, detailEl, actionsRow);
+
   const opts =
     Array.isArray(options) && options.length > 0
       ? options
       : [
-          { optionId: "deny", name: "Decline", kind: "reject_once" },
+          { optionId: "deny", name: "Deny", kind: "reject_once" },
           { optionId: "allow", name: "Allow", kind: "allow_once" },
+          { optionId: "allow_always", name: "Allow Always", kind: "allow_always" },
         ];
 
   const allowOpt =
@@ -2953,27 +3114,6 @@ function renderPermissionRequestCard(refs, payload) {
       });
     });
     actionsRow.appendChild(btn);
-  }
-
-  if (
-    state.permissionMode !== "full" &&
-    allowOpt &&
-    !opts.some((o) => /always/i.test(o.name || ""))
-  ) {
-    const alwaysBtn = document.createElement("button");
-    alwaysBtn.type = "button";
-    alwaysBtn.className = "tonal-btn compact";
-    alwaysBtn.textContent = "Always allow (Full)";
-    alwaysBtn.addEventListener("click", async () => {
-      card.remove();
-      await applyPermissionModeChange("full");
-      await sendRuntimeMessage({
-        type: "sidepanel:respondPermission",
-        permRequestId,
-        optionId: allowOpt.optionId,
-      });
-    });
-    actionsRow.appendChild(alwaysBtn);
   }
 
   refs.permissionsStack.appendChild(card);
@@ -3286,8 +3426,8 @@ async function sendPromptNow(overridePromptText = null, retryContext = null) {
         sessionId: state.currentSessionId,
         userText: rawInput,
         interactionMode: "agent",
-        permissionMode: state.permissionMode || "auto",
-        autoApprovePermissions: state.permissionMode === "full",
+        modeId: normalizeAcpModeId(state.permissionMode),
+        permissionMode: normalizeAcpModeId(state.permissionMode),
         modelId: state.modelId || null,
         thoughtLevel: state.thoughtLevel || "medium",
         includeActiveTab: Boolean(state.includeActiveTab),
@@ -3460,8 +3600,8 @@ function renderSessionRecordIntoView(sess) {
   state.sessionTitle = sess.title || "Thread";
   if (headerTitleEl) headerTitleEl.textContent = state.sessionTitle;
   setInteractionMode("agent");
-  if (sess.permissionMode && ["auto", "ask", "full"].includes(sess.permissionMode)) {
-    state.permissionMode = sess.permissionMode;
+  if (sess.permissionMode) {
+    state.permissionMode = normalizeAcpModeId(sess.permissionMode);
     updateApprovalUI();
   }
 
@@ -3585,13 +3725,14 @@ async function loadChromeSessionIntoView(sessionId, { silent = false } = {}) {
     renderSessionRecordIntoView(sess);
   }
   syncTabPanelState({ sessionId: sess.sessionId }, true);
-  if (!silent && sess.permissionMode && ["auto", "ask", "full"].includes(sess.permissionMode)) {
+  if (!silent && sess.permissionMode) {
+    const normMode = normalizeAcpModeId(state.permissionMode);
     sendRuntimeMessage({
       type: "sidepanel:setConfig",
       payload: {
         sessionId: sess.sessionId,
-        permissionMode: state.permissionMode,
-        autoApprovePermissions: state.permissionMode === "full",
+        modeId: normMode,
+        permissionMode: normMode,
       },
     }).catch(() => {});
   }
@@ -4273,6 +4414,47 @@ cancelElementPickerBtn?.addEventListener("click", async () => {
   renderPickerUI(res?.picker || { active: false, tabId: null });
 });
 
+dueRunNowBtn?.addEventListener("click", () => {
+  if (activeDueTaskId) {
+    runDueScheduledTask(activeDueTaskId).catch(() => {});
+  }
+});
+
+dueSnoozeBtn?.addEventListener("click", async () => {
+  if (!activeDueTaskId) return;
+  const targetId = activeDueTaskId;
+  const res = await sendRuntimeMessage({
+    type: "sidepanel:snoozeSchedule",
+    id: targetId,
+    minutes: 15,
+  }).catch(() => null);
+  if (res?.dueTasks) {
+    state.dueTasks = res.dueTasks;
+    if (res.tasks) state.schedules = res.tasks;
+  } else {
+    state.dueTasks = (state.dueTasks || []).filter((t) => t && t.id !== targetId);
+  }
+  renderDueReminderBanner();
+  if (!settingsPopover?.classList.contains("hidden")) renderSettingsSchedulesList();
+});
+
+dueDismissBtn?.addEventListener("click", async () => {
+  if (!activeDueTaskId) return;
+  const targetId = activeDueTaskId;
+  const res = await sendRuntimeMessage({
+    type: "sidepanel:dismissSchedule",
+    id: targetId,
+  }).catch(() => null);
+  if (res?.dueTasks) {
+    state.dueTasks = res.dueTasks;
+    if (res.tasks) state.schedules = res.tasks;
+  } else {
+    state.dueTasks = (state.dueTasks || []).filter((t) => t && t.id !== targetId);
+  }
+  renderDueReminderBanner();
+  if (!settingsPopover?.classList.contains("hidden")) renderSettingsSchedulesList();
+});
+
 // Threads Drawer Events
 historyBtn.addEventListener("click", () => {
   if (!historyDrawer.classList.contains("hidden")) {
@@ -4811,10 +4993,13 @@ function syncFromInitSnapshot(init) {
   state.sessions = init.sessions || [];
   state.shortcuts = init.shortcuts || { builtin: [], custom: [] };
   state.schedules = init.schedules || [];
+  state.dueTasks = Array.isArray(init.dueTasks)
+    ? init.dueTasks
+    : state.schedules.filter((t) => t && t.due === true);
   state.sitePermissions = init.sitePermissions || {};
   if (init.settings) {
     state.settings = { ...state.settings, ...init.settings };
-    state.permissionMode = state.settings.defaultApprovalMode || "auto";
+    state.permissionMode = normalizeAcpModeId(state.settings.defaultApprovalMode);
   }
   state.activityLog = init.activityLog || [];
   state.bridgeStatus = init.bridgeStatus || state.bridgeStatus;
@@ -4895,6 +5080,7 @@ function syncFromInitSnapshot(init) {
   updateWorkspaceBadgeUI();
   updateApprovalUI();
   renderPickerUI(init.picker);
+  if (typeof renderDueReminderBanner === "function") renderDueReminderBanner();
   updateActiveTabBar(init.tabs || [], init.bridgeStatus?.lastFocusedWindowId || null);
   syncAnnotationsUI(Number(init.annotationCount || 0));
   if (typeof init.initialSelection === "string" && init.initialSelection.trim()) {
@@ -5000,12 +5186,34 @@ function handleLivePortMessage(msg) {
     if (!settingsPopover.classList.contains("hidden")) renderSettingsPopover();
   } else if (msg.type === "sidepanel:settingsUpdated") {
     state.settings = { ...state.settings, ...(msg.settings || {}) };
+    if (msg.settings?.defaultApprovalMode) {
+      state.permissionMode = normalizeAcpModeId(msg.settings.defaultApprovalMode);
+      updateApprovalUI();
+    }
     applyTheme(state.settings.theme);
     updateWorkspaceBadgeUI();
     if (settingsInlinePopupToggle) {
       const enabled = state.settings.inlineSelectionPopup !== false;
       settingsInlinePopupToggle.checked = enabled;
       settingsInlinePopupToggle.setAttribute("aria-checked", enabled ? "true" : "false");
+    }
+  } else if (msg.type === "sidepanel:dueTasksChanged") {
+    if (Array.isArray(msg.tasks)) state.schedules = msg.tasks;
+    state.dueTasks = Array.isArray(msg.dueTasks)
+      ? msg.dueTasks
+      : (state.schedules || []).filter((t) => t && t.due === true);
+    if (typeof renderDueReminderBanner === "function") renderDueReminderBanner();
+    if (!settingsPopover?.classList.contains("hidden") && typeof renderSettingsSchedulesList === "function") {
+      renderSettingsSchedulesList();
+    }
+  } else if (msg.type === "sidepanel:schedulesUpdated") {
+    if (Array.isArray(msg.tasks)) {
+      state.schedules = msg.tasks;
+      state.dueTasks = state.schedules.filter((t) => t && t.due === true);
+    }
+    if (typeof renderDueReminderBanner === "function") renderDueReminderBanner();
+    if (!settingsPopover?.classList.contains("hidden") && typeof renderSettingsSchedulesList === "function") {
+      renderSettingsSchedulesList();
     }
   } else if (msg.type === "sidepanel:pickerState") {
     if (BOUND_TAB_ID && msg.tabId && Number(msg.tabId) !== BOUND_TAB_ID) return;

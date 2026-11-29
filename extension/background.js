@@ -2,6 +2,8 @@
 const NATIVE_HOST_NAME = "com.antigravity.browser_bridge";
 const KEEPALIVE_ALARM = "ag-native-bridge-watchdog";
 const SCHEDULE_ALARM_PREFIX = "ag-sched:";
+const SCHEDULE_SNOOZE_PREFIX = "ag-sched-snooze:";
+const SCHEDULE_NOTIFICATION_PREFIX = "ag-sched-due:";
 const MAX_STORED_CHROME_SESSIONS = 200;
 const CHROME_SESSION_INDEX_KEY = "agChromeSessionIndex";
 const CHROME_SESSION_KEY_PREFIX = "agChromeSession:";
@@ -185,12 +187,23 @@ const expressionCache = new Map();
 // Codex in Chrome parity: per-host Site Access Governance ("allow" | "ask" | "block")
 const sitePermissions = new Map();
 
-// Codex in Chrome parity: persisted workspace, system instructions, & theme settings
+const VALID_APPROVAL_MODE_INPUTS = new Set(["auto", "default", "ask", "accept-edits", "accept_edits", "plan", "full"]);
+
+function normalizeAcpModeId(rawMode) {
+  const raw = String(rawMode || "").trim().toLowerCase();
+  if (raw === "ask" || raw === "default") return "default";
+  if (raw === "accept-edits" || raw === "accept_edits" || raw === "acceptedits") return "accept-edits";
+  if (raw === "plan") return "plan";
+  if (raw === "auto" || raw === "full") return "auto";
+  return "auto";
+}
+
+// Codex in Chrome parity: persisted workspace, user preferences, & theme settings
 let extensionSettings = {
   cwd: "",
   customInstructions: "",
   theme: "light", // "light" | "dark" | "system"
-  defaultApprovalMode: "auto", // "auto" | "ask" | "full"
+  defaultApprovalMode: "auto", // "auto" | "default" | "accept-edits" | "plan"
   inlineSelectionPopup: true,
   themeDefaultVersion: 2,
 };
@@ -621,8 +634,8 @@ async function saveExtensionSettings(patch = {}) {
   if (typeof patch.cwd === "string") next.cwd = patch.cwd.trim();
   if (typeof patch.customInstructions === "string") next.customInstructions = patch.customInstructions.slice(0, 8000);
   if (["system", "dark", "light"].includes(patch.theme)) next.theme = patch.theme;
-  if (["auto", "ask", "full"].includes(patch.defaultApprovalMode)) {
-    next.defaultApprovalMode = patch.defaultApprovalMode;
+  if (typeof patch.defaultApprovalMode === "string" && VALID_APPROVAL_MODE_INPUTS.has(patch.defaultApprovalMode.trim().toLowerCase())) {
+    next.defaultApprovalMode = normalizeAcpModeId(patch.defaultApprovalMode);
   }
   if (typeof patch.inlineSelectionPopup === "boolean") {
     next.inlineSelectionPopup = patch.inlineSelectionPopup;
@@ -704,6 +717,8 @@ function sanitizeForContextEnvelope(rawText) {
     .replace(/<browser_sidepanel_context>/gi, "<\\browser_sidepanel_context>")
     .replace(/<\/session_brief>/gi, "<\\/session_brief>")
     .replace(/<session_brief\b/gi, "<\\session_brief")
+    .replace(/<\/user_preferences>/gi, "<\\/user_preferences>")
+    .replace(/<user_preferences\b/gi, "<\\user_preferences")
     .replace(/<\/attached_file>/gi, "<\\/attached_file>")
     .replace(/<attached_file\b/gi, "<\\attached_file");
 }
@@ -1021,6 +1036,7 @@ async function ensureLocalStateLoaded() {
           ...extensionSettings,
           ...stored,
           ...(needsThemeMigration ? { theme: "light", themeDefaultVersion: 2 } : {}),
+          defaultApprovalMode: normalizeAcpModeId(stored.defaultApprovalMode),
           inlineSelectionPopup: stored.inlineSelectionPopup !== false,
         };
         if (needsThemeMigration) {
@@ -3286,59 +3302,39 @@ async function checkTabSiteAccessOrPrompt(tabId, confirmedHostsSet) {
   return null;
 }
 
-const SIDE_PANEL_LIQUID_UI_PROMPT = `Interactive Liquid UI (Side Panel) & On-Page Visual Coaching:
-The Side Panel natively renders ONE fenced \`\`\`liquid-ui JSON block as an interactive borderless card. When an interactive visual helps the user explore, compare, or step through an answer, emit ONE \`\`\`liquid-ui block alongside concise Markdown prose (2–4 sentences that also read clearly in Desktop Antigravity.app without duplicating the widget).
-
-Choose by task structure:
-- Spatial concept, mechanical exploded diagram, layered anatomy, geometry, or annotated visual scene -> \`visual\` (studio SVG illustration with continuous \`scrub\` explode slider + per-element \`explode:[dx,dy,deg]\`, \`groups\` subsystem filter pills + dynamic callout leader, clickable hotspots, layer toggles, and progressive stages)
-- Formula, calculator, financial breakdown, physics/math explorable, recipe scaler, or "how does X affect Y" tradeoff -> \`simulator\` (tactile capsule sliders or circular \`control:"stepper"\` inputs, live display math formula, optional Roth-IRA-style \`breakdown\` hero total + proportional split bar, optional live-scaling \`items\` quantity list, optional \`solveFor\` variable-lock toggles, optional live parametric \`scene\` SVG with bouncing \`particles\`, presets, and interactive scrubbable \`plot\`)
-- Tailoring a plan, trip, recommendation, or multi-option preference form -> \`selector\` (clean radio groups & multi-select filter chips with 1-click Apply back to chat)
-- Multi-step walkthrough, tutorial, or procedural troubleshooting -> \`guided_steps\` (1 active step at a time with optional code, collapsible Hint, Check my progress verify button, optional live-page \`spotlight\`, and Back/Next navigation)
-- Architecture, lifecycle, causal flow, or decision tree -> \`diagram\` (interactive clickable node/edge graph with optional live-page \`spotlight\`)
-- Comparing 2+ options or approaches -> \`compare\`
-- Numeric trends, series, or distributions -> \`chart\`
-- Practice questions or active recall -> \`quiz\` or \`flashcards\`
-- Actionable tracking/packing list / KPI snapshot / multi-view bundle -> \`checklist\` (supports \`group\` categories & \`progressLabel\`/\`progressUnit\`), \`metrics\`, or \`tabs\`
-
-On-Page Visual Coaching (\`browser_annotate\` & \`spotlight\`):
-- Whenever the user asks "where is X?", "show me", "point to", or prefers doing actions themselves instead of having you click for them, call \`browser_annotate\` directly on the live webpage (\`spotlight\`, \`arrow\`, \`box\`, \`circle\`, \`underline\`, \`freehand\`, \`callout\`, \`tour\`, or batch \`items[]\`) to visually guide them without taking over.
-- On \`guided_steps\` steps, \`diagram\` nodes, or \`visual\` elements that refer to an element on the current webpage, include an optional \`spotlight\` object (e.g. \`{"action":"spotlight","selector":"...","text":"...","label":"...","detail":"...","dim":true}\`) to enable a 1-click "Show on page" button!
-
-Skip \`\`\`liquid-ui for brief 1–2 sentence factual lookups, simple confirmations, or browser-action status updates. Output strictly valid JSON (zero HTML/JS, no comments, no trailing commas):
-- visual: {"type":"visual","title":"...","subtitle":"...","viewBox":[420,260],"scrub":{"initial":0.3},"groups":[{"id":"all","label":"All","all":true,"title":"...","detail":"..."},{"id":"part","label":"Part","title":"...","detail":"...","callout":{"x":200,"y":160,"labelY":22,"label":"Part"}}],"layers":[{"id":"base","label":"Base","visible":true}],"stages":[{"label":"Stage 1","caption":"...","showLayers":["base"],"highlightIds":["el1"]}],"elements":[{"id":"el1","kind":"rect|circle|ellipse|line|arrow|polyline|polygon|path|curve|text|zone|pin","group":"part","explode":[-18,12,0],"layer":"base","label":"...","sublabel":"...","detail":"...","color":"ink|emerald|terracotta|teal|blue|amber|violet|muted","spotlight":{"selector":"...","label":"..."},"x":40,"y":40,"w":120,"h":60}]}
-- guided_steps: {"type":"guided_steps","title":"...","subtitle":"...","steps":[{"title":"...","body":"...","code":"...","codeLang":"...","hint":"...","verifyPrompt":"...","spotlight":{"action":"spotlight","selector":"...","label":"..."}}]}
-- simulator: {"type":"simulator","title":"...","formulaDisplay":"a^2 + b^2 = c^2","inputs":[{"id":"a","label":"a","min":1,"max":20,"step":0.5,"value":6,"unit":"","control":"slider|stepper","ticks":true}],"solveFor":{"default":"P","formulas":{"P":"..."}},"breakdown":{"heroLabel":"Projected balance","format":"currency","decimals":0,"segments":[{"label":"Contributions","formula":"...","color":"blue"},{"label":"Growth","formula":"...","color":"emerald"}]},"itemsTitle":"Shopping quantities","items":[{"label":"Lamb","formula":"0.4*guests","unit":" kg","decimals":1}],"scene":{"viewBox":[320,180],"captionTemplate":"c = {{sqrt(a^2+b^2)|2}}","elements":[{"kind":"polygon|rect|circle|ellipse|line|arrow|curve|text|particles",...}]},"outputs":[{"label":"...","formula":"...","decimals":2}],"presets":[{"label":"...","values":{...}}],"plot":{"kind":"line","xVar":"x","xMin":0,"xMax":10,"formula":"..."}} (ops: + - * / ^ % sqrt abs min max round floor ceil pow log ln log2 exp sin cos tan clamp pi e)
-- selector: {"type":"selector","title":"Make this plan yours","groups":[{"id":"season","label":"When are you going?","mode":"single|multi","options":[{"id":"summer","label":"Summer","selected":true}]}],"actionLabel":"Update plan"}
-- diagram: {"type":"diagram","title":"...","direction":"tb|lr","nodes":[{"id":"a","label":"...","sublabel":"...","detail":"...","group":0,"spotlight":{"selector":"...","label":"..."}}],"edges":[{"from":"a","to":"b","label":"..."}]}
-- chart: {"type":"chart","variant":"bar|line|area|donut","title":"...","labels":[...],"series":[{"name":"...","values":[...]}],"unit":""}
-- quiz: {"type":"quiz","title":"...","questions":[{"prompt":"...","options":[...],"correctIndex":0,"explanation":"...","hint":"..."}]}
-- flashcards: {"type":"flashcards","title":"...","cards":[{"front":"...","back":"...","hint":"..."}]}
-- compare: {"type":"compare","title":"...","items":[{"name":"...","summary":"..."}],"rows":[{"feature":"...","values":[...]}]}
-- checklist: {"type":"checklist","title":"...","progressLabel":"Your suitcase","progressUnit":"packed","items":[{"group":"Clothing","label":"...","detail":"...","checked":false}]}
-- metrics: {"type":"metrics","title":"...","items":[{"label":"...","value":"...","delta":"...","trend":"up|down|neutral"}]}
-- tabs: {"type":"tabs","title":"...","tabs":[{"label":"...","summary":"...","widget":{...}}]}
-Minimal example:
-\`\`\`liquid-ui
-{"type":"guided_steps","title":"Quick Setup","steps":[
-  {"title":"Check status","body":"Verify the current state before making changes.","hint":"Look for an active indicator.","verifyPrompt":"I completed step 1 — check my progress.","spotlight":{"action":"spotlight","text":"Status","label":"Status indicator"}},
-  {"title":"Apply update","body":"Run the action and confirm the result."}
-]}
-\`\`\``;
-
 /**
- * Assemble the ACP `systemPromptAppend` string for Side Panel or inline turns.
- * Inline floating selection popups render compact plain markdown and omit Liquid UI schema guidance.
+ * Build the minimal standard user-context header prepended inside `<browser_sidepanel_context>`
+ * for Side Panel or Inline Selection Ask turns (zero undocumented ACP `_meta` systemPrompt injection).
+ * Liquid UI v10 guidance & computer-use routing are loaded natively by `agy acp` via official plugin rules/skills.
  */
-function buildSidePanelSystemPromptAppend({ customInstructions = null, isInlineAsk = false } = {}) {
-  const userInstructions = String(customInstructions ?? extensionSettings.customInstructions ?? "").trim();
-  const parts = [];
-  if (!isInlineAsk) {
-    parts.push(SIDE_PANEL_LIQUID_UI_PROMPT);
+function buildUserContextHeader({
+  isInlineAsk = false,
+  interactionMode = "agent",
+  browserName = "Chrome",
+  customInstructions = null,
+  sessionBrief = "",
+} = {}) {
+  const surfaceLine = isInlineAsk
+    ? "[Surface: Inline Selection Ask]"
+    : "[Surface: Chrome Side Panel]";
+  const modeLine =
+    interactionMode === "agent"
+      ? `[Interaction Mode: Agent / Browser Control — Live ${browserName} tab control via computer-use MCP (ext-tab-<id>).]`
+      : "[Interaction Mode: Chat / Read-Only — Answer directly using the live page/tab context below without mutating browser tabs unless asked to switch to Agent Mode.]";
+  const blocks = [surfaceLine, modeLine];
+  const cleanBrief = !isInlineAsk ? String(sessionBrief || "").trim() : "";
+  if (cleanBrief) {
+    blocks.push(
+      `<session_brief>\nPinned instructions/facts for this thread — honor across all turns:\n${sanitizeForContextEnvelope(cleanBrief)}\n</session_brief>`,
+    );
   }
-  if (userInstructions) {
-    parts.push(userInstructions);
+  const userPrefs = String(customInstructions ?? extensionSettings.customInstructions ?? "").trim();
+  if (userPrefs) {
+    blocks.push(
+      `<user_preferences>\n${sanitizeForContextEnvelope(userPrefs)}\n</user_preferences>`,
+    );
   }
-  return parts.join("\n\n") || null;
+  return blocks.join("\n\n");
 }
 
 async function runSidePanelPrompt({
@@ -3347,8 +3343,8 @@ async function runSidePanelPrompt({
   tabId = null,
   userText = "",
   interactionMode = "agent",
-  permissionMode = "auto",
-  autoApprovePermissions = false,
+  modeId = null,
+  permissionMode = null,
   modelId = null,
   thoughtLevel = null,
   includeActiveTab = true,
@@ -3598,21 +3594,15 @@ async function runSidePanelPrompt({
     }
   }
 
-  const liquidUiReminder = !isInlineAsk
-    ? `\n[Liquid UI: Use one valid \`\`\`liquid-ui JSON block (visual, guided_steps, simulator, diagram, chart, quiz, flashcards, compare, checklist, metrics, or tabs) alongside brief Markdown prose whenever interactive visuals beat plain text. Use browser_annotate or spotlight fields for "where is X?" / "show me" visual coaching.]`
-    : "";
-  const modeBanner =
-    (effectiveInteractionMode === "agent"
-      ? `[Interaction Mode: Agent / Browser Control — Call call_mcp_tool(ServerName: "computer-use", ToolName: "browser_tab_state" | "browser_tab_action" | "browser_annotate" | "browser_open_tab" | "browser_manage", Arguments: { tab_id: "ext-tab-...", ... }) directly to inspect, annotate, and act on the live ${ident.browserName} browser without reading JSON schema files first.]`
-      : `[Interaction Mode: Chat / Read-Only — Answer directly using the live page/tab context below without mutating browser tabs unless asked to switch to Agent Mode.]`) +
-    liquidUiReminder;
+  const contextHeader = buildUserContextHeader({
+    isInlineAsk: Boolean(isInlineAsk),
+    interactionMode: effectiveInteractionMode,
+    browserName: ident.browserName || "Chrome",
+    customInstructions,
+    sessionBrief: effectiveSessionBrief,
+  });
 
-  const pinnedBriefBlock =
-    !isInlineAsk && effectiveSessionBrief
-      ? `<session_brief>\nPinned instructions/facts for this thread — honor across all turns:\n${sanitizeForContextEnvelope(effectiveSessionBrief)}\n</session_brief>\n\n`
-      : "";
-
-  const contextEnvelope = `<browser_sidepanel_context>\n${pinnedBriefBlock}${modeBanner}${
+  const contextEnvelope = `<browser_sidepanel_context>\n${contextHeader}${
     contextSections.length > 0 ? `\n\n${contextSections.join("\n\n")}` : ""
   }\n</browser_sidepanel_context>\n\n`;
 
@@ -3638,10 +3628,7 @@ async function runSidePanelPrompt({
       : cleanText.replace(/\s+/g, " ").slice(0, 64) || originTitle || "Browser Chat";
 
   const effectiveCwd = String(cwd ?? extensionSettings.cwd ?? "").trim() || null;
-  const effectiveInstructions = buildSidePanelSystemPromptAppend({
-    customInstructions,
-    isInlineAsk: Boolean(isInlineAsk),
-  });
+  const effectiveModeId = normalizeAcpModeId(modeId ?? permissionMode ?? extensionSettings.defaultApprovalMode);
 
   assertNoConcurrentSessionTurn();
 
@@ -3650,7 +3637,7 @@ async function runSidePanelPrompt({
     const rec = chromeSessions.get(sessionId);
     rec.updatedAt = now;
     rec.interactionMode = effectiveInteractionMode;
-    rec.permissionMode = permissionMode;
+    rec.permissionMode = effectiveModeId;
     if (modelId) rec.modelId = modelId;
     if (effectiveCwd) rec.cwd = effectiveCwd;
     if (!isInlineAsk && typeof sessionBrief === "string") {
@@ -3712,7 +3699,7 @@ async function runSidePanelPrompt({
     attachments,
     initialTitle,
     interactionMode: effectiveInteractionMode,
-    permissionMode,
+    permissionMode: effectiveModeId,
     modelId: modelId || "",
     cwd: effectiveCwd || "",
     originUrl,
@@ -3747,48 +3734,17 @@ async function runSidePanelPrompt({
     });
   }
 
-  const normPerm = String(permissionMode || extensionSettings.defaultApprovalMode || "auto").toLowerCase();
-  const effectiveModeId = normPerm === "ask" || normPerm === "default" ? "default" : "auto";
-  const effectiveAutoApprove = isInlineAsk
-    ? false
-    : normPerm === "full"
-      ? true
-      : normPerm === "ask" || normPerm === "default"
-        ? false
-        : Boolean(autoApprovePermissions);
-
   let turnError = null;
   let finalResult = null;
   try {
-    if (!isInlineAsk && sessionId && chromeSessions.get(sessionId)?.needsSidePanelPromptReload) {
-      try {
-        await callNativeAgentRpc(
-          "agent.loadSession",
-          {
-            sessionId,
-            cwd: effectiveCwd,
-            systemPromptAppend: effectiveInstructions,
-          },
-          18_000,
-        );
-        const promotedRec = chromeSessions.get(sessionId);
-        if (promotedRec) {
-          delete promotedRec.needsSidePanelPromptReload;
-          markChromeSessionDirty(sessionId);
-        }
-      } catch {}
-    }
     const res = await callNativeAgentRpc("agent.prompt", {
       requestId,
       sessionId,
       promptBlocks,
       modeId: effectiveModeId,
-      permissionMode: normPerm,
       modelId: modelId || null,
       thoughtLevel: thoughtLevel || null,
-      autoApprovePermissions: effectiveAutoApprove,
       cwd: effectiveCwd,
-      systemPromptAppend: effectiveInstructions,
     });
     const finalSessionId = res?.sessionId || sessionId;
     if (!isInlineAsk && finalSessionId && activeContextHash) {
@@ -4568,7 +4524,27 @@ function clearPageAnnotationsInTab(targetId) {
     const HOST_ID = "__ag-annotation-host";
     const CMD_EVENT = "__ag_annotation_cmd__";
     const CMD_ATTR = "data-ag-ann-cmd";
+    const ANN_RECTS_ATTR = "data-ag-ann-rects";
     const idStr = targetId != null && String(targetId).trim() ? String(targetId).trim() : null;
+    const sweepAllHosts = () => {
+      try {
+        const nodes = document.querySelectorAll?.('#__ag-annotation-host, [data-ag-ann-host="1"]') || [];
+        for (const el of nodes) {
+          try { el.remove?.(); } catch {}
+        }
+      } catch {}
+      try {
+        let guard = 0;
+        let existing = document.getElementById(HOST_ID);
+        while (existing && guard++ < 16) {
+          try { existing.remove?.(); } catch {}
+          const next = document.getElementById(HOST_ID);
+          if (next === existing) break;
+          existing = next;
+        }
+      } catch {}
+      try { document.documentElement?.removeAttribute?.(ANN_RECTS_ATTR); } catch {}
+    };
     const broadcastCmd = (cmd) => {
       try {
         document.documentElement?.setAttribute?.(CMD_ATTR, JSON.stringify({ ...cmd, source: "isolated" }));
@@ -4582,7 +4558,7 @@ function clearPageAnnotationsInTab(targetId) {
       const res = ctrl.clear(idStr);
       if (!idStr) {
         broadcastCmd({ op: "clear_all" });
-        document.getElementById(HOST_ID)?.remove();
+        sweepAllHosts();
       }
       return res;
     }
@@ -4603,11 +4579,17 @@ function clearPageAnnotationsInTab(targetId) {
       return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
     }
     broadcastCmd({ op: "clear_all" });
-    document.getElementById(HOST_ID)?.remove();
+    sweepAllHosts();
     return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
   } catch (err) {
     try {
-      if (!targetId) document.getElementById("__ag-annotation-host")?.remove();
+      if (!targetId) {
+        for (const el of document.querySelectorAll?.('#__ag-annotation-host, [data-ag-ann-host="1"]') || []) {
+          try { el.remove?.(); } catch {}
+        }
+        document.getElementById("__ag-annotation-host")?.remove?.();
+        document.documentElement?.removeAttribute?.("data-ag-ann-rects");
+      }
     } catch {}
     return { ok: false, count: 0, ids: [], activeTour: null, warnings: [err?.message || String(err)] };
   }
@@ -4616,6 +4598,172 @@ function clearPageAnnotationsInTab(targetId) {
 function runPageAnnotationEngineInTab(rawSpec) {
   const SVG_NS = "http://www.w3.org/2000/svg";
   const HOST_ID = "__ag-annotation-host";
+  const SP_HOST_ID = "__ag-selection-popup-host";
+  const CMD_EVENT = "__ag_annotation_cmd__";
+  const CMD_ATTR = "data-ag-ann-cmd";
+  const SPATIAL_SYNC_EVENT = "__ag_spatial_sync__";
+  const SP_RECT_ATTR = "data-ag-sp-rect";
+  const ANN_RECTS_ATTR = "data-ag-ann-rects";
+
+  const removeAllAnnotationHosts = (keepHost = null) => {
+    try {
+      const nodes = document.querySelectorAll?.('#__ag-annotation-host, [data-ag-ann-host="1"]') || [];
+      for (const el of nodes) {
+        if (el && el !== keepHost) {
+          try { el.remove?.(); } catch {}
+        }
+      }
+    } catch {}
+    try {
+      let guard = 0;
+      let existing = document.getElementById(HOST_ID);
+      while (existing && existing !== keepHost && guard++ < 16) {
+        try { existing.remove?.(); } catch {}
+        const next = document.getElementById(HOST_ID);
+        if (next === existing) break;
+        existing = next;
+      }
+    } catch {}
+  };
+
+  const getSelectionPopupRect = () => {
+    try {
+      const spHost = document.getElementById(SP_HOST_ID);
+      if (!spHost || !spHost.isConnected) return null;
+      if (spHost.style?.display === "none") return null;
+      const raw = document.documentElement?.getAttribute?.(SP_RECT_ATTR);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (
+          parsed &&
+          parsed.visible &&
+          Number.isFinite(parsed.left) &&
+          Number.isFinite(parsed.top) &&
+          Number.isFinite(parsed.width) &&
+          Number.isFinite(parsed.height) &&
+          parsed.width > 8 &&
+          parsed.height > 8
+        ) {
+          return {
+            left: parsed.left,
+            top: parsed.top,
+            right: parsed.left + parsed.width,
+            bottom: parsed.top + parsed.height,
+            width: parsed.width,
+            height: parsed.height,
+          };
+        }
+        if (parsed && parsed.visible === false) return null;
+      }
+      const spCard = spHost.shadowRoot?.querySelector?.(".ag-sp-card");
+      if (spCard && spCard.getAttribute?.("data-mode") !== "hidden" && typeof spCard.getBoundingClientRect === "function") {
+        const r = spCard.getBoundingClientRect();
+        if (r && r.width > 8 && r.height > 8) {
+          return { left: r.left, top: r.top, right: r.left + r.width, bottom: r.top + r.height, width: r.width, height: r.height };
+        }
+      }
+    } catch {}
+    return null;
+  };
+
+  const publishAnnotationRects = (rects) => {
+    try {
+      if (!Array.isArray(rects) || rects.length === 0) {
+        document.documentElement?.removeAttribute?.(ANN_RECTS_ATTR);
+      } else {
+        const compact = rects.map((b) => ({
+          left: Math.round(b.left),
+          top: Math.round(b.top),
+          right: Math.round(b.right),
+          bottom: Math.round(b.bottom),
+          width: Math.round(b.right - b.left),
+          height: Math.round(b.bottom - b.top),
+        }));
+        document.documentElement?.setAttribute?.(ANN_RECTS_ATTR, JSON.stringify(compact));
+      }
+    } catch {}
+  };
+
+  const detectStickyTopInset = (vp) => {
+    let topInset = 12;
+    try {
+      const nodes = document.querySelectorAll?.('header, nav, [role="banner"], [class*="navbar"], [class*="topbar"], [class*="header"]') || [];
+      let scanned = 0;
+      for (const el of nodes) {
+        if (++scanned > 48) break;
+        if (!el || el.nodeType !== 1 || el.id === HOST_ID || el.id === SP_HOST_ID || el.id === "__ag_cua_cursor_host__") continue;
+        try { if (el.closest?.('[data-ag-cua-ignore="true"]')) continue; } catch {}
+        const st = typeof window.getComputedStyle === "function" ? window.getComputedStyle(el) : null;
+        if (!st) continue;
+        if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
+        if (st.position !== "fixed" && st.position !== "sticky") continue;
+        const r = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+        if (!r || !Number.isFinite(r.width) || !Number.isFinite(r.height)) continue;
+        if (r.top <= 16 && r.bottom > 12 && r.bottom <= 116 && r.width >= vp.width * 0.45 && r.height >= 24) {
+          topInset = Math.max(topInset, Math.min(120, Math.round(r.bottom + 8)));
+        }
+      }
+    } catch {}
+    return topInset;
+  };
+
+  const normalizeDismissOn = (raw) => {
+    const s = String(raw ?? "").trim().toLowerCase();
+    if (s === "action" || s === "click_outside" || s === "manual" || s === "auto") return s;
+    if (s === "click-outside" || s === "outside") return "click_outside";
+    return "auto";
+  };
+
+  const TEXT_ENTRY_INPUT_TYPES = new Set([
+    "", "text", "search", "email", "url", "tel", "password", "number", "date", "time", "datetime-local", "month", "week",
+  ]);
+  const INTERACTIVE_ACTION_ROLES = new Set([
+    "button", "link", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "checkbox", "radio", "switch", "option",
+  ]);
+
+  const getInteractiveControlInfo = (el) => {
+    if (!el || el.nodeType !== 1) return null;
+    let cur = el;
+    let hops = 0;
+    while (cur && cur.nodeType === 1 && hops < 4) {
+      const tag = String(cur.tagName || "").toUpperCase();
+      if (tag === "BODY" || tag === "HTML" || cur.id === HOST_ID || cur.id === SP_HOST_ID) break;
+      const role = String(cur.getAttribute?.("role") || "").trim().split(/\s+/)[0]?.toLowerCase() || "";
+      const ce = cur.getAttribute?.("contenteditable");
+      const isCe = cur.isContentEditable === true || ce === "" || String(ce || "").toLowerCase() === "true" || String(ce || "").toLowerCase() === "plaintext-only";
+      if (isCe || tag === "TEXTAREA" || role === "textbox" || role === "searchbox") {
+        return { el: cur, kind: "text" };
+      }
+      if (tag === "INPUT") {
+        const inpType = String(cur.getAttribute?.("type") || cur.type || "text").trim().toLowerCase();
+        if (inpType === "hidden") return null;
+        if (TEXT_ENTRY_INPUT_TYPES.has(inpType)) return { el: cur, kind: "text" };
+        return { el: cur, kind: "click" };
+      }
+      if (tag === "SELECT" || role === "combobox" || role === "listbox") {
+        return { el: cur, kind: "select" };
+      }
+      if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY" || tag === "LABEL" || INTERACTIVE_ACTION_ROLES.has(role) || cur.hasAttribute?.("onclick")) {
+        return { el: cur, kind: "click" };
+      }
+      cur = cur.parentElement;
+      hops++;
+    }
+    return null;
+  };
+
+  const entryHasCard = (entry) => Boolean(entry && (entry.label || entry.detail || entry.badge));
+
+  const rectsNearIdentical = (r1, r2, tol = 16) => {
+    if (!r1 || !r2) return false;
+    return (
+      Math.abs(r1.left - r2.left) <= tol &&
+      Math.abs(r1.top - r2.top) <= tol &&
+      Math.abs(r1.right - r2.right) <= tol &&
+      Math.abs(r1.bottom - r2.bottom) <= tol
+    );
+  };
+
   const PALETTES = {
     light: {
       emerald: {
@@ -5340,16 +5488,258 @@ function runPageAnnotationEngineInTab(rawSpec) {
     return { x: rect.cx, y: rect.cy };
   };
 
+  const resolveEntryLifecycle = (entry, { isTourStep = false, tourAdvance = true } = {}) => {
+    const pref = normalizeDismissOn(entry?.dismissOn ?? entry?.dismiss_on);
+    const anchorSpec = entry?.action === "arrow" ? (entry.to || entry.target || entry) : (entry.target || entry);
+    const anchorEl = typeof anchorSpec === "string"
+      ? (findElementBySelector(anchorSpec) || findElementByText(anchorSpec))
+      : (anchorSpec && typeof anchorSpec === "object" ? resolveElementRef(anchorSpec) : null);
+    const ctrlInfo = anchorEl ? getInteractiveControlInfo(anchorEl) : null;
+    if (isTourStep) {
+      if (pref === "manual" || !tourAdvance) {
+        return { mode: "manual", controlKind: ctrlInfo?.kind || null, actionEl: ctrlInfo?.el || anchorEl };
+      }
+      if (pref === "click_outside") {
+        return { mode: "click_outside", controlKind: null, actionEl: null };
+      }
+      return { mode: "action", controlKind: ctrlInfo?.kind || "click", actionEl: ctrlInfo?.el || anchorEl };
+    }
+    if (pref === "manual") return { mode: "manual", controlKind: null, actionEl: null };
+    if (pref === "click_outside") return { mode: "click_outside", controlKind: null, actionEl: null };
+    if (pref === "action") {
+      return { mode: "action", controlKind: ctrlInfo?.kind || "click", actionEl: ctrlInfo?.el || anchorEl };
+    }
+    if (ctrlInfo) {
+      return { mode: "action", controlKind: ctrlInfo.kind, actionEl: ctrlInfo.el };
+    }
+    return { mode: "click_outside", controlKind: null, actionEl: null };
+  };
+
+  const resolveFreehandPoints = (entry, vp) => {
+    const rawPts = Array.isArray(entry?.points) ? entry.points : [];
+    const nums = rawPts
+      .map((p) => (Array.isArray(p) ? { x: Number(p[0]), y: Number(p[1]) } : { x: Number(p?.x), y: Number(p?.y) }))
+      .filter((p) => isFiniteNum(p.x) && isFiniteNum(p.y));
+    if (nums.length < 2) return [];
+    const allNorm =
+      entry.normalized === true ||
+      (entry.normalized !== false && nums.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1));
+    return nums.map((p) => ({ x: allNorm ? p.x * vp.width : p.x, y: allNorm ? p.y * vp.height : p.y }));
+  };
+
+  const targetsMatch = (aSpec, bSpec, tol = 16) => {
+    if (!aSpec || !bSpec) return false;
+    const elA = typeof aSpec === "string"
+      ? (findElementBySelector(aSpec) || findElementByText(aSpec))
+      : (typeof aSpec === "object" ? resolveElementRef(aSpec) : null);
+    const elB = typeof bSpec === "string"
+      ? (findElementBySelector(bSpec) || findElementByText(bSpec))
+      : (typeof bSpec === "object" ? resolveElementRef(bSpec) : null);
+    if (elA && elB && elA === elB) return true;
+    const selA = typeof aSpec === "string" ? aSpec.trim() : String(aSpec?.selector || "").trim();
+    const selB = typeof bSpec === "string" ? bSpec.trim() : String(bSpec?.selector || "").trim();
+    if (selA && selB && selA === selB) return true;
+    const ra = resolveRectForTarget(aSpec);
+    const rb = resolveRectForTarget(bSpec);
+    if (!ra || !rb) return false;
+    if (ra.isPoint && rb.isPoint) {
+      return Math.hypot(ra.cx - rb.cx, ra.cy - rb.cy) <= tol;
+    }
+    if (ra.isPoint || rb.isPoint) return false;
+    return rectsNearIdentical(ra, rb, tol);
+  };
+
+  const findDuplicateItemIndex = (ctrl, incoming, vp) => {
+    if (!ctrl || !incoming || !Array.isArray(ctrl.items)) return -1;
+    const incHasCard = entryHasCard(incoming);
+    for (let i = 0; i < ctrl.items.length; i++) {
+      const ex = ctrl.items[i];
+      if (!ex) continue;
+      if (incoming.action === "arrow") {
+        if (ex.action !== "arrow") continue;
+        const toSame = targetsMatch(ex.to || ex.target || ex, incoming.to || incoming.target || incoming);
+        const fromSame = (!ex.from && !incoming.from) || (ex.from && incoming.from && targetsMatch(ex.from, incoming.from));
+        if (toSame && fromSame) return i;
+        continue;
+      }
+      if (incoming.action === "freehand") {
+        if (ex.action !== "freehand") continue;
+        const pA = resolveFreehandPoints(ex, vp);
+        const pB = resolveFreehandPoints(incoming, vp);
+        if (pA.length >= 2 && pA.length === pB.length && pA.every((p, idx) => Math.hypot(p.x - pB[idx].x, p.y - pB[idx].y) <= 16)) {
+          return i;
+        }
+        continue;
+      }
+      if (ex.action === "arrow" || ex.action === "freehand") continue;
+      if (!targetsMatch(ex.target || ex, incoming.target || incoming)) continue;
+      if (ex.action === incoming.action || (entryHasCard(ex) && incHasCard)) {
+        return i;
+      }
+    }
+    return -1;
+  };
+
+  const buildDragTetherGeometry = (entryId, cardBox, anchorRect) => {
+    if (!cardBox || !anchorRect) return null;
+    const acx = (anchorRect.left + anchorRect.right) / 2;
+    const acy = (anchorRect.top + anchorRect.bottom) / 2;
+    const ccx = cardBox.cx ?? (cardBox.left + cardBox.right) / 2;
+    const ccy = cardBox.cy ?? (cardBox.top + cardBox.bottom) / 2;
+
+    const insetX = Math.min(14, Math.max(4, (cardBox.right - cardBox.left) * 0.2));
+    const insetY = Math.min(12, Math.max(4, (cardBox.bottom - cardBox.top) * 0.22));
+    const dx = acx - ccx;
+    const dy = acy - ccy;
+    let cardPt;
+    const cardHalfW = Math.max(1, (cardBox.right - cardBox.left) / 2);
+    const cardHalfH = Math.max(1, (cardBox.bottom - cardBox.top) / 2);
+    if (Math.abs(dx) / cardHalfW >= Math.abs(dy) / cardHalfH) {
+      cardPt = {
+        x: dx >= 0 ? cardBox.right + 1 : cardBox.left - 1,
+        y: clamp(acy, cardBox.top + insetY, cardBox.bottom - insetY),
+      };
+    } else {
+      cardPt = {
+        x: clamp(acx, cardBox.left + insetX, cardBox.right - insetX),
+        y: dy >= 0 ? cardBox.bottom + 1 : cardBox.top - 1,
+      };
+    }
+
+    const nearAx = clamp(cardPt.x, anchorRect.left, anchorRect.right);
+    const nearAy = clamp(cardPt.y, anchorRect.top, anchorRect.bottom);
+    const vx = cardPt.x - nearAx;
+    const vy = cardPt.y - nearAy;
+    const vLen = Math.hypot(vx, vy);
+    if (vLen < 14) return null;
+
+    const anchorPt = {
+      x: nearAx + (vx / vLen) * 5.5,
+      y: nearAy + (vy / vLen) * 5.5,
+    };
+    const sx = cardPt.x;
+    const sy = cardPt.y;
+    const ex = anchorPt.x;
+    const ey = anchorPt.y;
+    const ldx = ex - sx;
+    const ldy = ey - sy;
+    const L = Math.hypot(ldx, ldy);
+    if (L < 12) return null;
+
+    let nx = -ldy / L;
+    let ny = ldx / L;
+    if (ny > 0.15) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const rng = createRng(`${entryId}:tether:0`);
+    const bowFactor = 0.85 + rng(0, 0.35);
+    const bow = clamp(L * 0.16, 10, 42) * bowFactor;
+    const c1x = sx + ldx * 0.33 + nx * (bow * 0.94);
+    const c1y = sy + ldy * 0.33 + ny * (bow * 0.94);
+    const c2x = sx + ldx * 0.68 + nx * (bow * 0.72);
+    const c2y = sy + ldy * 0.68 + ny * (bow * 0.72);
+    const primaryD = `M ${round1(sx)} ${round1(sy)} C ${round1(c1x)} ${round1(c1y)}, ${round1(c2x)} ${round1(c2y)}, ${round1(ex)} ${round1(ey)}`;
+    const echoOff = 0.95;
+    const echoD = `M ${round1(sx + nx * echoOff * 0.4)} ${round1(sy + ny * echoOff * 0.4)} C ${round1(c1x + nx * echoOff)} ${round1(c1y + ny * echoOff)}, ${round1(c2x + nx * echoOff * 0.8)} ${round1(c2y + ny * echoOff * 0.8)}, ${round1(ex)} ${round1(ey)}`;
+    const haloD = buildHandCircle(ex, ey, 5.2, 5.2, createRng(`${entryId}:tether:ring`), { sweep: Math.PI * 2.08, jitter: 0.025, spiralScale: 0.18 });
+    return { primaryD, echoD, haloD, cardPt, anchorPt, c1: { x: c1x, y: c1y }, c2: { x: c2x, y: c2y } };
+  };
+
+  const upsertDragTetherDom = (tetherContainer, entryId, cardBox, anchorRect, pal) => {
+    if (!tetherContainer) return;
+    const existing = tetherContainer.querySelector?.(`[data-ann-tether-id="${entryId}"]`) ||
+      Array.from(tetherContainer.children || []).find((n) => n.getAttribute?.("data-ann-tether-id") === String(entryId));
+    const geom = buildDragTetherGeometry(entryId, cardBox, anchorRect);
+    if (!geom) {
+      if (existing) existing.remove?.();
+      return;
+    }
+    if (existing) {
+      const p1 = existing.children?.[0];
+      const p2 = existing.children?.[1];
+      const halo = existing.children?.[2];
+      const aDot = existing.children?.[3];
+      const cDot = existing.children?.[4];
+      if (p1) p1.setAttribute("d", geom.primaryD);
+      if (p2) p2.setAttribute("d", geom.echoD);
+      if (halo) halo.setAttribute("d", geom.haloD);
+      if (aDot) {
+        aDot.setAttribute("cx", String(round1(geom.anchorPt.x)));
+        aDot.setAttribute("cy", String(round1(geom.anchorPt.y)));
+      }
+      if (cDot) {
+        cDot.setAttribute("cx", String(round1(geom.cardPt.x)));
+        cDot.setAttribute("cy", String(round1(geom.cardPt.y)));
+      }
+      return;
+    }
+    const g = makeSvg("g", {
+      class: "ag-ann-tether",
+      "data-ann-id": String(entryId),
+      "data-ann-tether-id": String(entryId),
+    });
+    g.appendChild(
+      makeSvg("path", {
+        d: geom.primaryD,
+        fill: "none",
+        stroke: pal.ink,
+        "stroke-width": 1.45,
+        "stroke-opacity": 0.72,
+        "stroke-linecap": "round",
+      })
+    );
+    g.appendChild(
+      makeSvg("path", {
+        d: geom.echoD,
+        fill: "none",
+        stroke: pal.inkSoft,
+        "stroke-width": 0.85,
+        "stroke-opacity": 0.28,
+        "stroke-linecap": "round",
+      })
+    );
+    g.appendChild(
+      makeSvg("path", {
+        d: geom.haloD,
+        fill: "none",
+        stroke: pal.ink,
+        "stroke-width": 1.15,
+        "stroke-opacity": 0.52,
+        "stroke-linecap": "round",
+      })
+    );
+    g.appendChild(
+      makeSvg("circle", {
+        cx: round1(geom.anchorPt.x),
+        cy: round1(geom.anchorPt.y),
+        r: 2.3,
+        fill: pal.ink,
+        "fill-opacity": 0.92,
+      })
+    );
+    g.appendChild(
+      makeSvg("circle", {
+        cx: round1(geom.cardPt.x),
+        cy: round1(geom.cardPt.y),
+        r: 1.75,
+        fill: pal.ink,
+        "fill-opacity": 0.62,
+      })
+    );
+    tetherContainer.appendChild(g);
+  };
+
   const collectPageLandmarks = (vp) => {
     const out = [];
     try {
       const nodes = document.querySelectorAll?.(
-        'h1, h2, h3, h4, [role="heading"], button, [role="button"], p, label, strong, b, code, li, a, hr, canvas, img, table, svg, div, span'
+        'h1, h2, h3, h4, [role="heading"], button, [role="button"], input:not([type="hidden"]), select, textarea, [role="link"], [role="tab"], [role="menuitem"], [role="combobox"], [role="textbox"], p, label, strong, b, code, li, a, hr, canvas, img, table, svg, div, span'
       ) || [];
       let scanned = 0;
       for (const el of nodes) {
-        if (out.length >= 96 || ++scanned > 640) break;
-        if (!el || el.nodeType !== 1 || el.id === HOST_ID || el.id === "__ag_cua_cursor_host__") continue;
+        if (out.length >= 112 || ++scanned > 680) break;
+        if (!el || el.nodeType !== 1 || el.id === HOST_ID || el.id === SP_HOST_ID || el.id === "__ag_cua_cursor_host__") continue;
         try {
           if (el.closest?.('[data-ag-cua-ignore="true"]')) continue;
         } catch {}
@@ -5403,8 +5793,19 @@ function runPageAnnotationEngineInTab(rawSpec) {
         }
 
         const isHeading = /^H[1-4]$/.test(tag) || role === "heading";
-        const isControl = tag === "BUTTON" || role === "button";
-        const isSemanticText = /^(P|LABEL|STRONG|B|CODE|LI|A)$/.test(tag);
+        const isControl =
+          tag === "BUTTON" ||
+          tag === "A" ||
+          tag === "INPUT" ||
+          tag === "SELECT" ||
+          tag === "TEXTAREA" ||
+          role === "button" ||
+          role === "link" ||
+          role === "tab" ||
+          role === "menuitem" ||
+          role === "combobox" ||
+          role === "textbox";
+        const isSemanticText = /^(P|LABEL|STRONG|B|CODE|LI)$/.test(tag);
 
         if (!isHeading && !isControl && !isSemanticText) {
           const hasDirectText =
@@ -5474,7 +5875,7 @@ function runPageAnnotationEngineInTab(rawSpec) {
         } catch {}
 
         const isCompactLeafTitle = !isHeading && !isControl && !isSemanticText && r.height <= 28;
-        const weight = isHeading ? 2.4 : isControl ? 1.6 : isSemanticText ? 1.6 : isCompactLeafTitle ? 1.8 : 1.5;
+        const weight = isControl ? 3.4 : isHeading ? 2.4 : isSemanticText ? 2.0 : isCompactLeafTitle ? 1.8 : 1.5;
         const isTopBarPill = !isHeading && !isControl && r.top < 100 && r.height <= 40 && r.width <= 320;
         const cand = {
           left: r.left,
@@ -5486,6 +5887,8 @@ function runPageAnnotationEngineInTab(rawSpec) {
           bandTop,
           bandBottom,
           weight,
+          isControl,
+          isTextBlock: isSemanticText || isHeading,
           isRule: false,
           isPanel: false,
           isGraphic: false,
@@ -5841,31 +6244,106 @@ function runPageAnnotationEngineInTab(rawSpec) {
     fallbackW = 228,
     fallbackH = 58,
     gap = 14,
+    opts = {},
   ) => {
     const { cw, ch } = measureCardSize(cardEl, fallbackW, fallbackH);
-    const margin = 14;
-    const bottomEdgeReserve = 20;
+    const margin = 12;
+    const topMargin = Math.max(12, Number(opts.stickyTop) || 12);
+    const whisperVisible = Boolean(opts.whisperVisible);
+    const selectionPopupRect = opts.selectionPopupRect || null;
+    const bottomEdgeReserve = whisperVisible ? 56 : 16;
     const cx = (targetRect.left + targetRect.right) / 2;
     const cy = (targetRect.top + targetRect.bottom) / 2;
     const maxLeft = Math.max(margin, vp.width - cw - margin);
-    const maxTop = Math.max(margin, vp.height - ch - bottomEdgeReserve);
+    const maxTop = Math.max(topMargin, vp.height - ch - bottomEdgeReserve);
     const whisperBox = {
-      left: vp.width / 2 - 140,
+      left: vp.width / 2 - 144,
       top: vp.height - 56,
-      right: vp.width / 2 + 140,
+      right: vp.width / 2 + 144,
       bottom: vp.height,
     };
 
     const cands = [
       { side: "bottom", left: clamp(cx - cw / 2, margin, maxLeft), top: targetRect.bottom + gap, bias: 0 },
       { side: "top", left: clamp(cx - cw / 2, margin, maxLeft), top: targetRect.top - ch - gap, bias: 3 },
-      { side: "right", left: targetRect.right + gap, top: clamp(cy - ch / 2, margin, maxTop), bias: 5 },
-      { side: "left", left: targetRect.left - cw - gap, top: clamp(cy - ch / 2, margin, maxTop), bias: 7 },
+      { side: "right", left: targetRect.right + gap, top: clamp(cy - ch / 2, topMargin, maxTop), bias: 5 },
+      { side: "left", left: targetRect.left - cw - gap, top: clamp(cy - ch / 2, topMargin, maxTop), bias: 7 },
       { side: "bottom", left: clamp(targetRect.left, margin, maxLeft), top: targetRect.bottom + gap, bias: 9 },
       { side: "bottom", left: clamp(targetRect.right - cw, margin, maxLeft), top: targetRect.bottom + gap, bias: 11 },
       { side: "top", left: clamp(targetRect.left, margin, maxLeft), top: targetRect.top - ch - gap, bias: 12 },
       { side: "top", left: clamp(targetRect.right - cw, margin, maxLeft), top: targetRect.top - ch - gap, bias: 13 },
     ];
+
+    const siblingTextStrips = [];
+    for (const lm of landmarks) {
+      if (!lm.isTextBlock || lm.isRule || lm.isPanel || lm.isGraphic) continue;
+      const lmArea = Math.max(1, lm.width * lm.height);
+      const minArea = Math.max(1, Math.min(lmArea, Math.max(1, targetRect.width * targetRect.height)));
+      if (rectsOverlapArea(lm, targetRect) <= minArea * 0.45) continue;
+      if (lm.bottom > targetRect.bottom + 5) {
+        siblingTextStrips.push({
+          left: lm.left,
+          top: targetRect.bottom + 1,
+          right: lm.right,
+          bottom: lm.bottom + 6,
+          width: lm.width,
+          height: lm.bottom + 6 - (targetRect.bottom + 1),
+        });
+        const clearBelowLine = lm.bottom + 10;
+        if (clearBelowLine + ch <= vp.height - bottomEdgeReserve) {
+          cands.push({ side: "bottom", left: clamp(cx - cw / 2, margin, maxLeft), top: clearBelowLine, bias: 2 });
+          cands.push({ side: "bottom", left: clamp(targetRect.left, margin, maxLeft), top: clearBelowLine, bias: 6 });
+          cands.push({ side: "bottom", left: clamp(targetRect.right - cw, margin, maxLeft), top: clearBelowLine, bias: 8 });
+        }
+      }
+      if (lm.top < targetRect.top - 5) {
+        siblingTextStrips.push({
+          left: lm.left,
+          top: lm.top - 6,
+          right: lm.right,
+          bottom: targetRect.top - 1,
+          width: lm.width,
+          height: targetRect.top - 1 - (lm.top - 6),
+        });
+        const clearAboveLine = lm.top - ch - 10;
+        if (clearAboveLine >= topMargin) {
+          cands.push({ side: "top", left: clamp(cx - cw / 2, margin, maxLeft), top: clearAboveLine, bias: 5 });
+          cands.push({ side: "top", left: clamp(targetRect.left, margin, maxLeft), top: clearAboveLine, bias: 9 });
+        }
+      }
+    }
+
+    let rowRight = targetRect.right;
+    let rowTop = targetRect.top;
+    let rowBottom = targetRect.bottom;
+    let hasAdjacentControls = false;
+    for (const lm of landmarks) {
+      if (!lm.isControl) continue;
+      const lmArea = Math.max(1, lm.width * lm.height);
+      if (rectsOverlapArea(lm, targetRect) > lmArea * 0.45) continue;
+      const sameBand = Math.min(lm.bottom, targetRect.bottom + 14) - Math.max(lm.top, targetRect.top - 14) > 8;
+      if (sameBand && lm.left >= targetRect.left - 24 && lm.left <= rowRight + 420) {
+        hasAdjacentControls = true;
+        rowRight = Math.max(rowRight, lm.right);
+        rowTop = Math.min(rowTop, lm.top);
+        rowBottom = Math.max(rowBottom, lm.bottom);
+      }
+    }
+    if (hasAdjacentControls) {
+      const clearRight = rowRight + 16;
+      if (clearRight + cw <= vp.width - margin) {
+        cands.push({ side: "right", left: clearRight, top: clamp(cy - ch / 2, topMargin, maxTop), bias: 14 });
+      }
+      const clearBelowRow = rowBottom + 14;
+      if (clearBelowRow + ch <= vp.height - bottomEdgeReserve) {
+        cands.push({ side: "bottom", left: clamp(targetRect.left, margin, maxLeft), top: clearBelowRow, bias: 4 });
+        cands.push({ side: "bottom", left: clamp(cx - cw / 2, margin, maxLeft), top: clearBelowRow, bias: 3 });
+      }
+      const clearAboveRow = rowTop - ch - 14;
+      if (clearAboveRow >= topMargin) {
+        cands.push({ side: "top", left: clamp(targetRect.left, margin, maxLeft), top: clearAboveRow, bias: 6 });
+      }
+    }
 
     const bottomProbe = {
       left: clamp(targetRect.left, margin, maxLeft),
@@ -5892,6 +6370,32 @@ function runPageAnnotationEngineInTab(rawSpec) {
       cands.push({ side: "bottom", left: clamp(targetRect.right - cw, margin, maxLeft), top: clearTop, bias: 14 + distBias });
     }
 
+    const dynamicObstacles = selectionPopupRect ? [...placedCards, selectionPopupRect] : placedCards;
+    for (const ob of dynamicObstacles) {
+      cands.push({ side: "bottom", left: clamp(cx - cw / 2, margin, maxLeft), top: ob.bottom + 10, bias: 18 });
+      cands.push({ side: "top", left: clamp(cx - cw / 2, margin, maxLeft), top: ob.top - ch - 10, bias: 20 });
+      cands.push({ side: "right", left: ob.right + 10, top: clamp(cy - ch / 2, topMargin, maxTop), bias: 22 });
+      cands.push({ side: "left", left: ob.left - cw - 10, top: clamp(cy - ch / 2, topMargin, maxTop), bias: 24 });
+      cands.push({ side: "bottom", left: clamp(ob.left, margin, maxLeft), top: ob.bottom + 10, bias: 26 });
+      cands.push({ side: "top", left: clamp(ob.left, margin, maxLeft), top: ob.top - ch - 10, bias: 28 });
+      cands.push({ side: "right", left: ob.right + 10, top: clamp(ob.top, topMargin, maxTop), bias: 30 });
+      cands.push({ side: "left", left: ob.left - cw - 10, top: clamp(ob.top, topMargin, maxTop), bias: 32 });
+    }
+
+    if (dynamicObstacles.length > 0 || avoidRects.length > 1) {
+      for (const extra of [34, 72]) {
+        const g = gap + extra;
+        cands.push({ side: "bottom", left: clamp(cx - cw / 2, margin, maxLeft), top: targetRect.bottom + g, bias: 24 + extra * 0.2 });
+        cands.push({ side: "top", left: clamp(cx - cw / 2, margin, maxLeft), top: targetRect.top - ch - g, bias: 26 + extra * 0.2 });
+        cands.push({ side: "right", left: targetRect.right + g, top: clamp(cy - ch / 2, topMargin, maxTop), bias: 28 + extra * 0.2 });
+        cands.push({ side: "left", left: targetRect.left - cw - g, top: clamp(cy - ch / 2, topMargin, maxTop), bias: 30 + extra * 0.2 });
+        cands.push({ side: "right", left: targetRect.right + gap, top: targetRect.bottom + gap, bias: 32 + extra * 0.15 });
+        cands.push({ side: "left", left: targetRect.left - cw - gap, top: targetRect.bottom + gap, bias: 34 + extra * 0.15 });
+        cands.push({ side: "right", left: targetRect.right + gap, top: targetRect.top - ch - gap, bias: 36 + extra * 0.15 });
+        cands.push({ side: "left", left: targetRect.left - cw - gap, top: targetRect.top - ch - gap, bias: 38 + extra * 0.15 });
+      }
+    }
+
     const targetArea = Math.max(1, targetRect.width * targetRect.height);
     const targetProtect = padBox(targetRect, 6);
 
@@ -5901,11 +6405,11 @@ function runPageAnnotationEngineInTab(rawSpec) {
       const rawOutPenalty =
         (c.left < margin ? (margin - c.left) * 24 : 0) +
         (c.left + cw > vp.width - margin ? (c.left + cw - (vp.width - margin)) * 24 : 0) +
-        (c.top < margin ? (margin - c.top) * 24 : 0) +
+        (c.top < topMargin ? (topMargin - c.top) * 24 : 0) +
         (c.top + ch > vp.height - bottomEdgeReserve ? (c.top + ch - (vp.height - bottomEdgeReserve)) * 28 : 0);
 
       const finalLeft = clamp(c.left, margin, maxLeft);
-      const finalTop = clamp(c.top, margin, maxTop);
+      const finalTop = clamp(c.top, topMargin, maxTop);
       const box = {
         left: finalLeft,
         top: finalTop,
@@ -5915,14 +6419,22 @@ function runPageAnnotationEngineInTab(rawSpec) {
         cy: finalTop + ch / 2,
       };
 
-      let penalty = c.bias + rawOutPenalty;
+      const distFromTarget = Math.hypot(box.cx - cx, box.cy - cy);
+      let penalty = c.bias + rawOutPenalty + distFromTarget * 0.55 + Math.max(0, distFromTarget - 150) * 1.25;
       if (preferSide === c.side) penalty -= 18;
 
       const targetOv = rectsOverlapArea(box, targetProtect);
       if (targetOv > 0) penalty += 1000000 + targetOv * 10;
 
-      const whisperOv = rectsOverlapArea(box, whisperBox);
-      if (whisperOv > 0) penalty += 500000 + whisperOv * 10;
+      if (whisperVisible) {
+        const whisperOv = rectsOverlapArea(box, whisperBox);
+        if (whisperOv > 0) penalty += 500000 + whisperOv * 10;
+      }
+
+      if (selectionPopupRect) {
+        const spOv = rectsOverlapArea(box, padBox(selectionPopupRect, 10));
+        if (spOv > 0) penalty += 900000 + spOv * 12;
+      }
 
       for (const ar of avoidRects) {
         const arArea = Math.max(1, ar.width * ar.height);
@@ -5933,7 +6445,12 @@ function runPageAnnotationEngineInTab(rawSpec) {
 
       for (const p of placedCards) {
         const pOv = rectsOverlapArea(box, padBox(p, 8));
-        if (pOv > 0) penalty += 50000 + pOv * 8;
+        if (pOv > 0) penalty += 600000 + pOv * 16;
+      }
+
+      for (const strip of siblingTextStrips) {
+        const sOv = rectsOverlapArea(box, strip);
+        if (sOv > 0) penalty += 2400 + sOv * 3.5;
       }
 
       for (const lm of landmarks) {
@@ -5941,10 +6458,15 @@ function runPageAnnotationEngineInTab(rawSpec) {
         const lmArea = Math.max(1, lm.width * lm.height);
         const minArea = Math.max(1, Math.min(lmArea, targetArea));
         if (rectsOverlapArea(lm, targetRect) > minArea * 0.45) continue;
-        const ov = rectsOverlapArea(box, padBox(lm, 3));
+        const pad = lm.isControl ? 6 : lm.isTextBlock ? 5 : 3;
+        const ov = rectsOverlapArea(box, padBox(lm, pad));
         if (ov > 0) {
           if (lm.isTopBarPill) {
             penalty += 40;
+          } else if (lm.isControl) {
+            penalty += 1800 + ov * 2.8 * (lm.weight || 3.2);
+          } else if (lm.isTextBlock) {
+            penalty += 320 + ov * 1.45 * (lm.weight || 1.8);
           } else {
             penalty += ov * 1.1 * (lm.weight || 1);
           }
@@ -5959,11 +6481,11 @@ function runPageAnnotationEngineInTab(rawSpec) {
 
     const finalBox = bestBox || {
       left: margin,
-      top: margin,
+      top: topMargin,
       right: margin + cw,
-      bottom: margin + ch,
+      bottom: topMargin + ch,
       cx: margin + cw / 2,
-      cy: margin + ch / 2,
+      cy: topMargin + ch / 2,
     };
     cardEl.style.left = `${round1(finalBox.left)}px`;
     cardEl.style.top = `${round1(finalBox.top)}px`;
@@ -5981,16 +6503,20 @@ function runPageAnnotationEngineInTab(rawSpec) {
     vp,
     landmarks = [],
     avoidRects = [],
+    opts = {},
   ) => {
     const { cw, ch } = measureCardSize(cardEl, 132, 28);
     const margin = 12;
-    const bottomReserve = 72;
+    const topMargin = Math.max(12, Number(opts.stickyTop) || 12);
+    const whisperVisible = Boolean(opts.whisperVisible);
+    const selectionPopupRect = opts.selectionPopupRect || null;
+    const bottomReserve = whisperVisible ? 64 : 18;
     const maxLeft = Math.max(margin, vp.width - cw - margin);
-    const maxTop = Math.max(margin, vp.height - ch - bottomReserve);
+    const maxTop = Math.max(topMargin, vp.height - ch - bottomReserve);
     const whisperBox = {
-      left: vp.width / 2 - 140,
+      left: vp.width / 2 - 144,
       top: vp.height - 56,
-      right: vp.width / 2 + 140,
+      right: vp.width / 2 + 144,
       bottom: vp.height,
     };
 
@@ -6045,7 +6571,7 @@ function runPageAnnotationEngineInTab(rawSpec) {
     let bestPenalty = Infinity;
     for (const c of cands) {
       const finalLeft = clamp(c.left, margin, maxLeft);
-      const finalTop = clamp(c.top, margin, maxTop);
+      const finalTop = clamp(c.top, topMargin, maxTop);
       const box = {
         left: finalLeft,
         top: finalTop,
@@ -6057,7 +6583,7 @@ function runPageAnnotationEngineInTab(rawSpec) {
       let penalty = c.bias;
       if (c.left < margin) penalty += (margin - c.left) * 26;
       if (c.left + cw > vp.width - margin) penalty += (c.left + cw - (vp.width - margin)) * 26;
-      if (c.top < margin) penalty += (margin - c.top) * 26;
+      if (c.top < topMargin) penalty += (topMargin - c.top) * 26;
       if (c.top + ch > vp.height - bottomReserve) penalty += (c.top + ch - (vp.height - bottomReserve)) * 30;
       let curveHits = 0;
       for (const pt of curvePts) {
@@ -6067,11 +6593,17 @@ function runPageAnnotationEngineInTab(rawSpec) {
         }
       }
       if (curveHits > 0) penalty += 20000;
-      const wOv = rectsOverlapArea(box, whisperBox);
-      if (wOv > 0) penalty += 50000 + wOv * 10;
+      if (whisperVisible) {
+        const wOv = rectsOverlapArea(box, whisperBox);
+        if (wOv > 0) penalty += 50000 + wOv * 10;
+      }
+      if (selectionPopupRect) {
+        const spOv = rectsOverlapArea(box, padBox(selectionPopupRect, 10));
+        if (spOv > 0) penalty += 400000 + spOv * 12;
+      }
       for (const p of placedCards) {
         const pOv = rectsOverlapArea(box, padBox(p, 8));
-        if (pOv > 0) penalty += 25000 + pOv * 6;
+        if (pOv > 0) penalty += 250000 + pOv * 12;
       }
       for (const ar of avoidRects) {
         const arOv = rectsOverlapArea(box, padBox(ar, 8));
@@ -6095,11 +6627,11 @@ function runPageAnnotationEngineInTab(rawSpec) {
 
     const finalBox = bestBox || {
       left: margin,
-      top: margin,
+      top: topMargin,
       right: margin + cw,
-      bottom: margin + ch,
+      bottom: topMargin + ch,
       cx: margin + cw / 2,
-      cy: margin + ch / 2,
+      cy: topMargin + ch / 2,
     };
     cardEl.style.left = `${round1(finalBox.left)}px`;
     cardEl.style.top = `${round1(finalBox.top)}px`;
@@ -6110,34 +6642,36 @@ function runPageAnnotationEngineInTab(rawSpec) {
   const ensureController = () => {
     const existingHost = document.getElementById(HOST_ID);
     const existingCtrl = window.__agAnnotationCtrl;
-    if (existingCtrl && existingCtrl.host && existingCtrl.host === existingHost && existingHost.isConnected) {
+    if (existingCtrl && existingCtrl.host && existingCtrl.host === existingHost && existingHost.isConnected && !existingCtrl.destroyed) {
+      removeAllAnnotationHosts(existingCtrl.host);
       return existingCtrl;
     }
+    const worldToken = "agw-" + Math.random().toString(36).slice(2, 10) + "-" + Date.now();
     if (existingCtrl && typeof existingCtrl.destroy === "function") {
       try {
         existingCtrl.destroy({ notify: false });
       } catch {}
     }
-    // World-safe deduplication: cleanly tear down & remove any pre-existing host created by another JS world (MAIN vs ISOLATED)
-    if (existingHost) {
+    // World-safe deduplication: cleanly tear down & remove any pre-existing/duplicate hosts created by another JS world (MAIN vs ISOLATED)
+    if (existingHost || document.querySelector?.('#__ag-annotation-host, [data-ag-ann-host="1"]')) {
       try {
         document.documentElement?.setAttribute?.(
-          "data-ag-ann-cmd",
-          JSON.stringify({ op: "teardown", source: "isolated" }),
+          CMD_ATTR,
+          JSON.stringify({ op: "teardown", source: "isolated", fromToken: worldToken }),
         );
         if (typeof Event === "function" && typeof document.dispatchEvent === "function") {
-          document.dispatchEvent(new Event("__ag_annotation_cmd__"));
+          document.dispatchEvent(new Event(CMD_EVENT));
         }
       } catch {}
-      try {
-        existingHost.remove();
-      } catch {}
+      removeAllAnnotationHosts();
     }
 
     const host = document.createElement("div");
     host.id = HOST_ID;
+    host.setAttribute("data-ag-ann-host", "1");
     host.setAttribute("data-ag-cua-ignore", "true");
     host.setAttribute("aria-hidden", "true");
+    host.setAttribute("data-ag-world-token", worldToken);
     host.style.cssText =
       "position:static;width:0;height:0;overflow:visible;pointer-events:none !important;user-select:none !important;margin:0;padding:0;border:0;background:transparent;";
     const shadow = host.attachShadow({ mode: "open" });
@@ -6161,28 +6695,32 @@ function runPageAnnotationEngineInTab(rawSpec) {
         height: 0;
         overflow: visible;
         pointer-events: none !important;
-        --ann-card-bg: rgba(252, 250, 245, 0.95);
+        --ann-card-bg: rgba(252, 250, 245, 0.96);
         --ann-card-fg: #1B1917;
         --ann-card-muted: #5E5951;
         --ann-card-shadow: 0 1px 2px rgba(28, 25, 21, 0.08), 0 8px 24px -4px rgba(28, 25, 21, 0.14), 0 2px 6px -1px rgba(28, 25, 21, 0.06);
+        --ann-card-shadow-drag: 0 4px 10px rgba(28, 25, 21, 0.12), 0 18px 42px -6px rgba(28, 25, 21, 0.24), 0 4px 12px -2px rgba(28, 25, 21, 0.09);
         --ann-card-blur: blur(14px) saturate(120%);
         --ann-whisper-bg: rgba(252, 250, 245, 0.94);
         --ann-whisper-fg: #1B1917;
         --ann-whisper-muted: #6E6960;
         --ann-whisper-sep: rgba(28, 25, 21, 0.12);
         --ann-whisper-hover: rgba(28, 25, 21, 0.07);
+        --ann-ok-ink: #0F7656;
       }
       .ag-ann-root[data-theme="dark"] {
         --ann-card-bg: rgba(31, 34, 42, 0.94);
         --ann-card-fg: #F2EFE9;
         --ann-card-muted: #A5A199;
         --ann-card-shadow: 0 4px 14px rgba(0, 0, 0, 0.48), 0 16px 36px -6px rgba(0, 0, 0, 0.68);
+        --ann-card-shadow-drag: 0 8px 22px rgba(0, 0, 0, 0.58), 0 26px 56px -8px rgba(0, 0, 0, 0.80);
         --ann-card-blur: blur(14px) saturate(135%);
         --ann-whisper-bg: rgba(31, 34, 42, 0.94);
         --ann-whisper-fg: #F2EFE9;
         --ann-whisper-muted: #9A968E;
         --ann-whisper-sep: rgba(255, 255, 255, 0.14);
         --ann-whisper-hover: rgba(255, 255, 255, 0.09);
+        --ann-ok-ink: #4CD4A3;
       }
       .ag-ann-hl-svg {
         position: fixed;
@@ -6254,26 +6792,64 @@ function runPageAnnotationEngineInTab(rawSpec) {
       .ag-ann-root.ag-ann-settled .ag-ann-hl-wipe {
         clip-path: none !important;
       }
-      .ag-ann-root.ag-ann-settled .ag-ann-card {
-        opacity: 1 !important;
-        transform: none !important;
+      .ag-ann-root.ag-ann-settled .ag-ann-card:not(.is-dragging):not(.ag-ann-dismissing):not(.ag-ann-completing) {
+        opacity: 1;
+        transform: none;
       }
       .ag-ann-card {
         position: fixed;
         left: 0;
         top: 0;
         width: max-content;
-        max-width: 264px;
-        padding: 10px 14px 10px 16px;
-        border-radius: 9px;
+        max-width: 272px;
+        padding: 10px 32px 10px 16px;
+        border-radius: 10px;
         border: 0;
         background: var(--ann-card-bg);
         -webkit-backdrop-filter: var(--ann-card-blur);
         backdrop-filter: var(--ann-card-blur);
         box-shadow: var(--ann-card-shadow);
         color: var(--ann-card-fg);
-        pointer-events: none !important;
+        pointer-events: auto !important;
+        cursor: grab;
+        touch-action: none;
         animation: agAnnCardIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        transition:
+          opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+          box-shadow 180ms ease;
+      }
+      .ag-ann-card * {
+        pointer-events: auto !important;
+      }
+      .ag-ann-card.is-dragging {
+        cursor: grabbing !important;
+        z-index: 2147483647;
+        box-shadow: var(--ann-card-shadow-drag);
+        transform: scale(1.018);
+        transition:
+          box-shadow 140ms ease,
+          transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .ag-ann-card.ag-ann-dismissing {
+        opacity: 0 !important;
+        transform: translate3d(0, -3px, 0) scale(0.975) !important;
+        pointer-events: none !important;
+        transition:
+          opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 160ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+      }
+      .ag-ann-card.ag-ann-completing {
+        opacity: 0 !important;
+        transform: translate3d(0, -5px, 0) scale(0.97) !important;
+        pointer-events: none !important;
+        transition:
+          opacity 250ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 250ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+      }
+      .ag-ann-svg-fading {
+        opacity: 0 !important;
+        transition: opacity 220ms ease-out !important;
       }
       .ag-ann-rule {
         position: absolute;
@@ -6283,6 +6859,49 @@ function runPageAnnotationEngineInTab(rawSpec) {
         width: 2.5px;
         border-radius: 2px;
         opacity: 0.85;
+        pointer-events: none !important;
+      }
+      .ag-ann-close {
+        appearance: none;
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        margin: 0;
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--ann-card-muted);
+        opacity: 0.44;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition:
+          opacity 120ms ease,
+          background 120ms ease,
+          color 120ms ease,
+          transform 100ms ease;
+      }
+      .ag-ann-card:hover .ag-ann-close {
+        opacity: 0.82;
+      }
+      .ag-ann-close:hover,
+      .ag-ann-close:focus-visible {
+        opacity: 1;
+        background: var(--ann-whisper-hover);
+        color: var(--ann-card-fg);
+        outline: none;
+      }
+      .ag-ann-close:active {
+        transform: scale(0.92);
+      }
+      .ag-ann-close.is-complete {
+        opacity: 1 !important;
+        color: var(--ann-ok-ink) !important;
+        background: transparent !important;
       }
       .ag-ann-card-row {
         display: flex;
@@ -6328,16 +6947,43 @@ function runPageAnnotationEngineInTab(rawSpec) {
         color: var(--ann-card-muted);
         word-break: break-word;
       }
+      .ag-ann-cue {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-top: 3px;
+        font-size: 10.5px;
+        font-weight: 400;
+        font-style: italic;
+        line-height: 1.25;
+        letter-spacing: 0.005em;
+        color: var(--ann-card-muted);
+        opacity: 0.78;
+      }
+      .ag-ann-cue-dot {
+        width: 4.5px;
+        height: 4.5px;
+        border-radius: 50%;
+        flex: 0 0 auto;
+        opacity: 0.85;
+      }
       .ag-ann-card.ag-ann-micro {
-        padding: 4px 10px 5px;
+        padding: 4px 26px 5px 10px;
         border-radius: 6px;
-        max-width: 210px;
+        max-width: 228px;
       }
       .ag-ann-card.ag-ann-micro .ag-ann-label {
         font-size: 12px;
         font-weight: 500;
         line-height: 1.28;
         letter-spacing: -0.008em;
+      }
+      .ag-ann-card.ag-ann-micro .ag-ann-close {
+        top: 50%;
+        right: 3px;
+        width: 20px;
+        height: 20px;
+        transform: translateY(-50%);
       }
       .ag-ann-micro-rule {
         position: absolute;
@@ -6347,6 +6993,7 @@ function runPageAnnotationEngineInTab(rawSpec) {
         height: 1.5px;
         border-radius: 1px;
         opacity: 0.72;
+        pointer-events: none !important;
       }
       .ag-ann-whisper {
         position: fixed;
@@ -6429,6 +7076,7 @@ function runPageAnnotationEngineInTab(rawSpec) {
         .ag-ann-hl-wipe,
         .ag-ann-card {
           animation: none !important;
+          transition: none !important;
         }
         .ag-ann-draw {
           stroke-dashoffset: 0 !important;
@@ -6459,7 +7107,17 @@ function runPageAnnotationEngineInTab(rawSpec) {
     shadow.appendChild(rootEl);
     (document.documentElement || document.body).appendChild(host);
 
+    let tetherLayer = null;
+    let isDraggingCard = false;
+    let lastDragEndTs = 0;
+    let activeDragCleanup = null;
+    const pendingExitTimers = new Map();
+    const pendingExitIds = new Set();
+    const dragOffsets = new Map();
+    const renderedMeta = new Map();
+
     const ctrl = {
+      worldToken,
       host,
       shadow,
       rootEl,
@@ -6469,14 +7127,19 @@ function runPageAnnotationEngineInTab(rawSpec) {
       whisperBar,
       items: [],
       tour: null,
+      dragOffsets,
       seq: 1,
+      destroyed: false,
       rafId: null,
       observer: null,
       ttlTimers: new Map(),
       listenersAttached: false,
       onKeyDown: null,
       onViewportChange: null,
-      onDocClick: null,
+      onDocPointerDown: null,
+      onDocActionEvent: null,
+      onSpatialSync: null,
+      onCrossWorldCmd: null,
     };
 
     const clearNode = (node) => {
@@ -6487,11 +7150,279 @@ function runPageAnnotationEngineInTab(rawSpec) {
       }
     };
 
+    const makeCloseCrossIcon = (size = 10) => {
+      const icon = makeSvg("svg", { width: String(size), height: String(size), viewBox: "0 0 10 10", fill: "none", "aria-hidden": "true" });
+      icon.appendChild(
+        makeSvg("path", {
+          d: "M 2 2 L 8 8 M 8 2 L 2 8",
+          stroke: "currentColor",
+          "stroke-width": "1.4",
+          "stroke-linecap": "round",
+        })
+      );
+      return icon;
+    };
+
+    const makeCheckIcon = (size = 11) => {
+      const icon = makeSvg("svg", { width: String(size), height: String(size), viewBox: "0 0 10 10", fill: "none", "aria-hidden": "true" });
+      icon.appendChild(
+        makeSvg("path", {
+          d: "M 1.9 5.3 L 4.1 7.5 L 8.2 2.7",
+          stroke: "currentColor",
+          "stroke-width": "1.6",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        })
+      );
+      return icon;
+    };
+
+    const isEventInsideHost = (ev) => {
+      if (!ev) return false;
+      try {
+        if (typeof ev.composedPath === "function") {
+          const path = ev.composedPath();
+          if (path.includes(host) || path.includes(shadow) || path.includes(rootEl)) return true;
+        }
+      } catch {}
+      const t = ev.target;
+      if (!t) return false;
+      if (t === host || (typeof host.contains === "function" && host.contains(t))) return true;
+      try {
+        if (typeof t.getRootNode === "function" && t.getRootNode() === shadow) return true;
+      } catch {}
+      return false;
+    };
+
+    const getCueText = (lifecycle, isTourStep, isFinalStep) => {
+      if (!lifecycle || lifecycle.mode !== "action") return "";
+      if (isTourStep) {
+        if (lifecycle.controlKind === "text") return isFinalStep ? "Type to finish" : "Type to continue";
+        if (lifecycle.controlKind === "select") return isFinalStep ? "Select to finish" : "Select to continue";
+        return isFinalStep ? "Click to finish" : "Click to continue";
+      }
+      if (lifecycle.controlKind === "text") return "Type to resolve";
+      if (lifecycle.controlKind === "select") return "Select to resolve";
+      return "Click to resolve";
+    };
+
+    const getActiveEntriesForRender = () => {
+      if (ctrl.tour && ctrl.tour.steps.length > 0) {
+        const idx = clamp(ctrl.tour.index, 0, ctrl.tour.steps.length - 1);
+        const s = ctrl.tour.steps[idx];
+        if (!s) return [];
+        const spotId = s.id || `${ctrl.tour.id}-step-${idx + 1}`;
+        const list = [
+          {
+            ...s,
+            id: spotId,
+            action: "spotlight",
+            dim: s.dim !== false,
+            badge: s.badge != null ? String(s.badge) : String(idx + 1),
+            dismissOn: normalizeDismissOn(s.dismiss_on ?? s.dismissOn ?? ctrl.tour.dismissOn),
+          },
+        ];
+        if (s.arrow) {
+          const arrowCfg = typeof s.arrow === "object" ? s.arrow : {};
+          list.push({
+            id: `${spotId}-arrow`,
+            action: "arrow",
+            from: arrowCfg.from || null,
+            to: s,
+            curvature: arrowCfg.curvature != null ? Number(arrowCfg.curvature) : 0.26,
+            hasExplicitCurvature: arrowCfg.curvature != null,
+            color: arrowCfg.color || s.color || "emerald",
+            label: arrowCfg.label || "",
+            detail: "",
+            badge: null,
+            dim: false,
+            dismissOn: "manual",
+          });
+        }
+        return list;
+      }
+      return [...ctrl.items];
+    };
+
+    const dismissEntryAnimated = (id, { completed = false, onDone = null } = {}) => {
+      const sid = String(id);
+      if (ctrl.destroyed || pendingExitIds.has(sid)) return;
+      pendingExitIds.add(sid);
+      const card = Array.from(cardsLayer.children || []).find((n) => n.getAttribute?.("data-ann-id") === sid);
+      if (card) {
+        if (completed) {
+          const closeBtn = card.querySelector?.(".ag-ann-close");
+          if (closeBtn) {
+            clearNode(closeBtn);
+            closeBtn.appendChild(makeCheckIcon(11));
+            closeBtn.classList?.add?.("is-complete");
+          }
+          card.classList?.add?.("ag-ann-completing");
+        } else {
+          card.classList?.add?.("ag-ann-dismissing");
+        }
+      }
+      const markSvgFading = (layer) => {
+        for (const ch of layer?.children || []) {
+          if (ch.getAttribute?.("data-ann-id") === sid) {
+            ch.classList?.add?.("ag-ann-svg-fading");
+          }
+          if (ch.classList?.contains?.("ag-ann-tethers")) {
+            for (const tg of ch.children || []) {
+              if (tg.getAttribute?.("data-ann-id") === sid) {
+                tg.classList?.add?.("ag-ann-svg-fading");
+              }
+            }
+          }
+        }
+      };
+      markSvgFading(svg);
+      markSvgFading(hlSvg);
+
+      const duration = completed ? 260 : 160;
+      const tid = setTimeout(() => {
+        pendingExitTimers.delete(sid);
+        pendingExitIds.delete(sid);
+        if (ctrl.destroyed) return;
+        if (typeof onDone === "function") {
+          onDone();
+        } else {
+          ctrl.clear(sid);
+        }
+      }, duration);
+      pendingExitTimers.set(sid, tid);
+    };
+
+    const wireCardInteractions = (card, entry, anchorRect, initialBox, pal) => {
+      const sid = String(entry.id);
+      const closeBtn = card.querySelector?.(".ag-ann-close");
+      if (closeBtn) {
+        const stopDown = (ev) => {
+          ev?.stopPropagation?.();
+        };
+        closeBtn.addEventListener?.("pointerdown", stopDown);
+        closeBtn.addEventListener?.("mousedown", stopDown);
+        closeBtn.addEventListener?.("click", (ev) => {
+          ev?.stopPropagation?.();
+          ev?.preventDefault?.();
+          dismissEntryAnimated(sid, { completed: false });
+        });
+      }
+
+      const startDrag = (ev) => {
+        if (ctrl.destroyed) return;
+        if (ev && typeof ev.button === "number" && ev.button !== 0) return;
+        const target = ev?.target;
+        if (target && (target === closeBtn || closeBtn?.contains?.(target) || target.closest?.(".ag-ann-close, button, a"))) return;
+        ev?.preventDefault?.();
+        ev?.stopPropagation?.();
+
+        const curRect = typeof card.getBoundingClientRect === "function" ? card.getBoundingClientRect() : null;
+        const curLeft = parseFloat(card.style.left) || (curRect ? curRect.left : initialBox.left);
+        const curTop = parseFloat(card.style.top) || (curRect ? curRect.top : initialBox.top);
+        const cw = (curRect && curRect.width >= 24 ? curRect.width : initialBox.right - initialBox.left) || 200;
+        const ch = (curRect && curRect.height >= 16 ? curRect.height : initialBox.bottom - initialBox.top) || 44;
+        const startX = Number(ev?.clientX ?? 0);
+        const startY = Number(ev?.clientY ?? 0);
+        const anchorCx = (anchorRect.left + anchorRect.right) / 2;
+        const anchorCy = (anchorRect.top + anchorRect.bottom) / 2;
+        let moved = false;
+        let latestBox = { left: curLeft, top: curTop, right: curLeft + cw, bottom: curTop + ch, cx: curLeft + cw / 2, cy: curTop + ch / 2 };
+
+        try {
+          if (ev?.pointerId != null && typeof card.setPointerCapture === "function") {
+            card.setPointerCapture(ev.pointerId);
+          }
+        } catch {}
+
+        const hideStaticLeaders = () => {
+          try {
+            const staticLeads = svg.querySelectorAll?.(`[data-ann-static-leader="${sid}"]`) || [];
+            for (const n of staticLeads) n.remove?.();
+          } catch {}
+        };
+
+        const onMove = (mv) => {
+          if (ctrl.destroyed) return;
+          const dx = Number(mv?.clientX ?? startX) - startX;
+          const dy = Number(mv?.clientY ?? startY) - startY;
+          if (!moved && Math.hypot(dx, dy) < 3) return;
+          if (!moved) {
+            moved = true;
+            isDraggingCard = true;
+            card.classList?.add?.("is-dragging");
+            hideStaticLeaders();
+          }
+          mv?.preventDefault?.();
+          const liveVp = getViewport();
+          const maxL = Math.max(12, liveVp.width - cw - 12);
+          const maxT = Math.max(12, liveVp.height - ch - 12);
+          const nextLeft = clamp(curLeft + dx, 12, maxL);
+          const nextTop = clamp(curTop + dy, 12, maxT);
+          card.style.left = `${round1(nextLeft)}px`;
+          card.style.top = `${round1(nextTop)}px`;
+          latestBox = {
+            left: nextLeft,
+            top: nextTop,
+            right: nextLeft + cw,
+            bottom: nextTop + ch,
+            cx: nextLeft + cw / 2,
+            cy: nextTop + ch / 2,
+          };
+          dragOffsets.set(sid, { dx: nextLeft - anchorCx, dy: nextTop - anchorCy });
+          const liveMeta = renderedMeta.get(sid);
+          if (liveMeta) liveMeta.box = latestBox;
+          if (tetherLayer) {
+            upsertDragTetherDom(tetherLayer, sid, latestBox, anchorRect, pal);
+          }
+        };
+
+        const finish = () => {
+          if (typeof window.removeEventListener === "function") {
+            window.removeEventListener("pointermove", onMove, true);
+            window.removeEventListener("pointerup", finish, true);
+            window.removeEventListener("pointercancel", finish, true);
+            window.removeEventListener("mousemove", onMove, true);
+            window.removeEventListener("mouseup", finish, true);
+          }
+          activeDragCleanup = null;
+          card.classList?.remove?.("is-dragging");
+          if (moved) {
+            isDraggingCard = false;
+            lastDragEndTs = Date.now();
+            const allBoxes = Array.from(renderedMeta.values()).map((m) => m.box).filter(Boolean);
+            publishAnnotationRects(allBoxes);
+          }
+        };
+
+        if (activeDragCleanup) {
+          try { activeDragCleanup(); } catch {}
+        }
+        activeDragCleanup = finish;
+        if (typeof window.addEventListener === "function") {
+          if (ev?.type === "mousedown") {
+            window.addEventListener("mousemove", onMove, true);
+            window.addEventListener("mouseup", finish, true);
+          } else {
+            window.addEventListener("pointermove", onMove, true);
+            window.addEventListener("pointerup", finish, true);
+            window.addEventListener("pointercancel", finish, true);
+          }
+        }
+      };
+
+      card.addEventListener?.("pointerdown", startDrag);
+      if (typeof window.PointerEvent !== "function") {
+        card.addEventListener?.("mousedown", startDrag);
+      }
+    };
+
     const scheduleRender = () => {
-      if (ctrl.rafId) return;
+      if (ctrl.destroyed || ctrl.rafId || isDraggingCard) return;
       const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
       ctrl.rafId = raf(() => {
         ctrl.rafId = null;
+        if (ctrl.destroyed || isDraggingCard) return;
         if (!ctrl.host.isConnected) {
           ctrl.destroy({ notify: true });
           return;
@@ -6513,14 +7444,141 @@ function runPageAnnotationEngineInTab(rawSpec) {
       ctrl.render(false);
     };
 
+    const eventTargetsEl = (ev, el) => {
+      if (!ev || !el) return false;
+      const t = ev.target;
+      if (t === el || (typeof el.contains === "function" && el.contains(t))) return true;
+      try {
+        if (typeof ev.composedPath === "function" && ev.composedPath().includes(el)) return true;
+      } catch {}
+      if (ev.type === "submit") {
+        try {
+          if (el.form === t || (typeof t?.contains === "function" && t.contains(el))) return true;
+        } catch {}
+      }
+      return false;
+    };
+
+    const matchesActionTrigger = (ev, entry, lifecycle) => {
+      if (!ev || !entry || !lifecycle || lifecycle.mode !== "action") return false;
+      const anchorSpec = entry.action === "arrow" ? (entry.to || entry.target || entry) : (entry.target || entry);
+      const controlKind = lifecycle.controlKind || "click";
+      const anchorEl = typeof anchorSpec === "string"
+        ? (findElementBySelector(anchorSpec) || findElementByText(anchorSpec))
+        : (anchorSpec && typeof anchorSpec === "object" ? resolveElementRef(anchorSpec) : null);
+      const actionEl = lifecycle.actionEl || anchorEl;
+
+      if (ev.type === "click") {
+        if (controlKind === "text" || controlKind === "select") return false;
+        if (actionEl && eventTargetsEl(ev, actionEl)) return true;
+        if (anchorEl && eventTargetsEl(ev, anchorEl)) return true;
+        if (Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
+          const liveRect = resolveRectForTarget(anchorSpec);
+          if (liveRect) {
+            const pad = 8;
+            if (
+              ev.clientX >= liveRect.left - pad &&
+              ev.clientX <= liveRect.right + pad &&
+              ev.clientY >= liveRect.top - pad &&
+              ev.clientY <= liveRect.bottom + pad
+            ) {
+              return true;
+            }
+          }
+        }
+        return false;
+      }
+
+      if (ev.type === "input") {
+        return controlKind === "text" && Boolean(actionEl && eventTargetsEl(ev, actionEl));
+      }
+
+      if (ev.type === "change") {
+        return Boolean(actionEl && eventTargetsEl(ev, actionEl));
+      }
+
+      if (ev.type === "submit") {
+        return Boolean(actionEl && eventTargetsEl(ev, actionEl));
+      }
+
+      if (ev.type === "keydown") {
+        if (!actionEl || !eventTargetsEl(ev, actionEl)) return false;
+        if (controlKind === "click" && (ev.key === "Enter" || ev.key === " " || ev.key === "Spacebar")) return true;
+        if (controlKind === "text" && ev.key === "Enter") return true;
+        return false;
+      }
+      return false;
+    };
+
+    const dismissPassiveOutsideEntries = () => {
+      if (ctrl.destroyed || isDraggingCard) return;
+      const activeEntries = getActiveEntriesForRender();
+      const isTourActive = Boolean(ctrl.tour);
+      const tourAdv = Boolean(ctrl.tour?.advanceOnClick);
+      for (const entry of activeEntries) {
+        const lc = resolveEntryLifecycle(entry, { isTourStep: isTourActive, tourAdvance: tourAdv });
+        if (lc.mode === "click_outside") {
+          dismissEntryAnimated(entry.id, { completed: false });
+        }
+      }
+    };
+
     const attachListeners = () => {
       if (ctrl.listenersAttached) return;
       ctrl.listenersAttached = true;
       ctrl.onViewportChange = () => scheduleRender();
+      ctrl.onDocPointerDown = (ev) => {
+        if (ctrl.destroyed || isDraggingCard) return;
+        if (ev && typeof ev.button === "number" && ev.button !== 0) return;
+        if (isEventInsideHost(ev)) return;
+        dismissPassiveOutsideEntries();
+      };
+      ctrl.onDocActionEvent = (ev) => {
+        if (ctrl.destroyed || isDraggingCard) return;
+        if (ev?.type === "click" && Date.now() - lastDragEndTs < 120) return;
+        if (isEventInsideHost(ev)) return;
+
+        if (ev?.type === "click") {
+          dismissPassiveOutsideEntries();
+        }
+
+        if (ctrl.tour && ctrl.tour.steps.length > 0) {
+          const activeList = getActiveEntriesForRender();
+          const activeSpot = activeList[0];
+          if (!activeSpot) return;
+          const lc = resolveEntryLifecycle(activeSpot, { isTourStep: true, tourAdvance: Boolean(ctrl.tour.advanceOnClick) });
+          if (matchesActionTrigger(ev, activeSpot, lc)) {
+            const nextIdx = ctrl.tour.index + 1;
+            dismissEntryAnimated(activeSpot.id, {
+              completed: true,
+              onDone: () => {
+                if (ctrl.destroyed || !ctrl.tour) return;
+                if (nextIdx < ctrl.tour.steps.length) {
+                  advanceTourTo(nextIdx);
+                } else {
+                  ctrl.clear(null);
+                }
+              },
+            });
+          }
+          return;
+        }
+
+        for (const entry of [...ctrl.items]) {
+          const lc = resolveEntryLifecycle(entry, { isTourStep: false, tourAdvance: false });
+          if (lc.mode === "action" && matchesActionTrigger(ev, entry, lc)) {
+            dismissEntryAnimated(entry.id, { completed: true });
+          }
+        }
+      };
       ctrl.onKeyDown = (ev) => {
+        if (ctrl.destroyed) return;
         if (ev.key === "Escape") {
           ctrl.clear(null);
           return;
+        }
+        if (ev.key === "Enter" || ev.key === " " || ev.key === "Spacebar") {
+          ctrl.onDocActionEvent?.(ev);
         }
         if (ctrl.tour) {
           const active = document.activeElement;
@@ -6533,12 +7591,30 @@ function runPageAnnotationEngineInTab(rawSpec) {
           }
         }
       };
+      ctrl.onSpatialSync = () => {
+        if (ctrl.destroyed || isDraggingCard) return;
+        const spRect = getSelectionPopupRect();
+        if (!spRect) return;
+        const paddedSp = padBox(spRect, 8);
+        let needReproject = false;
+        for (const [sid, meta] of renderedMeta.entries()) {
+          if (!meta?.box) continue;
+          if (rectsOverlapArea(meta.box, paddedSp) > 0) {
+            if (meta.lifecycle?.mode === "click_outside") {
+              dismissEntryAnimated(sid, { completed: false });
+            } else {
+              needReproject = true;
+            }
+          }
+        }
+        if (needReproject) scheduleRender();
+      };
       ctrl.onCrossWorldCmd = () => {
         try {
-          const raw = document.documentElement?.getAttribute?.("data-ag-ann-cmd");
+          const raw = document.documentElement?.getAttribute?.(CMD_ATTR);
           if (!raw) return;
           const cmd = JSON.parse(raw);
-          if (!cmd || cmd.source === "isolated") return;
+          if (!cmd || cmd.source === "isolated" || (cmd.fromToken && cmd.fromToken === worldToken)) return;
           if (cmd.op === "teardown") {
             ctrl.destroy({ notify: false });
           } else if (cmd.op === "clear_all") {
@@ -6548,29 +7624,19 @@ function runPageAnnotationEngineInTab(rawSpec) {
           }
         } catch {}
       };
-      document.addEventListener("__ag_annotation_cmd__", ctrl.onCrossWorldCmd);
-      ctrl.onDocClick = (ev) => {
-        if (!ctrl.tour || !ctrl.tour.advanceOnClick) return;
-        const step = ctrl.tour.steps[ctrl.tour.index];
-        if (!step) return;
-        const rect = resolveRectForTarget(step);
-        if (!rect) return;
-        const cx = Number(ev.clientX);
-        const cy = Number(ev.clientY);
-        if (cx >= rect.left - 8 && cx <= rect.right + 8 && cy >= rect.top - 8 && cy <= rect.bottom + 8) {
-          if (ctrl.tour.index + 1 < ctrl.tour.steps.length) {
-            advanceTourTo(ctrl.tour.index + 1);
-          } else {
-            ctrl.clear(null);
-          }
-        }
-      };
       window.addEventListener("scroll", ctrl.onViewportChange, true);
       window.addEventListener("resize", ctrl.onViewportChange, true);
       window.addEventListener("keydown", ctrl.onKeyDown, true);
-      document.addEventListener("click", ctrl.onDocClick, true);
+      document.addEventListener("pointerdown", ctrl.onDocPointerDown, { capture: true, passive: true });
+      document.addEventListener("click", ctrl.onDocActionEvent, { capture: true, passive: true });
+      document.addEventListener("input", ctrl.onDocActionEvent, { capture: true, passive: true });
+      document.addEventListener("change", ctrl.onDocActionEvent, { capture: true, passive: true });
+      document.addEventListener("submit", ctrl.onDocActionEvent, { capture: true, passive: true });
+      document.addEventListener(SPATIAL_SYNC_EVENT, ctrl.onSpatialSync);
+      document.addEventListener(CMD_EVENT, ctrl.onCrossWorldCmd);
       if (typeof MutationObserver === "function" && document.body) {
         ctrl.observer = new MutationObserver((mutations) => {
+          if (ctrl.destroyed || isDraggingCard) return;
           if (!ctrl.host.isConnected) {
             ctrl.destroy({ notify: true });
             return;
@@ -6582,6 +7648,7 @@ function runPageAnnotationEngineInTab(rawSpec) {
               if (!tgt || tgt === ctrl.host) return false;
               if (
                 tgt.id === HOST_ID ||
+                tgt.id === SP_HOST_ID ||
                 tgt.id === "__ag_cua_cursor_host__" ||
                 tgt.id === "__ag-demo-recorder-shimmer" ||
                 tgt.id === "__ag-element-picker-root"
@@ -6595,7 +7662,7 @@ function runPageAnnotationEngineInTab(rawSpec) {
             });
           if (hasRelevant) scheduleRender();
         });
-        ctrl.observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+        ctrl.observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
       }
     };
 
@@ -6612,8 +7679,15 @@ function runPageAnnotationEngineInTab(rawSpec) {
         window.removeEventListener("resize", ctrl.onViewportChange, true);
       }
       if (ctrl.onKeyDown) window.removeEventListener("keydown", ctrl.onKeyDown, true);
-      if (ctrl.onCrossWorldCmd) document.removeEventListener("__ag_annotation_cmd__", ctrl.onCrossWorldCmd);
-      if (ctrl.onDocClick) document.removeEventListener("click", ctrl.onDocClick, true);
+      if (ctrl.onDocPointerDown) document.removeEventListener("pointerdown", ctrl.onDocPointerDown, true);
+      if (ctrl.onDocActionEvent) {
+        document.removeEventListener("click", ctrl.onDocActionEvent, true);
+        document.removeEventListener("input", ctrl.onDocActionEvent, true);
+        document.removeEventListener("change", ctrl.onDocActionEvent, true);
+        document.removeEventListener("submit", ctrl.onDocActionEvent, true);
+      }
+      if (ctrl.onSpatialSync) document.removeEventListener(SPATIAL_SYNC_EVENT, ctrl.onSpatialSync);
+      if (ctrl.onCrossWorldCmd) document.removeEventListener(CMD_EVENT, ctrl.onCrossWorldCmd);
       if (ctrl.observer) {
         try {
           ctrl.observer.disconnect();
@@ -6622,12 +7696,42 @@ function runPageAnnotationEngineInTab(rawSpec) {
       }
     };
 
-    ctrl.destroy = ({ notify = true } = {}) => {
+    ctrl.clearItemTimers = (idStr) => {
+      const sid = String(idStr);
+      if (ctrl.ttlTimers.has(sid)) {
+        clearTimeout(ctrl.ttlTimers.get(sid));
+        ctrl.ttlTimers.delete(sid);
+      }
+      if (pendingExitTimers.has(sid)) {
+        clearTimeout(pendingExitTimers.get(sid));
+        pendingExitTimers.delete(sid);
+      }
+      pendingExitIds.delete(sid);
+    };
+
+    ctrl.clearAllTimers = () => {
       for (const timer of ctrl.ttlTimers.values()) clearTimeout(timer);
       ctrl.ttlTimers.clear();
+      for (const timer of pendingExitTimers.values()) clearTimeout(timer);
+      pendingExitTimers.clear();
+      pendingExitIds.clear();
+    };
+
+    ctrl.destroy = ({ notify = true } = {}) => {
+      if (ctrl.destroyed) return;
+      ctrl.destroyed = true;
+      if (activeDragCleanup) {
+        try { activeDragCleanup(); } catch {}
+        activeDragCleanup = null;
+      }
+      isDraggingCard = false;
+      ctrl.clearAllTimers();
       ctrl.items = [];
       ctrl.tour = null;
+      dragOffsets.clear();
+      renderedMeta.clear();
       detachListeners();
+      publishAnnotationRects([]);
       try {
         ctrl.host.remove();
       } catch {}
@@ -6642,13 +7746,26 @@ function runPageAnnotationEngineInTab(rawSpec) {
     };
 
     ctrl.getSnapshot = () => {
+      if (ctrl.tour && ctrl.tour.steps.length > 0) {
+        const idx = clamp(ctrl.tour.index, 0, ctrl.tour.steps.length - 1);
+        const s = ctrl.tour.steps[idx];
+        const spotId = s?.id || `${ctrl.tour.id}-step-${idx + 1}`;
+        const tourIds = [spotId];
+        if (s?.arrow) tourIds.push(`${spotId}-arrow`);
+        return {
+          ok: true,
+          count: ctrl.tour.steps.length,
+          ids: tourIds,
+          activeTour: { index: ctrl.tour.index, total: ctrl.tour.steps.length },
+          warnings: [],
+        };
+      }
       const ids = ctrl.items.map((it) => it.id);
-      if (ctrl.tour) ids.push(ctrl.tour.id);
       return {
         ok: true,
         count: ids.length,
         ids,
-        activeTour: ctrl.tour ? { index: ctrl.tour.index, total: ctrl.tour.steps.length } : null,
+        activeTour: null,
         warnings: [],
       };
     };
@@ -6658,14 +7775,19 @@ function runPageAnnotationEngineInTab(rawSpec) {
         ctrl.destroy({ notify: true });
         return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
       }
-      if (ctrl.ttlTimers.has(idStr)) {
-        clearTimeout(ctrl.ttlTimers.get(idStr));
-        ctrl.ttlTimers.delete(idStr);
+      const sid = String(idStr);
+      ctrl.clearItemTimers(sid);
+      dragOffsets.delete(sid);
+      if (ctrl.tour) {
+        const idx = clamp(ctrl.tour.index, 0, Math.max(0, ctrl.tour.steps.length - 1));
+        const s = ctrl.tour.steps[idx];
+        const spotId = s?.id || `${ctrl.tour.id}-step-${idx + 1}`;
+        if (ctrl.tour.id === sid || spotId === sid || `${spotId}-arrow` === sid) {
+          ctrl.destroy({ notify: true });
+          return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
+        }
       }
-      ctrl.items = ctrl.items.filter((it) => it.id !== idStr);
-      if (ctrl.tour && ctrl.tour.id === idStr) {
-        ctrl.tour = null;
-      }
+      ctrl.items = ctrl.items.filter((it) => it.id !== sid);
       const snap = ctrl.getSnapshot();
       if (snap.count === 0) {
         ctrl.destroy({ notify: true });
@@ -6676,20 +7798,8 @@ function runPageAnnotationEngineInTab(rawSpec) {
       return snap;
     };
 
-    const makeCloseCrossIcon = () => {
-      const icon = makeSvg("svg", { width: "10", height: "10", viewBox: "0 0 10 10", fill: "none", "aria-hidden": "true" });
-      icon.appendChild(
-        makeSvg("path", {
-          d: "M 2 2 L 8 8 M 8 2 L 2 8",
-          stroke: "currentColor",
-          "stroke-width": "1.4",
-          "stroke-linecap": "round",
-        })
-      );
-      return icon;
-    };
-
     ctrl.render = (isReproject = false) => {
+      if (ctrl.destroyed) return;
       const vp = getViewport();
       const vw = vp.width;
       const vh = vp.height;
@@ -6706,43 +7816,20 @@ function runPageAnnotationEngineInTab(rawSpec) {
       clearNode(ctrl.svg);
       clearNode(ctrl.cardsLayer);
       clearNode(ctrl.whisperBar);
+      renderedMeta.clear();
 
-      const activeRenderList = [...ctrl.items];
-      if (ctrl.tour && ctrl.tour.steps.length > 0) {
-        const idx = clamp(ctrl.tour.index, 0, ctrl.tour.steps.length - 1);
-        const s = ctrl.tour.steps[idx];
-        if (s) {
-          const spotId = s.id || `${ctrl.tour.id}-step-${idx + 1}`;
-          activeRenderList.push({
-            ...s,
-            id: spotId,
-            action: "spotlight",
-            dim: s.dim !== false,
-            badge: s.badge != null ? String(s.badge) : String(idx + 1),
-          });
-          if (s.arrow) {
-            const arrowCfg = typeof s.arrow === "object" ? s.arrow : {};
-            activeRenderList.push({
-              id: `${spotId}-arrow`,
-              action: "arrow",
-              from: arrowCfg.from || null,
-              to: s,
-              curvature: arrowCfg.curvature != null ? Number(arrowCfg.curvature) : 0.26,
-              hasExplicitCurvature: arrowCfg.curvature != null,
-              color: arrowCfg.color || s.color || "emerald",
-              label: arrowCfg.label || "",
-              detail: "",
-              badge: null,
-              dim: false,
-            });
-          }
-        }
-      }
-
+      const activeRenderList = getActiveEntriesForRender();
       if (activeRenderList.length === 0) {
         ctrl.whisperBar.style.display = "none";
+        publishAnnotationRects([]);
         return;
       }
+
+      const totalNoteEntries = activeRenderList.filter((e) => entryHasCard(e)).length;
+      const whisperVisible = Boolean(ctrl.tour) || activeRenderList.length >= 2 || totalNoteEntries === 0;
+      const stickyTop = detectStickyTopInset(vp);
+      const selectionPopupRect = getSelectionPopupRect();
+      const layoutOpts = { stickyTop, whisperVisible, selectionPopupRect };
 
       const defs = makeSvg("defs");
       const landmarks = collectPageLandmarks(vp);
@@ -6756,16 +7843,8 @@ function runPageAnnotationEngineInTab(rawSpec) {
         const act = actRaw === "pin" ? "callout" : actRaw === "path" ? "freehand" : actRaw;
         const m = { item, action: act, targetRect: null, fromRect: null, toRect: null, points: null };
         if (act === "freehand") {
-          const rawPts = Array.isArray(item.points) ? item.points : [];
-          const nums = rawPts
-            .map((p) => (Array.isArray(p) ? { x: Number(p[0]), y: Number(p[1]) } : { x: Number(p?.x), y: Number(p?.y) }))
-            .filter((p) => isFiniteNum(p.x) && isFiniteNum(p.y));
-          if (nums.length >= 2) {
-            const allNorm =
-              item.normalized === true ||
-              (item.normalized !== false && nums.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1));
-            m.points = nums.map((p) => ({ x: allNorm ? p.x * vw : p.x, y: allNorm ? p.y * vh : p.y }));
-          }
+          const pts = resolveFreehandPoints(item, vp);
+          if (pts.length >= 2) m.points = pts;
         } else if (act === "arrow") {
           m.toRect = resolveRectForTarget(item.to || item.target || item);
           if (item.from) m.fromRect = resolveRectForTarget(item.from);
@@ -6821,17 +7900,30 @@ function runPageAnnotationEngineInTab(rawSpec) {
         );
       }
 
+      tetherLayer = makeSvg("g", { class: "ag-ann-tethers" });
       const placedCards = [];
-      const buildCardDom = (entry, pal, isMicro = false) => {
+      const isTourActive = Boolean(ctrl.tour);
+      const isTourFinal = isTourActive && ctrl.tour.index + 1 >= ctrl.tour.steps.length;
+
+      const buildCardDom = (entry, pal, isMicro = false, lifecycle = null) => {
         const card = document.createElement("div");
         card.className = isMicro ? "ag-ann-card ag-ann-micro" : "ag-ann-card";
         if (entry.id) card.setAttribute("data-ann-id", String(entry.id));
+        if (lifecycle?.mode) card.setAttribute("data-ann-dismiss", lifecycle.mode);
+
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "ag-ann-close";
+        closeBtn.setAttribute("aria-label", "Dismiss note");
+        closeBtn.setAttribute("title", "Dismiss");
+        closeBtn.appendChild(makeCloseCrossIcon(isMicro ? 8.5 : 9.5));
 
         if (isMicro) {
           const lbl = document.createElement("div");
           lbl.className = "ag-ann-label";
           lbl.textContent = String(entry.label).slice(0, 64);
           card.appendChild(lbl);
+          card.appendChild(closeBtn);
           const mRule = document.createElement("span");
           mRule.className = "ag-ann-micro-rule";
           mRule.style.background = pal.ink;
@@ -6843,6 +7935,7 @@ function runPageAnnotationEngineInTab(rawSpec) {
         rule.className = "ag-ann-rule";
         rule.style.background = pal.ink;
         card.appendChild(rule);
+        card.appendChild(closeBtn);
 
         const row = document.createElement("div");
         row.className = "ag-ann-card-row";
@@ -6878,48 +7971,136 @@ function runPageAnnotationEngineInTab(rawSpec) {
           det.textContent = String(entry.detail).slice(0, 280);
           copy.appendChild(det);
         }
+        const cueText = getCueText(lifecycle, isTourActive, isTourFinal);
+        if (cueText) {
+          const cue = document.createElement("div");
+          cue.className = "ag-ann-cue";
+          const dot = document.createElement("span");
+          dot.className = "ag-ann-cue-dot";
+          dot.style.background = pal.ink;
+          const cueTxt = document.createElement("span");
+          cueTxt.textContent = cueText;
+          cue.appendChild(dot);
+          cue.appendChild(cueTxt);
+          copy.appendChild(cue);
+        }
         row.appendChild(copy);
         card.appendChild(row);
         return card;
       };
 
       const appendLongGapLeader = (group, entry, pal, anchorRect, cardBox) => {
-        if (!group || !cardBox || !anchorRect || entry.action === "spotlight") return;
+        if (!group || !cardBox || !anchorRect) return;
+        if (dragOffsets.has(String(entry.id))) return;
         const gapV = Math.max(0, cardBox.top - anchorRect.bottom, anchorRect.top - cardBox.bottom);
         const gapH = Math.max(0, cardBox.left - anchorRect.right, anchorRect.left - cardBox.right);
-        if (Math.max(gapV, gapH) <= 36) return;
+        const minGap = entry.action === "spotlight" ? 48 : 36;
+        if (Math.max(gapV, gapH) <= minGap) return;
         const rngLead = createRng(`${entry.id}:card-leader:0`);
         let x1;
         let y1;
         let x2;
         let y2;
+        const appendArchedLeader = () => {
+          const isClearCurve = (p0, c1, c2, p3) => {
+            const aArea = Math.max(1, anchorRect.width * anchorRect.height);
+            for (let s = 1; s < 12; s++) {
+              const pt = evalCubic(p0, c1, c2, p3, s / 12);
+              for (const lm of landmarks) {
+                if (lm.isRule || lm.isPanel) continue;
+                const lmArea = Math.max(1, lm.width * lm.height);
+                if (rectsOverlapArea(lm, anchorRect) > Math.min(lmArea, aArea) * 0.45) continue;
+                if (pointInPaddedBox(pt, lm, 3)) return false;
+              }
+            }
+            return true;
+          };
+          const cands = [];
+          const defGeom = buildDragTetherGeometry(`${entry.id}:auto-lead`, cardBox, anchorRect);
+          if (defGeom) cands.push(defGeom);
+          if (gapH > gapV) {
+            const isRight = cardBox.left >= anchorRect.right;
+            const sx = isRight ? cardBox.left - 1 : cardBox.right + 1;
+            const ex = isRight ? anchorRect.right + 4 : anchorRect.left - 4;
+            for (const [sy, ey, archY] of [
+              [cardBox.top + 14, anchorRect.top + 4, -8],
+              [cardBox.top + 12, anchorRect.top + 2, -16],
+              [cardBox.bottom - 14, anchorRect.bottom - 4, 12],
+            ]) {
+              const c1 = { x: sx + (ex - sx) * 0.33, y: sy + (ey - sy) * 0.33 + archY };
+              const c2 = { x: sx + (ex - sx) * 0.67, y: sy + (ey - sy) * 0.67 + archY };
+              cands.push({
+                cardPt: { x: sx, y: sy },
+                anchorPt: { x: ex, y: ey },
+                c1,
+                c2,
+                primaryD: `M ${round1(sx)} ${round1(sy)} C ${round1(c1.x)} ${round1(c1.y)}, ${round1(c2.x)} ${round1(c2.y)}, ${round1(ex)} ${round1(ey)}`,
+              });
+            }
+          }
+          const geom = cands.find((g) => isClearCurve(g.cardPt, g.c1, g.c2, g.anchorPt));
+          if (!geom) return;
+          const arcLead = makeSvg("path", {
+            class: "ag-ann-draw",
+            "data-ann-static-leader": String(entry.id),
+            d: geom.primaryD,
+            pathLength: 100,
+            fill: "none",
+            stroke: pal.ink,
+            "stroke-width": 1.3,
+            "stroke-opacity": 0.56,
+            "stroke-linecap": "round",
+          });
+          arcLead.style.animationDuration = "280ms";
+          group.appendChild(arcLead);
+          group.appendChild(
+            makeSvg("circle", {
+              "data-ann-static-leader": String(entry.id),
+              cx: round1(geom.anchorPt.x),
+              cy: round1(geom.anchorPt.y),
+              r: 2.1,
+              fill: pal.ink,
+              "fill-opacity": 0.78,
+            })
+          );
+        };
+
         if (gapV >= gapH) {
-          const spanL = Math.max(cardBox.left + 12, anchorRect.left + 4);
-          const spanR = Math.min(cardBox.right - 12, anchorRect.right - 4);
+          const cardMinX = cardBox.left + 12;
+          const cardMaxX = Math.max(cardMinX, cardBox.right - 12);
+          const spanL = Math.max(cardMinX, anchorRect.left + 4);
+          const spanR = Math.min(cardMaxX, anchorRect.right - 4);
           const xCands = spanR > spanL
-            ? [spanL, (spanL + spanR) / 2, spanR, anchorRect.left + 4]
-            : [cardBox.cx];
+            ? [spanL, (spanL + spanR) / 2, spanR]
+            : [clamp(anchorRect.left + anchorRect.width / 2, cardMinX, cardMaxX)];
           const isBelow = cardBox.top >= anchorRect.bottom;
           y1 = isBelow ? cardBox.top - 2 : cardBox.bottom + 2;
           y2 = isBelow ? anchorRect.bottom + 4 : anchorRect.top - 4;
-          let bestX = xCands[0];
+          let bestX1 = xCands[0];
+          let bestX2 = clamp(bestX1, anchorRect.left + 4, anchorRect.right - 4);
           let bestPen = Infinity;
           for (const xc of xCands) {
+            const cx1 = clamp(xc, cardMinX, cardMaxX);
+            const cx2 = clamp(cx1, anchorRect.left + 4, anchorRect.right - 4);
             let pen = 0;
             for (let s = 1; s < 8; s++) {
-              const pt = { x: xc, y: y1 + ((y2 - y1) * s) / 8 };
+              const pt = { x: cx1 + ((cx2 - cx1) * s) / 8, y: y1 + ((y2 - y1) * s) / 8 };
               for (const lm of landmarks) {
                 if (!lm.isRule && !lm.isPanel && pointInPaddedBox(pt, lm, 3)) pen += 500;
               }
             }
             if (pen < bestPen) {
               bestPen = pen;
-              bestX = xc;
+              bestX1 = cx1;
+              bestX2 = cx2;
             }
           }
-          if (bestPen > 0) return;
-          x1 = bestX;
-          x2 = clamp(bestX, anchorRect.left + 4, anchorRect.right - 4);
+          if (bestPen > 0) {
+            if (Math.max(gapV, gapH) > 72) appendArchedLeader();
+            return;
+          }
+          x1 = bestX1;
+          x2 = bestX2;
         } else {
           const isRight = cardBox.left >= anchorRect.right;
           x1 = isRight ? cardBox.left - 2 : cardBox.right + 2;
@@ -6929,12 +8110,16 @@ function runPageAnnotationEngineInTab(rawSpec) {
           for (let s = 1; s < 8; s++) {
             const pt = { x: x1 + ((x2 - x1) * s) / 8, y: y1 + ((y2 - y1) * s) / 8 };
             for (const lm of landmarks) {
-              if (!lm.isRule && !lm.isPanel && pointInPaddedBox(pt, lm, 3)) return;
+              if (!lm.isRule && !lm.isPanel && pointInPaddedBox(pt, lm, 3)) {
+                if (Math.max(gapV, gapH) > 72) appendArchedLeader();
+                return;
+              }
             }
           }
         }
         const lead = makeSvg("path", {
           class: "ag-ann-draw",
+          "data-ann-static-leader": String(entry.id),
           d: buildRoughLine(x1, y1, x2, y2, rngLead, { bowing: 0.75, roughness: 0.55, overrunStart: 0, overrunEnd: 0 }),
           pathLength: 100,
           fill: "none",
@@ -6947,13 +8132,38 @@ function runPageAnnotationEngineInTab(rawSpec) {
         group.appendChild(lead);
       };
 
+      const positionDraggedOrAutoCard = (entry, card, anchorRect, preferSide, estW, estH, gap, pal, lifecycle) => {
+        const sid = String(entry.id);
+        const dragOff = dragOffsets.get(sid);
+        let box;
+        if (dragOff) {
+          const { cw, ch } = measureCardSize(card, estW, estH);
+          const anchorCx = (anchorRect.left + anchorRect.right) / 2;
+          const anchorCy = (anchorRect.top + anchorRect.bottom) / 2;
+          const left = clamp(anchorCx + dragOff.dx, 12, Math.max(12, vw - cw - 12));
+          const top = clamp(anchorCy + dragOff.dy, 12, Math.max(12, vh - ch - 12));
+          card.style.left = `${round1(left)}px`;
+          card.style.top = `${round1(top)}px`;
+          box = { left, top, right: left + cw, bottom: top + ch, cx: left + cw / 2, cy: top + ch / 2 };
+          placedCards.push(box);
+          upsertDragTetherDom(tetherLayer, sid, box, anchorRect, pal);
+        } else {
+          box = placeEditorialCard(anchorRect, card, placedCards, vp, preferSide, landmarks, allTargetRects, estW, estH, gap, layoutOpts);
+        }
+        renderedMeta.set(sid, { entry, anchorRect, card, box, pal, lifecycle });
+        wireCardInteractions(card, entry, anchorRect, box, pal);
+        return box;
+      };
+
       const appendCard = (entry, pal, anchorRect, preferSide = "auto", opts = {}) => {
-        if (!entry.label && !entry.detail && !entry.badge) return null;
-        const card = buildCardDom(entry, pal, false);
+        if (!entryHasCard(entry)) return null;
+        const lifecycle = resolveEntryLifecycle(entry, { isTourStep: isTourActive, tourAdvance: Boolean(ctrl.tour?.advanceOnClick) });
+        const card = buildCardDom(entry, pal, false, lifecycle);
         ctrl.cardsLayer.appendChild(card);
-        const estW = clamp(Math.max(String(entry.label || "").length * 7.6 + 44, String(entry.detail || "").length * 4.2 + 28), 144, 264);
-        const estH = entry.detail ? 66 : 38;
-        const box = placeEditorialCard(anchorRect, card, placedCards, vp, preferSide, landmarks, allTargetRects, estW, estH, opts.gap ?? 14);
+        const hasCue = lifecycle.mode === "action";
+        const estW = clamp(Math.max(String(entry.label || "").length * 7.6 + 58, String(entry.detail || "").length * 4.2 + 42), 156, 268);
+        const estH = (entry.detail ? 66 : 38) + (hasCue ? 16 : 0);
+        const box = positionDraggedOrAutoCard(entry, card, anchorRect, preferSide, estW, estH, opts.gap ?? 14, pal, lifecycle);
         if (opts.leaderGroup) appendLongGapLeader(opts.leaderGroup, entry, pal, anchorRect, box);
         return box;
       };
@@ -7257,27 +8467,39 @@ function runPageAnnotationEngineInTab(rawSpec) {
             "auto",
             { gap: isPt ? 18 : 28 },
           );
+          const isDragged = dragOffsets.has(String(entry.id));
           let ax = r.cx;
           let ay = r.cy;
           const ringClear = 10.5;
           if (!isPt) {
-            if (cardBox) {
-              const dxC = cardBox.cx - r.cx;
-              const dyC = cardBox.cy - r.cy;
-              if (Math.abs(dxC) >= Math.abs(dyC) && (cardBox.left >= r.right || cardBox.right <= r.left)) {
-                ax = dxC >= 0 ? clamp(r.right + ringClear, 12, vw - 12) : clamp(r.left - ringClear, 12, vw - 12);
-                ay = clamp(cardBox.cy, r.top + 8, Math.max(r.top + 8, r.bottom - 8));
-              } else {
-                ax = clamp(cardBox.cx, r.left + 12, Math.max(r.left + 12, r.right - 12));
-                ay = dyC >= 0 ? clamp(r.bottom + ringClear, 12, vh - 12) : clamp(r.top - ringClear, 12, vh - 12);
+            const pinCands = [
+              { x: clamp(cardBox ? cardBox.cx : r.cx, r.left + 12, Math.max(r.left + 12, r.right - 12)), y: clamp(r.top - ringClear, 12, vh - 12), side: "top" },
+              { x: clamp(cardBox ? cardBox.cx : r.cx, r.left + 12, Math.max(r.left + 12, r.right - 12)), y: clamp(r.bottom + ringClear, 12, vh - 12), side: "bottom" },
+              { x: clamp(r.right + ringClear, 12, vw - 12), y: clamp(cardBox ? cardBox.cy : r.cy, r.top + 8, Math.max(r.top + 8, r.bottom - 8)), side: "right" },
+              { x: clamp(r.left - ringClear, 12, vw - 12), y: clamp(cardBox ? cardBox.cy : r.cy, r.top + 8, Math.max(r.top + 8, r.bottom - 8)), side: "left" },
+            ];
+            let bestPin = pinCands[1];
+            let bestPinScore = Infinity;
+            for (const pc of pinCands) {
+              let score = cardBox ? Math.hypot(pc.x - cardBox.cx, pc.y - cardBox.cy) : 0;
+              for (const lm of landmarks) {
+                if (lm.isRule || lm.isPanel) continue;
+                const lmArea = Math.max(1, lm.width * lm.height);
+                const tArea = Math.max(1, r.width * r.height);
+                if (rectsOverlapArea(lm, r) > Math.min(lmArea, tArea) * 0.45) continue;
+                if (pointInPaddedBox(pc, lm, 7)) score += 900;
               }
-            } else {
-              ax = clamp(r.cx, 12, vw - 12);
-              ay = clamp(r.bottom + ringClear, 12, vh - 12);
+              if (cardBox && pointInPaddedBox(pc, cardBox, 4)) score += 1500;
+              if (score < bestPinScore) {
+                bestPinScore = score;
+                bestPin = pc;
+              }
             }
+            ax = bestPin.x;
+            ay = bestPin.y;
           }
 
-          if (cardBox) {
+          if (cardBox && !isDragged) {
             const nearX = clamp(ax, cardBox.left + 8, cardBox.right - 8);
             const nearY = clamp(ay, cardBox.top, cardBox.bottom);
             const ldx = nearX - ax;
@@ -7289,6 +8511,7 @@ function runPageAnnotationEngineInTab(rawSpec) {
               const rngLead = createRng(`${entry.id}:callout:0`);
               const leadPath = makeSvg("path", {
                 class: "ag-ann-draw",
+                "data-ann-static-leader": String(entry.id),
                 d: buildRoughLine(sx, sy, nearX, nearY, rngLead, { bowing: 0.85, roughness: 0.6, overrunStart: 0, overrunEnd: 0 }),
                 pathLength: 100,
                 fill: "none",
@@ -7302,26 +8525,30 @@ function runPageAnnotationEngineInTab(rawSpec) {
             }
           }
 
-          const rngRing = createRng(`${entry.id}:callout:1`);
-          group.appendChild(
-            makeSvg("path", {
-              d: buildHandCircle(ax, ay, 6.5, 6.5, rngRing, { sweep: Math.PI * 2.08, jitter: 0.025, spiralScale: 0.22 }),
-              fill: "none",
-              stroke: pal.ink,
-              "stroke-width": 1.35,
-              "stroke-opacity": 0.78,
-              "stroke-linecap": "round",
-            })
-          );
-          group.appendChild(
-            makeSvg("circle", {
-              cx: round1(ax),
-              cy: round1(ay),
-              r: 2.4,
-              fill: pal.ink,
-              "fill-opacity": 0.94,
-            })
-          );
+          if (!isDragged) {
+            const rngRing = createRng(`${entry.id}:callout:1`);
+            group.appendChild(
+              makeSvg("path", {
+                "data-ann-static-leader": String(entry.id),
+                d: buildHandCircle(ax, ay, 6.5, 6.5, rngRing, { sweep: Math.PI * 2.08, jitter: 0.025, spiralScale: 0.22 }),
+                fill: "none",
+                stroke: pal.ink,
+                "stroke-width": 1.35,
+                "stroke-opacity": 0.78,
+                "stroke-linecap": "round",
+              })
+            );
+            group.appendChild(
+              makeSvg("circle", {
+                "data-ann-static-leader": String(entry.id),
+                cx: round1(ax),
+                cy: round1(ay),
+                r: 2.4,
+                fill: pal.ink,
+                "fill-opacity": 0.94,
+              })
+            );
+          }
           ctrl.svg.appendChild(group);
         }
       }
@@ -7451,20 +8678,46 @@ function runPageAnnotationEngineInTab(rawSpec) {
 
         ctrl.svg.appendChild(group);
 
-        if (entry.label || entry.detail || entry.badge) {
+        if (entryHasCard(entry)) {
+          const lifecycle = resolveEntryLifecycle(entry, { isTourStep: isTourActive, tourAdvance: Boolean(ctrl.tour?.advanceOnClick) });
+          const apex = evalCubic(p1, c1, c2, shaftEnd, 0.5);
+          const apexRect = { left: apex.x - 8, top: apex.y - 8, right: apex.x + 8, bottom: apex.y + 8, width: 16, height: 16 };
           const isMicro = Boolean(entry.label) && !entry.detail && !entry.badge && String(entry.label).trim().length <= 42;
           if (isMicro) {
-            const microCard = buildCardDom(entry, pal, true);
+            const microCard = buildCardDom(entry, pal, true, lifecycle);
             ctrl.cardsLayer.appendChild(microCard);
-            placeArrowMicroCaption(p1, c1, c2, shaftEnd, microCard, placedCards, vp, landmarks, allTargetRects);
+            const sid = String(entry.id);
+            const dragOff = dragOffsets.get(sid);
+            let mBox;
+            if (dragOff) {
+              const { cw, ch } = measureCardSize(microCard, 140, 28);
+              const left = clamp(apex.x + dragOff.dx, 12, Math.max(12, vw - cw - 12));
+              const top = clamp(apex.y + dragOff.dy, 12, Math.max(12, vh - ch - 12));
+              microCard.style.left = `${round1(left)}px`;
+              microCard.style.top = `${round1(top)}px`;
+              mBox = { left, top, right: left + cw, bottom: top + ch, cx: left + cw / 2, cy: top + ch / 2 };
+              placedCards.push(mBox);
+              upsertDragTetherDom(tetherLayer, sid, mBox, toRect || apexRect, pal);
+            } else {
+              mBox = placeArrowMicroCaption(p1, c1, c2, shaftEnd, microCard, placedCards, vp, landmarks, allTargetRects, layoutOpts);
+            }
+            renderedMeta.set(sid, { entry, anchorRect: toRect || apexRect, card: microCard, box: mBox, pal, lifecycle });
+            wireCardInteractions(microCard, entry, toRect || apexRect, mBox, pal);
           } else {
-            const apex = evalCubic(p1, c1, c2, shaftEnd, 0.5);
-            appendCard(entry, pal, { left: apex.x - 8, top: apex.y - 8, right: apex.x + 8, bottom: apex.y + 8, width: 16, height: 16 });
+            appendCard(entry, pal, apexRect);
           }
         }
       }
 
-      // Render ultra-minimal luminance-adaptive whisper bar (zero dot, zero border)
+      ctrl.svg.appendChild(tetherLayer);
+      publishAnnotationRects(placedCards);
+
+      // Render smart minimal whisper bar ONLY when genuinely helpful (tour, 2+ items, or ink-only single mark)
+      if (!whisperVisible) {
+        ctrl.whisperBar.style.display = "none";
+        return;
+      }
+
       if (ctrl.tour && ctrl.tour.steps.length > 0) {
         const total = ctrl.tour.steps.length;
         const idx = ctrl.tour.index;
@@ -7517,7 +8770,7 @@ function runPageAnnotationEngineInTab(rawSpec) {
         clearBtn.type = "button";
         clearBtn.className = "ag-ann-whisper-btn ag-ann-clear-btn";
         clearBtn.setAttribute("aria-label", "Clear annotations");
-        clearBtn.appendChild(makeCloseCrossIcon());
+        clearBtn.appendChild(makeCloseCrossIcon(10));
         clearBtn.addEventListener?.("click", (ev) => {
           ev.stopPropagation?.();
           ctrl.clear(null);
@@ -7536,8 +8789,14 @@ function runPageAnnotationEngineInTab(rawSpec) {
         const clearBtn = document.createElement("button");
         clearBtn.type = "button";
         clearBtn.className = "ag-ann-whisper-btn ag-ann-clear-btn";
-        clearBtn.setAttribute("aria-label", "Clear annotations");
-        clearBtn.appendChild(makeCloseCrossIcon());
+        clearBtn.setAttribute("aria-label", activeRenderList.length >= 2 ? "Clear all annotations" : "Clear annotations");
+        if (activeRenderList.length >= 2) {
+          const lbl = document.createElement("span");
+          lbl.textContent = "Clear all";
+          lbl.style.marginRight = "4px";
+          clearBtn.appendChild(lbl);
+        }
+        clearBtn.appendChild(makeCloseCrossIcon(9.5));
         clearBtn.addEventListener?.("click", (ev) => {
           ev.stopPropagation?.();
           ctrl.clear(null);
@@ -7561,11 +8820,11 @@ function runPageAnnotationEngineInTab(rawSpec) {
       const broadcastClearCmd = (cmd) => {
         try {
           document.documentElement?.setAttribute?.(
-            "data-ag-ann-cmd",
+            CMD_ATTR,
             JSON.stringify({ ...cmd, source: "isolated" }),
           );
           if (typeof Event === "function" && typeof document.dispatchEvent === "function") {
-            document.dispatchEvent(new Event("__ag_annotation_cmd__"));
+            document.dispatchEvent(new Event(CMD_EVENT));
           }
         } catch {}
       };
@@ -7574,7 +8833,8 @@ function runPageAnnotationEngineInTab(rawSpec) {
         const res = existingCtrl.clear(targetId);
         if (!targetId) {
           broadcastClearCmd({ op: "clear_all" });
-          document.getElementById(HOST_ID)?.remove();
+          removeAllAnnotationHosts();
+          publishAnnotationRects([]);
         }
         return res;
       }
@@ -7596,7 +8856,8 @@ function runPageAnnotationEngineInTab(rawSpec) {
         return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
       }
       broadcastClearCmd({ op: "clear_all" });
-      document.getElementById(HOST_ID)?.remove();
+      removeAllAnnotationHosts();
+      publishAnnotationRects([]);
       notifyCount(0);
       return { ok: true, count: 0, ids: [], activeTour: null, warnings: [] };
     }
@@ -7604,14 +8865,43 @@ function runPageAnnotationEngineInTab(rawSpec) {
     const ctrl = ensureController();
     const warnings = [];
     if (spec.clear_existing || spec.clearExisting) {
-      for (const timer of ctrl.ttlTimers.values()) clearTimeout(timer);
-      ctrl.ttlTimers.clear();
+      ctrl.clearAllTimers();
+      ctrl.dragOffsets.clear();
       ctrl.items = [];
       ctrl.tour = null;
     }
 
     const rawEntries = Array.isArray(spec.items) && spec.items.length > 0 ? spec.items : [spec];
     let didScroll = false;
+    const curVp = getViewport();
+
+    const upsertItem = (itemObj, hasExplicitId) => {
+      const dupIdx = findDuplicateItemIndex(ctrl, itemObj, curVp);
+      if (dupIdx >= 0) {
+        const existing = ctrl.items[dupIdx];
+        const targetId = hasExplicitId ? itemObj.id : existing.id;
+        if (existing.id !== targetId) {
+          ctrl.clearItemTimers(existing.id);
+          const prevDrag = ctrl.dragOffsets.get(existing.id);
+          if (prevDrag) {
+            ctrl.dragOffsets.delete(existing.id);
+            ctrl.dragOffsets.set(targetId, prevDrag);
+          }
+        }
+        itemObj.id = targetId;
+        ctrl.clearItemTimers(targetId);
+        ctrl.items[dupIdx] = itemObj;
+        return targetId;
+      }
+      const existingById = ctrl.items.findIndex((it) => it.id === itemObj.id);
+      ctrl.clearItemTimers(itemObj.id);
+      if (existingById >= 0) {
+        ctrl.items[existingById] = itemObj;
+      } else {
+        ctrl.items.push(itemObj);
+      }
+      return itemObj.id;
+    };
 
     for (const rawEntry of rawEntries) {
       if (!rawEntry || typeof rawEntry !== "object") continue;
@@ -7620,7 +8910,8 @@ function runPageAnnotationEngineInTab(rawSpec) {
         ctrl.clear(rawEntry.id ? String(rawEntry.id) : null);
         continue;
       }
-      const entryId = rawEntry.id ? String(rawEntry.id).trim() : `${entryAction === "tour" ? "tour" : "ann"}-${ctrl.seq++}`;
+      const hasExplicitId = rawEntry.id != null && String(rawEntry.id).trim().length > 0;
+      const entryId = hasExplicitId ? String(rawEntry.id).trim() : `${entryAction === "tour" ? "tour" : "ann"}-${ctrl.seq++}`;
       const color = getColorToken(rawEntry.color || spec.color);
       const ttlMs = Number(rawEntry.ttl_ms ?? rawEntry.ttlMs ?? spec.ttl_ms ?? spec.ttlMs ?? 0);
 
@@ -7630,12 +8921,22 @@ function runPageAnnotationEngineInTab(rawSpec) {
           warnings.push("Tour requires at least one step.");
           continue;
         }
+        ctrl.clearAllTimers();
+        ctrl.items = [];
+        ctrl.dragOffsets.clear();
         const startIdx = clamp(Math.floor(Number(rawEntry.start_index ?? rawEntry.startIndex) || 0), 0, steps.length - 1);
+        const tourDismissOn = normalizeDismissOn(rawEntry.dismiss_on ?? rawEntry.dismissOn ?? spec.dismiss_on ?? spec.dismissOn);
+        const explicitAdv = rawEntry.advance_on_click ?? rawEntry.advanceOnClick ?? spec.advance_on_click ?? spec.advanceOnClick;
         ctrl.tour = {
           id: entryId,
-          steps: steps.map((s) => ({ ...s, color: getColorToken(s.color || color) })),
+          steps: steps.map((s) => ({
+            ...s,
+            color: getColorToken(s.color || color),
+            dismissOn: normalizeDismissOn(s.dismiss_on ?? s.dismissOn ?? tourDismissOn),
+          })),
           index: startIdx,
-          advanceOnClick: Boolean(rawEntry.advance_on_click ?? rawEntry.advanceOnClick),
+          dismissOn: tourDismissOn,
+          advanceOnClick: explicitAdv !== undefined ? Boolean(explicitAdv) : tourDismissOn !== "manual",
         };
         const firstEl = resolveElementRef(ctrl.tour.steps[startIdx]);
         if (firstEl && ctrl.tour.steps[startIdx].scroll_into_view !== false && ctrl.tour.steps[startIdx].scrollIntoView !== false && !didScroll) {
@@ -7644,15 +8945,25 @@ function runPageAnnotationEngineInTab(rawSpec) {
             firstEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
           } catch {}
         }
+        if (isFiniteNum(ttlMs) && ttlMs > 0) {
+          ctrl.clearItemTimers(entryId);
+          const tId = setTimeout(() => {
+            ctrl.ttlTimers.delete(entryId);
+            ctrl.clear(entryId);
+          }, Math.min(300000, Math.max(200, ttlMs)));
+          ctrl.ttlTimers.set(entryId, tId);
+        }
         continue;
       }
 
       const normAction = entryAction === "pin" ? "callout" : entryAction === "path" ? "freehand" : entryAction;
+      const dismissOn = normalizeDismissOn(rawEntry.dismiss_on ?? rawEntry.dismissOn ?? spec.dismiss_on ?? spec.dismissOn);
       const itemObj = {
         ...rawEntry,
         id: entryId,
         action: normAction,
         color,
+        dismissOn,
         style: rawEntry.style || spec.style || "",
         dim: Boolean(rawEntry.dim ?? (rawEntries.length === 1 ? spec.dim : false)),
       };
@@ -7681,15 +8992,15 @@ function runPageAnnotationEngineInTab(rawSpec) {
         }
       }
 
-      ctrl.items = ctrl.items.filter((it) => it.id !== entryId);
-      ctrl.items.push(itemObj);
+      ctrl.tour = null;
+      const storedId = upsertItem(itemObj, hasExplicitId);
       if (isFiniteNum(ttlMs) && ttlMs > 0) {
-        if (ctrl.ttlTimers.has(entryId)) clearTimeout(ctrl.ttlTimers.get(entryId));
+        ctrl.clearItemTimers(storedId);
         const tId = setTimeout(() => {
-          ctrl.ttlTimers.delete(entryId);
-          ctrl.clear(entryId);
-        }, ttlMs);
-        ctrl.ttlTimers.set(entryId, tId);
+          ctrl.ttlTimers.delete(storedId);
+          ctrl.clear(storedId);
+        }, Math.min(300000, Math.max(200, ttlMs)));
+        ctrl.ttlTimers.set(storedId, tId);
       }
     }
 
@@ -8060,6 +9371,33 @@ async function getScheduledTasks() {
   return [];
 }
 
+function getDueScheduledTasks(tasks = []) {
+  return (Array.isArray(tasks) ? tasks : [])
+    .filter((t) => t && t.due === true)
+    .sort((a, b) => Number(b.dueAt || 0) - Number(a.dueAt || 0));
+}
+
+function broadcastDueTasks(tasks = []) {
+  const dueTasks = getDueScheduledTasks(tasks);
+  broadcastToSidePanels({ type: "sidepanel:dueTasksChanged", dueTasks, tasks });
+  broadcastToSidePanels({ type: "sidepanel:schedulesUpdated", tasks });
+  return dueTasks;
+}
+
+async function clearScheduledNotificationAndSnooze(taskId) {
+  if (!taskId) return;
+  if (chrome.notifications?.clear) {
+    try {
+      await chrome.notifications.clear(`${SCHEDULE_NOTIFICATION_PREFIX}${taskId}`);
+    } catch {}
+  }
+  if (chrome.alarms?.clear) {
+    try {
+      await chrome.alarms.clear(`${SCHEDULE_SNOOZE_PREFIX}${taskId}`);
+    } catch {}
+  }
+}
+
 async function syncScheduleAlarms() {
   const tasks = await getScheduledTasks();
   if (chrome.alarms?.getAll && chrome.alarms?.clear) {
@@ -8068,6 +9406,13 @@ async function syncScheduleAlarms() {
       for (const a of existing) {
         if (a.name?.startsWith(SCHEDULE_ALARM_PREFIX)) {
           const tid = a.name.slice(SCHEDULE_ALARM_PREFIX.length);
+          const match = tasks.find((t) => t.id === tid && t.enabled);
+          if (!match) {
+            await chrome.alarms.clear(a.name);
+          }
+        }
+        if (a.name?.startsWith(SCHEDULE_SNOOZE_PREFIX)) {
+          const tid = a.name.slice(SCHEDULE_SNOOZE_PREFIX.length);
           const match = tasks.find((t) => t.id === tid && t.enabled);
           if (!match) {
             await chrome.alarms.clear(a.name);
@@ -8107,6 +9452,7 @@ async function saveScheduledTask({
   const tasks = await getScheduledTasks();
   const taskId = id || `sched-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const existing = tasks.find((t) => t.id === taskId);
+  const isEnabled = Boolean(enabled);
   const record = {
     id: taskId,
     name: String(name).trim(),
@@ -8114,7 +9460,10 @@ async function saveScheduledTask({
     targetUrl: String(targetUrl || "").trim(),
     intervalMinutes: Math.max(1, Number(intervalMinutes) || 60),
     interactionMode: interactionMode === "chat" ? "chat" : "agent",
-    enabled: Boolean(enabled),
+    enabled: isEnabled,
+    due: isEnabled ? Boolean(existing?.due) : false,
+    dueAt: isEnabled ? existing?.dueAt || null : null,
+    snoozedUntil: isEnabled ? existing?.snoozedUntil || null : null,
     lastRunAt: existing?.lastRunAt || null,
     lastSessionId: existing?.lastSessionId || null,
     lastStatus: existing?.lastStatus || null,
@@ -8125,8 +9474,12 @@ async function saveScheduledTask({
   if (chrome.storage?.local?.set) {
     await chrome.storage.local.set({ agScheduledTasks: tasks });
   }
+  if (!isEnabled) {
+    await clearScheduledNotificationAndSnooze(taskId);
+  }
   await syncScheduleAlarms();
-  return { ok: true, task: record, tasks };
+  const dueTasks = broadcastDueTasks(tasks);
+  return { ok: true, task: record, tasks, dueTasks };
 }
 
 async function deleteScheduledTask({ id } = {}) {
@@ -8140,10 +9493,128 @@ async function deleteScheduledTask({ id } = {}) {
       await chrome.alarms.clear(`${SCHEDULE_ALARM_PREFIX}${id}`);
     } catch {}
   }
-  return { ok: true, tasks: filtered };
+  await clearScheduledNotificationAndSnooze(id);
+  const dueTasks = broadcastDueTasks(filtered);
+  return { ok: true, tasks: filtered, dueTasks };
 }
 
-async function executeScheduledTask(taskId) {
+/**
+ * Mark a scheduled reminder as due when its `chrome.alarms` timer fires.
+ * NEVER auto-executes unattended `session/prompt` loops; surfaces a Chrome notification
+ * and quiet Side Panel "Due now" banner for explicit 1-click human approval.
+ */
+async function markScheduledTaskDue(taskId) {
+  const tasks = await getScheduledTasks();
+  const task = tasks.find((t) => t.id === taskId);
+  if (!task || !task.enabled) {
+    return { ok: false, skipped: true };
+  }
+  task.due = true;
+  task.dueAt = Date.now();
+  task.snoozedUntil = null;
+  task.lastStatus = "due";
+  if (chrome.storage?.local?.set) {
+    await chrome.storage.local.set({ agScheduledTasks: tasks });
+  }
+  recordBrowserActivity({
+    kind: "schedule",
+    title: `Reminder due: ${task.name}`,
+    detail: task.prompt.slice(0, 96),
+    source: "schedule",
+  });
+  if (chrome.notifications?.create) {
+    try {
+      await chrome.notifications.create(`${SCHEDULE_NOTIFICATION_PREFIX}${task.id}`, {
+        type: "basic",
+        iconUrl: "icons/icon128.png",
+        title: `Reminder due: ${task.name}`,
+        message: task.prompt.slice(0, 140) || "Click to open Antigravity Side Panel and run.",
+        priority: 1,
+      });
+    } catch {}
+  }
+  const dueTasks = broadcastDueTasks(tasks);
+  return { ok: true, task, tasks, dueTasks };
+}
+
+async function snoozeScheduledTask(taskId, minutes = 15) {
+  const tasks = await getScheduledTasks();
+  const task = tasks.find((t) => t.id === taskId);
+  if (!task) throw new Error(`Scheduled task '${taskId}' not found`);
+  const mins = Math.max(1, Math.min(1440, Number(minutes) || 15));
+  task.due = false;
+  task.dueAt = null;
+  task.snoozedUntil = Date.now() + mins * 60_000;
+  task.lastStatus = `snoozed (${mins}m)`;
+  if (chrome.storage?.local?.set) {
+    await chrome.storage.local.set({ agScheduledTasks: tasks });
+  }
+  await clearScheduledNotificationAndSnooze(task.id);
+  if (chrome.alarms?.create) {
+    try {
+      chrome.alarms.create(`${SCHEDULE_SNOOZE_PREFIX}${task.id}`, {
+        delayInMinutes: mins,
+      });
+    } catch {}
+  }
+  const dueTasks = broadcastDueTasks(tasks);
+  return { ok: true, task, tasks, dueTasks };
+}
+
+async function dismissScheduledTaskDue(taskId) {
+  const tasks = await getScheduledTasks();
+  const task = tasks.find((t) => t.id === taskId);
+  if (!task) return { ok: false, error: `Scheduled task '${taskId}' not found` };
+  task.due = false;
+  task.dueAt = null;
+  task.snoozedUntil = null;
+  if (task.lastStatus === "due") {
+    task.lastStatus = "dismissed";
+  }
+  if (chrome.storage?.local?.set) {
+    await chrome.storage.local.set({ agScheduledTasks: tasks });
+  }
+  await clearScheduledNotificationAndSnooze(task.id);
+  const dueTasks = broadcastDueTasks(tasks);
+  return { ok: true, task, tasks, dueTasks };
+}
+
+async function openSidePanelForScheduledReminder(taskId) {
+  let targetTab = null;
+  try {
+    const activeTabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    targetTab = (Array.isArray(activeTabs) && activeTabs[0]) || null;
+    if (!targetTab) {
+      const anyTabs = await chrome.tabs.query({ active: true });
+      targetTab = (Array.isArray(anyTabs) && anyTabs[0]) || null;
+    }
+  } catch {}
+  if (targetTab?.windowId != null && chrome.windows?.update) {
+    try {
+      await chrome.windows.update(targetTab.windowId, { focused: true });
+    } catch {}
+  }
+  if (targetTab?.id) {
+    try {
+      if (chrome.sidePanel?.setOptions) {
+        await chrome.sidePanel.setOptions({
+          tabId: targetTab.id,
+          path: `sidepanel.html?tabId=${targetTab.id}`,
+          enabled: true,
+        });
+        configuredSidePanelTabIds.add(targetTab.id);
+      }
+      if (chrome.sidePanel?.open) {
+        await chrome.sidePanel.open({ tabId: targetTab.id });
+      }
+    } catch {}
+  }
+  const tasks = await getScheduledTasks();
+  broadcastDueTasks(tasks);
+  return { ok: true, taskId, tabId: targetTab?.id || null };
+}
+
+async function executeScheduledTask(taskId, { tabId = null } = {}) {
   const tasks = await getScheduledTasks();
   const task = tasks.find((t) => t.id === taskId);
   if (!task) throw new Error(`Scheduled task '${taskId}' not found`);
@@ -8168,19 +9639,23 @@ async function executeScheduledTask(taskId) {
     }
   }
 
+  task.due = false;
+  task.dueAt = null;
+  task.snoozedUntil = null;
   task.lastRunAt = Date.now();
   task.lastStatus = "running";
   if (chrome.storage?.local?.set) {
     await chrome.storage.local.set({ agScheduledTasks: tasks });
   }
-  broadcastToSidePanels({ type: "sidepanel:schedulesUpdated", tasks });
+  await clearScheduledNotificationAndSnooze(task.id);
+  broadcastDueTasks(tasks);
 
   try {
     const res = await runSidePanelPrompt({
+      tabId: tabId || targetTabId,
       userText: task.prompt,
       interactionMode: task.interactionMode || "agent",
-      permissionMode: task.permissionMode || "auto",
-      autoApprovePermissions: false,
+      modeId: normalizeAcpModeId(task.permissionMode || extensionSettings.defaultApprovalMode),
       includeActiveTab: Boolean(targetTabId),
       activeTabId: targetTabId,
       scheduledTaskName: task.name,
@@ -8200,14 +9675,14 @@ async function executeScheduledTask(taskId) {
     if (chrome.storage?.local?.set) {
       await chrome.storage.local.set({ agScheduledTasks: tasks });
     }
-    broadcastToSidePanels({ type: "sidepanel:schedulesUpdated", tasks });
+    broadcastDueTasks(tasks);
     return { ok: true, sessionId: res.sessionId, task };
   } catch (err) {
     task.lastStatus = `error: ${err?.message || String(err)}`;
     if (chrome.storage?.local?.set) {
       await chrome.storage.local.set({ agScheduledTasks: tasks });
     }
-    broadcastToSidePanels({ type: "sidepanel:schedulesUpdated", tasks });
+    broadcastDueTasks(tasks);
     throw err;
   }
 }
@@ -9743,8 +11218,7 @@ chrome.runtime.onConnect.addListener((port) => {
               tabId: portTabId,
               userText: question,
               interactionMode: "chat",
-              permissionMode: "auto",
-              autoApprovePermissions: false,
+              modeId: "default",
               includeActiveTab: false,
               includeSelection: Boolean(selectionText),
               selectionOverride: selectionText || null,
@@ -10159,9 +11633,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             inlineRec.isInlineOnly = false;
             inlineRec.interactionMode = "agent";
             inlineRec.updatedAt = Date.now();
-            if (wasInlineOnly) {
-              inlineRec.needsSidePanelPromptReload = true;
-            }
             clearInlineSessionBySessionId(sid);
             markChromeSessionDirty(sid);
             await flushChromeSessionsNow();
@@ -10336,6 +11807,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sessions: getChromeSessionsSummaryList(),
         shortcuts,
         schedules,
+        dueTasks: getDueScheduledTasks(schedules),
         agentStatus,
         sitePermissions: getSitePermissionsSnapshot(),
         settings: { ...extensionSettings },
@@ -10716,10 +12188,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           {
             sessionId: sid,
             cwd: effectiveCwd,
-            systemPromptAppend: buildSidePanelSystemPromptAppend({
-              customInstructions: extensionSettings.customInstructions,
-              isInlineAsk: false,
-            }),
           },
           18_000,
         );
@@ -10906,11 +12374,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === "sidepanel:setConfig") {
     const cfgPayload = msg.payload || {};
-    if (cfgPayload.sessionId && cfgPayload.permissionMode && chromeSessions.has(cfgPayload.sessionId)) {
-      chromeSessions.get(cfgPayload.sessionId).permissionMode = cfgPayload.permissionMode;
+    const hasModeUpdate = cfgPayload.modeId !== undefined || cfgPayload.permissionMode !== undefined;
+    const normModeId = hasModeUpdate ? normalizeAcpModeId(cfgPayload.modeId ?? cfgPayload.permissionMode) : undefined;
+    if (cfgPayload.sessionId && normModeId && chromeSessions.has(cfgPayload.sessionId)) {
+      chromeSessions.get(cfgPayload.sessionId).permissionMode = normModeId;
       schedulePersistChromeSessions(cfgPayload.sessionId);
     }
-    callNativeAgentRpc("agent.setConfig", cfgPayload, 8_000)
+    callNativeAgentRpc(
+      "agent.setConfig",
+      {
+        sessionId: cfgPayload.sessionId || null,
+        ...(normModeId ? { modeId: normModeId } : {}),
+        ...(cfgPayload.modelId !== undefined ? { modelId: cfgPayload.modelId } : {}),
+        ...(cfgPayload.thoughtLevel !== undefined ? { thoughtLevel: cfgPayload.thoughtLevel } : {}),
+        ...(cfgPayload.configId !== undefined ? { configId: cfgPayload.configId, value: cfgPayload.value } : {}),
+      },
+      8_000,
+    )
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
     return true;
@@ -11008,8 +12488,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg.type === "sidepanel:runScheduleNow") {
-    executeScheduledTask(msg.id)
+    executeScheduledTask(msg.id, { tabId: senderTabId || msg.tabId || null })
       .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+  if (msg.type === "sidepanel:snoozeSchedule") {
+    snoozeScheduledTask(msg.id, msg.minutes ?? 15)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+  if (msg.type === "sidepanel:dismissSchedule") {
+    dismissScheduledTaskDue(msg.id)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+  if (msg.type === "sidepanel:getDueTasks") {
+    getScheduledTasks()
+      .then((tasks) => sendResponse({ ok: true, dueTasks: getDueScheduledTasks(tasks), tasks }))
       .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
     return true;
   }
@@ -11017,7 +12515,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return false;
 });
 
-// Watchdog & Scheduled Task Alarms
+// Watchdog & Human-Triggered Scheduled Reminder Alarms (Zero unattended session/prompt execution)
 chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (!alarm?.name) return;
@@ -11030,9 +12528,27 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
   if (alarm.name.startsWith(SCHEDULE_ALARM_PREFIX)) {
     const taskId = alarm.name.slice(SCHEDULE_ALARM_PREFIX.length);
-    executeScheduledTask(taskId).catch(() => {});
+    markScheduledTaskDue(taskId).catch(() => {});
+    return;
+  }
+  if (alarm.name.startsWith(SCHEDULE_SNOOZE_PREFIX)) {
+    const taskId = alarm.name.slice(SCHEDULE_SNOOZE_PREFIX.length);
+    markScheduledTaskDue(taskId).catch(() => {});
   }
 });
+
+if (chrome.notifications?.onClicked?.addListener) {
+  chrome.notifications.onClicked.addListener((notificationId) => {
+    if (typeof notificationId !== "string" || !notificationId.startsWith(SCHEDULE_NOTIFICATION_PREFIX)) return;
+    const taskId = notificationId.slice(SCHEDULE_NOTIFICATION_PREFIX.length);
+    if (chrome.notifications?.clear) {
+      try {
+        chrome.notifications.clear(notificationId);
+      } catch {}
+    }
+    openSidePanelForScheduledReminder(taskId).catch(() => {});
+  });
+}
 
 chrome.runtime.onInstalled.addListener(() => {
   configureSidePanelBehavior();

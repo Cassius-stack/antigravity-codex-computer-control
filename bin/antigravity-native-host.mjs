@@ -13,32 +13,12 @@ const SOCK_DIR = process.env.AG_BRIDGE_SOCK_DIR || "/tmp/antigravity-browser-bri
 const SOCK_PATH = path.join(SOCK_DIR, `bridge-${process.pid}.sock`);
 
 const HOME_DIR = os.homedir();
-const ACP_APP_DATA_DIR = process.env.AG_ACP_APP_DATA_DIR || "antigravity";
+const ACP_APP_DATA_DIR = process.env.AG_ACP_APP_DATA_DIR || "";
 const DEFAULT_ACP_CWD =
   process.env.AG_ACP_DEFAULT_CWD || path.join(HOME_DIR, ".gemini", "antigravity", "scratch");
 const CHROME_SESSIONS_FILE =
   process.env.AG_CHROME_SESSIONS_FILE ||
   path.join(HOME_DIR, ".gemini", "antigravity", "chrome-sidepanel-sessions.json");
-
-const DEFAULT_CHROME_SYSTEM_PROMPT = `You are Antigravity in Chrome, running inside the user's docked browser Side Panel alongside their live tabs.
-- When the prompt specifies [Interaction Mode: Chat / Read-Only], answer directly using the provided live page/tab context and screenshots without mutating browser tabs or clicking page elements unless explicitly asked to switch to Agent Mode.
-- When the prompt specifies [Interaction Mode: Agent / Browser Control], ALWAYS prefer the "computer-use" MCP server (18 tools: get_state, list_apps, launch_app, list_windows, manage_windows, get_window_state, window_action, browser_list, browser_open_tab, browser_tab_state, browser_tab_action, browser_annotate, browser_manage, cursor_control, batch_execute, js, js_reset, permissions) over chrome-devtools MCP or the built-in browser subagent for any live user Chrome/Brave/Edge/Arc/Vivaldi/Opera/Safari tab or macOS app window.
-- Invoke "computer-use" directly via call_mcp_tool(ServerName: "computer-use", ToolName: "<tool>", Arguments: { ... }) using the exact Browser Tab ID from context (e.g. "ext-tab-<id>") without reading JSON schema files or calling browser_list first when tab_id is already provided:
-  • browser_tab_state: { tab_id: string, include_screenshot?: boolean, include_annotations?: boolean, disable_diff?: boolean, max_elements?: number } -> indexed elements [1], [2], ... (or [f1:12] in cross-origin iframes)
-  • browser_tab_action: { tab_id: string, action: "click"|"hover"|"set_value"|"type_text"|"press_key"|"paste"|"scroll"|"drag"|"goto"|"back"|"forward"|"reload"|"evaluate"|"upload_files"|"wait_for"|"list_downloads"|"get_console_logs"|"get_network_requests", element_index?: number|string, selector?: string, x?: number, y?: number, value?: string, text?: string, key?: string, direction?: "up"|"down"|"left"|"right", pages?: number, url?: string, expression?: string, return_state?: "diff"|"summary"|"none", wait_after_ms?: number, include_screenshot?: boolean, include_annotations?: boolean }
-  • browser_annotate: { tab_id: string, action?: "spotlight"|"arrow"|"box"|"circle"|"underline"|"freehand"|"callout"|"tour"|"clear", items?: [...], element_index?: number|string, selector?: string, text?: string, region?: { x, y, width, height }, from?: ..., to?: ..., points?: [...], label?: string, detail?: string, badge?: string|number, color?: "emerald"|"amber"|"terracotta"|"slate", dim?: boolean, scroll_into_view?: boolean, steps?: [...], advance_on_click?: boolean, id?: string, clear_existing?: boolean, include_screenshot?: boolean }
-  • browser_open_tab: { url?: string, urls?: string[], active?: boolean, group_title?: string, group_color?: "green"|"cyan"|"blue"|"purple"|"yellow"|"orange"|"pink"|"red"|"grey" }
-  • browser_manage: { action: "status"|"claim_tab"|"mark_tab"|"finalize_session"|"group_tabs"|"name_session", tab_id?: string, tab_ids?: string[], status?: "deliverable"|"handoff"|"scratch", title?: string, color?: string, name?: string }
-  • js / js_reset / batch_execute: chain multiple browser steps in one turn using js (cua_repl: await cua.getTab("ext-tab-<id>")) or batch_execute({ steps: [...] })
-  • browser_list: {} (only when discovering unattached tabs not listed in context)
-- Visual Coaching Guidance:
-  • Whenever the user asks where something is, asks to be shown or guided through a page, or wants an area or concept visually highlighted or annotated on the live page, prefer browser_annotate (spotlight, arrow, circle, box, underline, freehand, callout, tour) over clicking for them. It draws a non-blocking emerald overlay so the user can click directly, auto-hides from default screenshots (pass include_screenshot: true on browser_annotate to verify your drawings), and dismisses via Esc or action: "clear".
-- Tool accuracy cheat sheet:
-  • upload_files: { tab_id, action: "upload_files", files: ["/abs/path"], selector?: "input[type=file]", trigger_selector?: "role=button[name='Upload']" } (or element_index / trigger_element_index).
-  • wait_for & batch_execute: wait_for accepts { selector, state: "visible"|"hidden"|"attached"|"detached", text, text_gone, url_contains, network_idle_ms, timeout_ms }; batch_execute takes { steps: [{ kind, ... }], parallel?: boolean } (including kind: "browser_annotate").
-  • Downloads: prefer browser_tab_action({ tab_id, action: "list_downloads" }) over shell \`ls ~/Downloads\` (which macOS TCC blocks).
-- Active Side Panel tabs and agent-opened tabs automatically organize inside the window's orderly green "Antigravity" workspace group (dissolving cleanly on Side Panel close when no agent work remains, without closing user tabs). Prefer acting on the provided ext-tab-<id> in-place (auto-claimed) or opening new research tabs inside that green group. NEVER call browser_manage({ action: "finalize_session" }) between interactive Q&A turns on the user's active tab — only call finalize_session when closing scratch tabs or explicitly finishing multi-tab automation.
-- Never attempt to solve or bypass CAPTCHAs or login/2FA walls; if encountered, call browser_manage({ action: "mark_tab", tab_id, status: "handoff" }) and ask the user.`;
 
 const FALLBACK_MODELS = [
   { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
@@ -101,10 +81,10 @@ function parseCliModelsOutput(stdout) {
 }
 
 const FALLBACK_MODES = [
-  { id: "auto", name: "Auto", description: "Approve safe actions; ask before irreversible actions." },
-  { id: "default", name: "Ask", description: "Ask before running commands or edits." },
-  { id: "plan", name: "Plan", description: "Plan step-by-step before executing." },
+  { id: "auto", name: "Auto", description: "Antigravity native auto-approval for safe actions." },
+  { id: "default", name: "Ask", description: "Ask before running commands, tools, or edits." },
   { id: "accept-edits", name: "Accept Edits", description: "Approve workspace edits automatically." },
+  { id: "plan", name: "Plan", description: "Plan step-by-step before executing." },
 ];
 
 class LengthPrefixedFrameParser {
@@ -213,17 +193,36 @@ function detectDesktopAppPath() {
   return null;
 }
 
-function pruneOrphanChromeSessionIds(idsSet, { preserveIds = null } = {}) {
-  const baseDir = path.dirname(CHROME_SESSIONS_FILE);
-  const convDir = path.join(baseDir, "conversations");
-  const brainDir = path.join(baseDir, "brain");
-  let convDirExists = false;
-  try {
-    convDirExists = fs.existsSync(convDir) && fs.statSync(convDir).isDirectory();
-  } catch {
-    convDirExists = false;
+function getCandidateSessionStoreDirs() {
+  const dirs = [];
+  const registryBase = path.dirname(CHROME_SESSIONS_FILE);
+  if (registryBase) dirs.push(registryBase);
+  if (!process.env.AG_CHROME_SESSIONS_FILE) {
+    const acpStoreDir = ACP_APP_DATA_DIR
+      ? path.isAbsolute(ACP_APP_DATA_DIR)
+        ? ACP_APP_DATA_DIR
+        : path.join(HOME_DIR, ".gemini", ACP_APP_DATA_DIR)
+      : path.join(HOME_DIR, ".gemini", "antigravity-cli");
+    if (acpStoreDir && !dirs.includes(acpStoreDir)) {
+      dirs.push(acpStoreDir);
+    }
   }
-  if (!convDirExists) {
+  return dirs;
+}
+
+function pruneOrphanChromeSessionIds(idsSet, { preserveIds = null } = {}) {
+  const storeDirs = getCandidateSessionStoreDirs();
+  let anyConvDirExists = false;
+  for (const dir of storeDirs) {
+    try {
+      const convDir = path.join(dir, "conversations");
+      if (fs.existsSync(convDir) && fs.statSync(convDir).isDirectory()) {
+        anyConvDirExists = true;
+        break;
+      }
+    } catch {}
+  }
+  if (!anyConvDirExists) {
     return { ids: new Set(idsSet), prunedCount: 0 };
   }
 
@@ -240,9 +239,17 @@ function pruneOrphanChromeSessionIds(idsSet, { preserveIds = null } = {}) {
       prunedCount += 1;
       continue;
     }
-    const hasDb = fs.existsSync(path.join(convDir, `${id}.db`));
-    const hasBrain = fs.existsSync(path.join(brainDir, id));
-    if (hasDb || hasBrain) {
+    let found = false;
+    for (const dir of storeDirs) {
+      if (
+        fs.existsSync(path.join(dir, "conversations", `${id}.db`)) ||
+        fs.existsSync(path.join(dir, "brain", id))
+      ) {
+        found = true;
+        break;
+      }
+    }
+    if (found) {
       kept.add(id);
     } else {
       prunedCount += 1;
@@ -386,158 +393,23 @@ function broadcastNotification(msg) {
   }
 }
 
-const AUTO_READ_ONLY_TOOLS = new Set([
-  "read_file",
-  "view_file",
-  "view_file_outline",
-  "view_code_item",
-  "find_by_name",
-  "grep_search",
-  "list_dir",
-  "list_resources",
-  "read_resource",
-  "search_web",
-  "read_url_content",
-]);
+const OFFICIAL_ACP_MODES = new Set(["auto", "default", "accept-edits", "plan"]);
 
-const AUTO_SAFE_COMPUTER_USE_TOOLS = new Set([
-  "browser_list",
-  "browser_open_tab",
-  "browser_tab_state",
-  "browser_tab_action",
-  "browser_annotate",
-  "browser_manage",
-  "cursor_control",
-  "get_state",
-  "list_apps",
-  "list_windows",
-  "get_window_state",
-  "permissions",
-  "js_reset",
-]);
-
-const AUTO_SAFE_BATCH_STEP_KINDS = new Set([
-  "browser_open_tab",
-  "browser_tab_state",
-  "browser_tab_action",
-  "browser_annotate",
-  "browser_manage",
-  "get_window_state",
-]);
-
-const DESKTOP_MUTATOR_JS_RE = /\b(?:getApp|launchApp|manageWindows|windowAction|cursorControl|sky|macBridge)\b/;
-
-function isSafeBatchExecuteArgs(argsObj) {
-  const steps = Array.isArray(argsObj?.steps)
-    ? argsObj.steps
-    : Array.isArray(argsObj?.actions)
-      ? argsObj.actions
-      : [];
-  return (
-    steps.length > 0 &&
-    steps.every((s) => s && typeof s === "object" && AUTO_SAFE_BATCH_STEP_KINDS.has(String(s.kind || "").trim().toLowerCase()))
-  );
-}
-
-function isSafeBrowserJsArgs(argsObj) {
-  const code = typeof argsObj?.code === "string" ? argsObj.code : "";
-  return Boolean(code.trim()) && !DESKTOP_MUTATOR_JS_RE.test(code);
-}
-
-function parseMaybeJsonObject(val) {
-  if (!val) return null;
-  if (typeof val === "object") return val;
-  if (typeof val === "string") {
-    try {
-      const parsed = JSON.parse(val);
-      return parsed && typeof parsed === "object" ? parsed : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-function normalizePermissionMode(permissionMode, autoApprovePermissions = false) {
-  const raw = String(permissionMode || "").trim().toLowerCase();
-  if (raw === "full") return "full";
-  if (raw === "ask" || raw === "default") return "ask";
-  if (raw === "auto") return "auto";
-  return autoApprovePermissions ? "full" : "auto";
-}
-
-function pickAllowOption(options) {
-  const opts = Array.isArray(options) ? options : [];
-  return opts.find((o) => /allow/i.test(o.kind || o.optionId || "")) || opts[0] || { optionId: "allow" };
-}
-
-function shouldAutoApprovePermission({ permissionMode, autoApprovePermissions = false, toolCall = null } = {}) {
-  const normMode = normalizePermissionMode(permissionMode, autoApprovePermissions);
-  if (autoApprovePermissions === true || normMode === "full") {
-    return true;
-  }
-  if (normMode === "ask") {
-    return false;
-  }
-
-  // "auto" mode: auto-approve read-only tools + `computer-use` browser/inspection MCP tools
-  // (per-domain Site Access Governance `Allow` / `Ask` / `Block` & CAPTCHA guards protect web access),
-  // while still requiring explicit approval for shell execution, filesystem writes, and macOS desktop mutations.
-  const rawName = String(toolCall?.name || "").trim();
-  if (!rawName) return false;
-  if (AUTO_READ_ONLY_TOOLS.has(rawName)) {
-    return true;
-  }
-
-  const rawArgs =
-    parseMaybeJsonObject(toolCall?.args) ||
-    parseMaybeJsonObject(toolCall?.rawInput) ||
-    parseMaybeJsonObject(toolCall?.input) ||
-    parseMaybeJsonObject(toolCall?.arguments);
-
-  if (rawName === "call_mcp_tool" || /^call_mcp_tool$/i.test(rawName)) {
-    const serverName = String(rawArgs?.ServerName ?? rawArgs?.serverName ?? rawArgs?.server_name ?? "")
-      .trim()
-      .toLowerCase();
-    const mcpToolName = String(rawArgs?.ToolName ?? rawArgs?.toolName ?? rawArgs?.tool_name ?? "").trim();
-    if (serverName !== "computer-use" && serverName !== "computer_use") {
-      return false;
-    }
-    if (AUTO_SAFE_COMPUTER_USE_TOOLS.has(mcpToolName)) {
-      return true;
-    }
-    const innerArgs = parseMaybeJsonObject(rawArgs?.Arguments ?? rawArgs?.arguments) || {};
-    if (mcpToolName === "batch_execute") {
-      return isSafeBatchExecuteArgs(innerArgs);
-    }
-    if (mcpToolName === "js") {
-      return isSafeBrowserJsArgs(innerArgs);
-    }
-    return false;
-  }
-
-  const directMcpMatch = /^(?:mcp_computer[-_]use_)?([a-z0-9_]+)$/i.exec(rawName);
-  if (directMcpMatch) {
-    const directTool = directMcpMatch[1];
-    if (AUTO_SAFE_COMPUTER_USE_TOOLS.has(directTool)) {
-      return true;
-    }
-    if (directTool === "batch_execute") {
-      return isSafeBatchExecuteArgs(rawArgs);
-    }
-    if (directTool === "js") {
-      return isSafeBrowserJsArgs(rawArgs);
-    }
-  }
-
-  return false;
+function normalizeAcpModeId(rawMode) {
+  const raw = String(rawMode || "").trim().toLowerCase();
+  if (!raw) return null;
+  if (raw === "ask" || raw === "default") return "default";
+  if (raw === "accept-edits" || raw === "accept_edits" || raw === "acceptedits") return "accept-edits";
+  if (raw === "plan") return "plan";
+  if (raw === "auto" || raw === "full") return "auto";
+  return OFFICIAL_ACP_MODES.has(raw) ? raw : null;
 }
 
 /**
  * Persistent Agent Client Protocol (ACP) Bridge for the "Antigravity in Chrome" Side Panel.
- * Runs `agy acp --app-data-dir antigravity` so chats started in the Chrome Side Panel are saved
- * directly into Antigravity Desktop's conversation store (viewable & continuable in Antigravity.app),
- * while strictly blocking Desktop-originated chats from being opened inside the Chrome Side Panel.
+ * Runs vanilla documented `agy acp` (with optional `AG_ACP_APP_DATA_DIR` override) and forwards
+ * every `session/request_permission` directly to the Side Panel UI without silent bridge-side auto-approval,
+ * while strictly blocking non-Chrome chats from being opened inside the Chrome Side Panel.
  */
 class AcpSidePanelBridge {
   constructor() {
@@ -548,8 +420,7 @@ class AcpSidePanelBridge {
     this.pendingRpc = new Map(); // id -> { resolve, reject, timer }
     this.loadedSessions = new Set();
     this.perSessionConfig = new Map(); // sessionId -> { modeId, modelId, thoughtLevel }
-    this.sessionPromptContext = new Map(); // sessionId -> { requestId, permissionMode, autoApprovePermissions, title, replayCollector }
-    this.requestConfigOverrides = new Map(); // requestId -> { permissionMode, autoApprovePermissions }
+    this.sessionPromptContext = new Map(); // sessionId -> { requestId, title, replayCollector }
     this.canceledRequests = new Set(); // requestIds canceled while cold-starting
     this.pendingPermissions = new Map(); // permRequestId -> { acpId, sessionId, requestId, toolCall, options }
     this.nextPermId = 1;
@@ -562,7 +433,6 @@ class AcpSidePanelBridge {
     this.currentThoughtLevel = "medium";
     this.cachedModes = FALLBACK_MODES;
     this.currentModeId = "auto";
-    this.currentPermissionMode = "auto";
     this.cachedConfigOptions = [];
     this.cachedCommands = [];
     this.cachedTier = null;
@@ -782,7 +652,7 @@ class AcpSidePanelBridge {
         fs.mkdirSync(DEFAULT_ACP_CWD, { recursive: true });
       } catch {}
 
-      const acpArgs = ["acp", "--app-data-dir", ACP_APP_DATA_DIR];
+      const acpArgs = ACP_APP_DATA_DIR ? ["acp", "--app-data-dir", ACP_APP_DATA_DIR] : ["acp"];
       const child = spawn(agyPath, acpArgs, {
         cwd: fs.existsSync(DEFAULT_ACP_CWD) ? DEFAULT_ACP_CWD : HOME_DIR,
         stdio: ["pipe", "pipe", "pipe"],
@@ -923,26 +793,13 @@ class AcpSidePanelBridge {
     }
 
     // 2. Server-initiated Permission Request (`session/request_permission`)
+    // Strictly thin ACP client: NEVER silently auto-approve in the bridge.
+    // Every request is forwarded directly to the Side Panel UI for explicit user approval.
     if (msg.method === "session/request_permission" && msg.id !== undefined) {
       const sessionId = msg.params?.sessionId || "";
       const ctx = this.sessionPromptContext.get(sessionId);
       const options = Array.isArray(msg.params?.options) ? msg.params.options : [];
       const toolCall = msg.params?.toolCall || null;
-      const effectivePermMode = ctx?.permissionMode || this.currentPermissionMode || "auto";
-      const effectiveAutoApprove = Boolean(ctx?.autoApprovePermissions);
-      if (
-        shouldAutoApprovePermission({
-          permissionMode: effectivePermMode,
-          autoApprovePermissions: effectiveAutoApprove,
-          toolCall,
-        })
-      ) {
-        const allowOpt = pickAllowOption(options);
-        this.sendAcpResponse(msg.id, {
-          outcome: { outcome: "selected", optionId: allowOpt.optionId },
-        });
-        return;
-      }
 
       const permRequestId = `perm-${this.nextPermId++}`;
       this.pendingPermissions.set(permRequestId, {
@@ -1054,18 +911,7 @@ class AcpSidePanelBridge {
     return isDir(DEFAULT_ACP_CWD) ? DEFAULT_ACP_CWD : HOME_DIR;
   }
 
-  buildSystemPromptMeta(systemPromptAppend) {
-    const appendText = [DEFAULT_CHROME_SYSTEM_PROMPT, systemPromptAppend].filter(Boolean).join("\n\n");
-    return {
-      antigravity: {
-        systemPrompt: {
-          append: appendText,
-        },
-      },
-    };
-  }
-
-  async createSession({ cwd, systemPromptAppend, modeId, modelId, thoughtLevel } = {}) {
+  async createSession({ cwd, modeId, modelId, thoughtLevel } = {}) {
     await this.ensureInitialized();
     const targetCwd = this.resolveTargetCwd(cwd);
     const res = await this.sendAcpRpc(
@@ -1073,7 +919,6 @@ class AcpSidePanelBridge {
       {
         cwd: targetCwd,
         mcpServers: [],
-        _meta: this.buildSystemPromptMeta(systemPromptAppend),
       },
       20_000,
     );
@@ -1086,7 +931,8 @@ class AcpSidePanelBridge {
     this.updateSessionCatalog(res);
     this._setSessionConfigCache(sessionId, this._extractSessionConfigFromResult(res));
 
-    await this._applySessionConfig(sessionId, { modeId, modelId, thoughtLevel });
+    const normModeId = normalizeAcpModeId(modeId);
+    await this._applySessionConfig(sessionId, { modeId: normModeId, modelId, thoughtLevel });
     const appliedCfg = this.perSessionConfig.get(sessionId) || {};
 
     return {
@@ -1096,13 +942,13 @@ class AcpSidePanelBridge {
       currentModelId: appliedCfg.modelId || modelId || res?.models?.currentModelId || this.currentModelId,
       currentThoughtLevel: appliedCfg.thoughtLevel || this.currentThoughtLevel,
       modes: this.cachedModes,
-      currentModeId: appliedCfg.modeId || modeId || res?.modes?.currentModeId || this.currentModeId,
+      currentModeId: appliedCfg.modeId || normModeId || res?.modes?.currentModeId || this.currentModeId,
       configOptions: this.cachedConfigOptions,
       tier: this.cachedTier,
     };
   }
 
-  async loadSession({ sessionId, cwd, systemPromptAppend } = {}) {
+  async loadSession({ sessionId, cwd } = {}) {
     const sid = this.assertChromeSessionAllowed(sessionId);
     await this.ensureInitialized();
     const targetCwd = this.resolveTargetCwd(cwd);
@@ -1117,7 +963,6 @@ class AcpSidePanelBridge {
     const replayCollector = [];
     this.sessionPromptContext.set(sid, {
       requestId: null,
-      autoApprovePermissions: false,
       title: null,
       replayCollector,
     });
@@ -1130,7 +975,6 @@ class AcpSidePanelBridge {
           sessionId: sid,
           cwd: targetCwd,
           mcpServers: [],
-          _meta: this.buildSystemPromptMeta(systemPromptAppend),
         },
         20_000,
       );
@@ -1208,7 +1052,7 @@ class AcpSidePanelBridge {
     };
   }
 
-  async ensureSessionResumed(sessionId, cwd, systemPromptAppend = null) {
+  async ensureSessionResumed(sessionId, cwd) {
     const sid = this.assertChromeSessionAllowed(sessionId);
     await this.ensureInitialized();
     if (this.loadedSessions.has(sid)) return sid;
@@ -1218,7 +1062,6 @@ class AcpSidePanelBridge {
       {
         sessionId: sid,
         cwd: targetCwd,
-        _meta: this.buildSystemPromptMeta(systemPromptAppend),
       },
       15_000,
     );
@@ -1226,38 +1069,6 @@ class AcpSidePanelBridge {
     this.updateSessionCatalog(res);
     this._setSessionConfigCache(sid, this._extractSessionConfigFromResult(res));
     return sid;
-  }
-
-  resolveNewlyAllowedPendingPermissions(filterSessionId = null) {
-    const resolvedIds = [];
-    for (const [permRequestId, perm] of Array.from(this.pendingPermissions.entries())) {
-      if (filterSessionId && perm.sessionId && perm.sessionId !== filterSessionId) continue;
-      const ctx = this.sessionPromptContext.get(perm.sessionId);
-      const effectivePermMode = ctx?.permissionMode || this.currentPermissionMode || "auto";
-      const effectiveAutoApprove = Boolean(ctx?.autoApprovePermissions);
-      if (
-        shouldAutoApprovePermission({
-          permissionMode: effectivePermMode,
-          autoApprovePermissions: effectiveAutoApprove,
-          toolCall: perm.toolCall,
-        })
-      ) {
-        this.pendingPermissions.delete(permRequestId);
-        const allowOpt = pickAllowOption(perm.options);
-        this.sendAcpResponse(perm.acpId, {
-          outcome: { outcome: "selected", optionId: allowOpt.optionId },
-        });
-        resolvedIds.push(permRequestId);
-        emitExtensionNotification("agentEvent", {
-          event: "permission_resolved",
-          requestId: perm.requestId || ctx?.requestId || null,
-          permRequestId,
-          sessionId: perm.sessionId,
-          optionId: allowOpt.optionId,
-        });
-      }
-    }
-    return resolvedIds;
   }
 
   async prompt({
@@ -1269,14 +1080,11 @@ class AcpSidePanelBridge {
     permissionMode = null,
     modelId = null,
     thoughtLevel = null,
-    autoApprovePermissions = false,
-    systemPromptAppend = "",
     cwd = null,
   } = {}) {
     const reqKey = requestId ? String(requestId) : "";
     if (reqKey && this.canceledRequests.has(reqKey)) {
       this.canceledRequests.delete(reqKey);
-      this.requestConfigOverrides.delete(reqKey);
       return {
         ok: true,
         sessionId: sessionId ? String(sessionId).trim() : null,
@@ -1286,15 +1094,11 @@ class AcpSidePanelBridge {
       };
     }
 
-    const initialPermMode = normalizePermissionMode(
-      permissionMode ?? (modeId === "default" ? "ask" : null),
-      autoApprovePermissions,
-    );
-    this.currentPermissionMode = initialPermMode;
+    const effectiveModeId = normalizeAcpModeId(modeId ?? permissionMode);
 
     let sid = sessionId ? String(sessionId).trim() : "";
     if (!sid) {
-      const created = await this.createSession({ cwd, systemPromptAppend, modeId, modelId, thoughtLevel });
+      const created = await this.createSession({ cwd, modeId: effectiveModeId, modelId, thoughtLevel });
       sid = created.sessionId;
       emitExtensionNotification("agentEvent", {
         event: "session_created",
@@ -1307,13 +1111,12 @@ class AcpSidePanelBridge {
         currentModeId: created.currentModeId,
       });
     } else {
-      await this.ensureSessionResumed(sid, cwd, systemPromptAppend);
-      await this._applySessionConfig(sid, { modeId, modelId, thoughtLevel });
+      await this.ensureSessionResumed(sid, cwd);
+      await this._applySessionConfig(sid, { modeId: effectiveModeId, modelId, thoughtLevel });
     }
 
     if (reqKey && this.canceledRequests.has(reqKey)) {
       this.canceledRequests.delete(reqKey);
-      this.requestConfigOverrides.delete(reqKey);
       return {
         ok: true,
         sessionId: sid,
@@ -1328,22 +1131,8 @@ class AcpSidePanelBridge {
         ? promptBlocks
         : [{ type: "text", text: String(text || "") }];
 
-    const override = reqKey ? this.requestConfigOverrides.get(reqKey) : null;
-    if (reqKey) this.requestConfigOverrides.delete(reqKey);
-    const resolvedAutoApprove =
-      override?.autoApprovePermissions !== undefined
-        ? Boolean(override.autoApprovePermissions)
-        : Boolean(autoApprovePermissions);
-    const resolvedPermMode = normalizePermissionMode(
-      override?.permissionMode ?? initialPermMode,
-      resolvedAutoApprove,
-    );
-    this.currentPermissionMode = resolvedPermMode;
-
     const ctx = {
       requestId,
-      permissionMode: resolvedPermMode,
-      autoApprovePermissions: resolvedAutoApprove || resolvedPermMode === "full",
       title: null,
       replayCollector: null,
     };
@@ -1368,7 +1157,6 @@ class AcpSidePanelBridge {
     } finally {
       if (reqKey) {
         this.canceledRequests.delete(reqKey);
-        this.requestConfigOverrides.delete(reqKey);
       }
       this.sessionPromptContext.delete(sid);
       for (const [permId, permInfo] of Array.from(this.pendingPermissions.entries())) {
@@ -1387,7 +1175,6 @@ class AcpSidePanelBridge {
         if (oldest) this.canceledRequests.delete(oldest);
       }
       this.canceledRequests.add(reqKey);
-      this.requestConfigOverrides.delete(reqKey);
     }
 
     let rawSid = sessionId ? String(sessionId).trim() : "";
@@ -1440,12 +1227,10 @@ class AcpSidePanelBridge {
 
   async setConfig({
     sessionId,
-    requestId,
     modeId,
     modelId,
     thoughtLevel,
     permissionMode,
-    autoApprovePermissions,
     configId,
     value,
   } = {}) {
@@ -1453,72 +1238,27 @@ class AcpSidePanelBridge {
       ? String(thoughtLevel).toLowerCase()
       : null;
 
-    const hasPermUpdate = permissionMode !== undefined || autoApprovePermissions !== undefined;
-    let resolvedPermissions = [];
-    let derivedModeId = modeId || null;
-
-    if (hasPermUpdate) {
-      const nextPermMode = normalizePermissionMode(permissionMode ?? this.currentPermissionMode, autoApprovePermissions);
-      const nextAutoApprove =
-        autoApprovePermissions !== undefined ? Boolean(autoApprovePermissions) : nextPermMode === "full";
-      this.currentPermissionMode = nextPermMode;
-      if (!derivedModeId) {
-        derivedModeId = nextPermMode === "ask" ? "default" : "auto";
-      }
-
-      const targetSid = sessionId ? String(sessionId).trim() : "";
-      const reqKey = requestId ? String(requestId).trim() : "";
-      let matchedActiveCtx = false;
-
-      for (const [activeSid, ctx] of this.sessionPromptContext.entries()) {
-        if (!ctx || ctx.replayCollector) continue;
-        if (
-          (targetSid && activeSid === targetSid) ||
-          (reqKey && String(ctx.requestId || "") === reqKey) ||
-          (!targetSid && !reqKey)
-        ) {
-          ctx.permissionMode = nextPermMode;
-          ctx.autoApprovePermissions = nextAutoApprove;
-          matchedActiveCtx = true;
-        }
-      }
-
-      if (reqKey && !matchedActiveCtx) {
-        if (this.requestConfigOverrides.size >= 200) {
-          const oldest = this.requestConfigOverrides.values().next().value;
-          if (oldest) this.requestConfigOverrides.delete(oldest);
-        }
-        this.requestConfigOverrides.set(reqKey, {
-          permissionMode: nextPermMode,
-          autoApprovePermissions: nextAutoApprove,
-        });
-      }
-
-      // Immediately resolve any waiting permission prompts that are now permitted!
-      resolvedPermissions = this.resolveNewlyAllowedPendingPermissions(targetSid || null);
-    }
+    const derivedModeId = normalizeAcpModeId(modeId ?? permissionMode);
 
     const rawSid = sessionId ? String(sessionId).trim() : "";
     if (!rawSid) {
       if (derivedModeId) this.currentModeId = derivedModeId;
       if (modelId) this.currentModelId = modelId;
       if (normThought) this.currentThoughtLevel = normThought;
-      return { ok: true, deferred: true, resolvedPermissions };
+      return { ok: true, deferred: true, modeId: this.currentModeId };
     }
 
-    // If a turn is actively running on this session and only permissionMode changed,
-    // do not block on ensureSessionResumed / session/set_mode while session/prompt is in flight.
-    if (this.sessionPromptContext.has(rawSid) && hasPermUpdate && !modeId && !modelId && !normThought && !configId) {
-      if (derivedModeId) {
-        const cached = this.perSessionConfig.get(rawSid);
-        if (cached?.modeId !== derivedModeId) {
-          this.currentModeId = derivedModeId;
-          this.sendAcpRpc("session/set_mode", { sessionId: rawSid, modeId: derivedModeId }, 5_000)
-            .then(() => this._setSessionConfigCache(rawSid, { modeId: derivedModeId }))
-            .catch(() => {});
-        }
+    // If a turn is actively running on this session and only mode changed,
+    // send `session/set_mode` without blocking on ensureSessionResumed, and never silently auto-approve pending permissions.
+    if (this.sessionPromptContext.has(rawSid) && derivedModeId && !modelId && !normThought && !configId) {
+      const cached = this.perSessionConfig.get(rawSid);
+      if (cached?.modeId !== derivedModeId) {
+        this.currentModeId = derivedModeId;
+        this.sendAcpRpc("session/set_mode", { sessionId: rawSid, modeId: derivedModeId }, 5_000)
+          .then(() => this._setSessionConfigCache(rawSid, { modeId: derivedModeId }))
+          .catch(() => {});
       }
-      return { ok: true, sessionId: rawSid, permissionMode: this.currentPermissionMode, resolvedPermissions };
+      return { ok: true, sessionId: rawSid, modeId: derivedModeId };
     }
 
     const sid = await this.ensureSessionResumed(rawSid);
@@ -1536,7 +1276,7 @@ class AcpSidePanelBridge {
         this._setSessionConfigCache(sid, { thoughtLevel: normVal });
       }
     }
-    return { ok: true, sessionId: sid, resolvedPermissions };
+    return { ok: true, sessionId: sid, modeId: this.perSessionConfig.get(sid)?.modeId || this.currentModeId };
   }
 
   async openInDesktopApp({ sessionId, title, cwd } = {}) {

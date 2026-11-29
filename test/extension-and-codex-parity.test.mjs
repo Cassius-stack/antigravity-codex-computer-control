@@ -117,6 +117,8 @@ function launchNativeHostWithRealExtension({
   const sessionStorageMap = { ...initialSessionStorage };
   const localStorageMap = { ...initialLocalStorage };
   const createdAlarms = new Map();
+  const createdNotifications = new Map();
+  const notificationsOnClicked = makeEvent();
   let sidePanelBehavior = null;
 
   for (const g of initialTabGroups) {
@@ -269,6 +271,15 @@ function launchNativeHostWithRealExtension({
       getAll: async () => Array.from(createdAlarms.entries()).map(([name, info]) => ({ name, ...info })),
       clear: async (name) => createdAlarms.delete(name),
       onAlarm: alarmsOnAlarm,
+    },
+    notifications: {
+      create: async (id, opts) => {
+        const nid = id || `notif-${createdNotifications.size + 1}`;
+        createdNotifications.set(nid, { id: nid, ...opts });
+        return nid;
+      },
+      clear: async (id) => createdNotifications.delete(id),
+      onClicked: notificationsOnClicked,
     },
     storage: {
       session: {
@@ -621,6 +632,8 @@ function launchNativeHostWithRealExtension({
     cookies,
     bookmarks,
     createdAlarms,
+    createdNotifications,
+    notificationsOnClicked,
     executedScripts,
     alarmsOnAlarm,
     tabsOnCreated,
@@ -787,6 +800,7 @@ test("Manifest, Antigravity Plugin Schema, and Browser Safety & CAPTCHA Policy v
     "scripting",
     "nativeMessaging",
     "alarms",
+    "notifications",
     "offscreen",
   ]) {
     assert.ok(extManifest.permissions.includes(perm), `extension/manifest.json missing permission '${perm}'`);
@@ -831,6 +845,7 @@ test("Manifest, Antigravity Plugin Schema, and Browser Safety & CAPTCHA Policy v
   assert.equal(agentsRule.startsWith("---"), false, "plugin/rules/AGENTS.md must be plain markdown without frontmatter");
   assert.ok(fs.existsSync(path.join(PROJECT_ROOT, "plugin", "skills", "computer-use", "SKILL.md")));
   assert.ok(fs.existsSync(path.join(PROJECT_ROOT, "plugin", "skills", "browser-control", "SKILL.md")));
+  assert.ok(fs.existsSync(path.join(PROJECT_ROOT, "plugin", "skills", "liquid-ui", "SKILL.md")));
 
   // 3. Verify URL safety blocker & CAPTCHA challenge detector
   assert.equal(checkBrowserUrlSafety("https://github.com/").safe, true);
@@ -2957,12 +2972,12 @@ rl.on("line", async (line) => {
     const rec = {
       sessionId: sid,
       cwd: params?.cwd || "",
-      systemAppend: params?._meta?.antigravity?.systemPrompt?.append || "",
+      hasMeta: Object.prototype.hasOwnProperty.call(params || {}, "_meta"),
       modeId: "auto",
       history: [],
     };
     sessions.set(sid, rec);
-    log.newSessions.push({ sessionId: sid, cwd: rec.cwd, systemAppend: rec.systemAppend });
+    log.newSessions.push({ sessionId: sid, cwd: rec.cwd, hasMeta: rec.hasMeta });
     flush();
     send({
       jsonrpc: "2.0",
@@ -3065,8 +3080,19 @@ rl.on("line", async (line) => {
 
   const sockPath = await bridgeEnv.waitForSocket();
   const spEvents = [];
+  const receivedPermRequests = [];
   const spPort = bridgeEnv.connectSidePanelPort();
-  spPort.onMessage((m) => spEvents.push(m));
+  spPort.onMessage((m) => {
+    spEvents.push(m);
+    if (m.type === "sidepanel:agentEvent" && m.payload?.event === "permission_request") {
+      receivedPermRequests.push(m.payload);
+      bridgeEnv.sendRuntimeMessage({
+        type: "sidepanel:respondPermission",
+        permRequestId: m.payload.permRequestId,
+        optionId: "allow_always",
+      });
+    }
+  });
 
   // 3. Bounded Page Context Preview & Live Highlighted Selection
   const previewOk = await bridgeEnv.sendRuntimeMessage({
@@ -3332,18 +3358,24 @@ rl.on("line", async (line) => {
   const parityLog = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
   const richSession = parityLog.newSessions[2];
   assert.equal(richSession.cwd, customWorkspaceDir, "Saved workspace cwd must be forwarded to ACP session/new");
-  assert.match(
-    richSession.systemAppend,
-    /Always format currency values in AUD\./,
-    "Custom instructions must be appended to ACP session systemPrompt",
-  );
+  assert.equal(richSession.hasMeta, false, "ACP session/new must NOT inject undocumented _meta systemPrompt");
 
   const richPrompt = parityLog.prompts[2];
   assert.equal(richPrompt.imageCount, 1, "Attached local image must be sent as an ACP image block");
   assert.equal(
     richPrompt.permOutcome,
     "allow_always",
-    "Full approval mode must auto-approve ACP session/request_permission without blocking",
+    "Explicit Side Panel permission approval must resolve ACP session/request_permission",
+  );
+  assert.ok(
+    receivedPermRequests.length >= 3,
+    "Every ACP session/request_permission must be forwarded directly to the Side Panel UI (zero silent bridge auto-approval)",
+  );
+  assert.match(richPrompt.text, /\[Surface: Chrome Side Panel\]/, "Side Panel prompt must include standard [Surface: Chrome Side Panel] header");
+  assert.match(
+    richPrompt.text,
+    /<user_preferences>[\s\S]*Always format currency values in AUD\.[\s\S]*<\/user_preferences>/,
+    "Custom instructions must be passed cleanly as standard <user_preferences> inside user prompt context",
   );
   assert.match(richPrompt.text, /### Picked Webpage Element #1: `button#upgrade-cta`/);
   assert.match(richPrompt.text, /Bounding Box: x=420, y=88, width=164px, height=40px/);
@@ -4523,16 +4555,18 @@ rl.on("line", (line) => {
   );
 });
 
-test("Smart Auto-Approval, Live Mid-Turn Full Upgrade, and Extension Tab ID Resolution", async (t) => {
+test("Authentic ACP Permissions (Zero Bridge-Side Silent Auto-Approval), Official ACP Mode Mapping, and Extension Tab ID Resolution", async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-smart-auto-perm-"));
   const sockDir = path.join(tmpDir, "socks");
   const chromeSessionsFile = path.join(tmpDir, "chrome-sessions.json");
   const mockAgyPath = path.join(tmpDir, "mock-agy");
+  const modeLogPath = path.join(tmpDir, "acp-mode-log.json");
 
-  // Mock `agy acp` that exercises real `call_mcp_tool` permission payloads:
-  // - Turn 1 ("auto" mode): emits `call_mcp_tool` for `browser_list`, `browser_tab_state`, `browser_tab_action`, and browser `batch_execute` -> ALL must auto-approve with 0 UI prompts!
-  // - Turn 2 ("auto" mode): emits `run_command` -> MUST pause and emit `permission_request` until upgraded mid-turn to `Full` via `sidepanel:setConfig`!
+  // Mock `agy acp` verifying authentic thin-ACP permission forwarding:
+  // - Turn 1 ("auto" mode): emits `call_mcp_tool` permission requests -> EVERY request MUST be forwarded to Side Panel UI (0 silent bridge auto-approvals)!
+  // - Turn 2: emits `run_command` -> switching mode via `sidepanel:setConfig` sends official `session/set_mode` WITHOUT silently auto-resolving waiting permission in the bridge!
   const mockAgyScript = `#!/usr/bin/env node
+import fs from "node:fs";
 import readline from "node:readline";
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -4540,6 +4574,9 @@ const pendingPerms = new Map();
 let permSeq = 1;
 let sessionSeq = 1;
 const sessions = new Map();
+const modeLog = { setModeCalls: [] };
+const flushModeLog = () => fs.writeFileSync(${JSON.stringify(modeLogPath)}, JSON.stringify(modeLog, null, 2));
+flushModeLog();
 
 function send(obj) {
   process.stdout.write(JSON.stringify(obj) + "\\n");
@@ -4557,6 +4594,7 @@ function requestPerm(sessionId, toolCall) {
       toolCall,
       options: [
         { optionId: "allow", name: "Allow", kind: "allow_once" },
+        { optionId: "allow_always", name: "Allow Always", kind: "allow_always" },
         { optionId: "deny", name: "Deny", kind: "reject_once" },
       ],
     },
@@ -4592,20 +4630,35 @@ rl.on("line", async (line) => {
 
   if (method === "session/new") {
     const sid = "chrome-auto-sess-" + (sessionSeq++);
-    sessions.set(sid, { modeId: "auto", systemAppend: params?._meta?.antigravity?.systemPrompt?.append || "" });
+    sessions.set(sid, { modeId: "auto" });
     send({
       jsonrpc: "2.0",
       id,
       result: {
         sessionId: sid,
         models: { currentModelId: "gemini-4-carbon-medium", availableModels: [{ modelId: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" }] },
-        modes: { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }, { id: "default", name: "Ask" }] },
+        modes: {
+          currentModeId: "auto",
+          availableModes: [
+            { id: "auto", name: "Auto" },
+            { id: "default", name: "Ask" },
+            { id: "accept-edits", name: "Accept Edits" },
+            { id: "plan", name: "Plan" },
+          ],
+        },
       },
     });
     return;
   }
 
-  if (method === "session/resume" || method === "session/set_mode" || method === "session/set_model" || method === "session/set_config_option") {
+  if (method === "session/set_mode") {
+    modeLog.setModeCalls.push({ sessionId: params?.sessionId, modeId: params?.modeId });
+    flushModeLog();
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+
+  if (method === "session/resume" || method === "session/set_model" || method === "session/set_config_option") {
     send({ jsonrpc: "2.0", id, result: {} });
     return;
   }
@@ -4637,9 +4690,6 @@ rl.on("line", async (line) => {
             steps: [
               { kind: "browser_tab_state", tab_id: "ext-tab-77" },
               { kind: "browser_tab_action", tab_id: "ext-tab-77", action: "scroll", direction: "down" },
-              { kind: "browser_open_tab", url: "https://example.test" },
-              { kind: "browser_manage", action: "status" },
-              { kind: "get_window_state", window_id: 1 },
             ],
           },
           ServerName: "computer-use",
@@ -4664,53 +4714,6 @@ rl.on("line", async (line) => {
         params: {
           sessionId: sid,
           update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "BrowserOutcomes=" + outcomes + " | ContextHasExtTab=" + text.includes("ext-tab-77") } },
-        },
-      });
-      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
-      return;
-    }
-
-    if (text.includes("Verify privileged batch steps and desktop js prompt")) {
-      const batchKinds = ["window_action", "launch_app", "manage_windows", "cursor_control"];
-      const batchOutcomes = [];
-      for (let i = 0; i < batchKinds.length; i++) {
-        const res = await requestPerm(sid, {
-          toolCallId: "tc-priv-batch-" + i,
-          name: "call_mcp_tool",
-          args: {
-            Arguments: { steps: [{ kind: batchKinds[i], window_id: 1 }] },
-            ServerName: "computer-use",
-            ToolName: "batch_execute",
-          },
-        });
-        batchOutcomes.push(res?.outcome?.optionId);
-      }
-      const jsScripts = [
-        'const app = await cua.getApp("Finder"); await app.click(1);',
-        'await cua.launchApp("TextEdit");',
-        'await cua.manageWindows({ operations: [] });',
-        'await sky.click(10, 20);',
-        'await macBridge.performAction({ windowId: 1, action: "click", x: 1, y: 2 });',
-      ];
-      const jsOutcomes = [];
-      for (let j = 0; j < jsScripts.length; j++) {
-        const res = await requestPerm(sid, {
-          toolCallId: "tc-priv-js-" + j,
-          name: "call_mcp_tool",
-          args: {
-            Arguments: { code: jsScripts[j] },
-            ServerName: "computer-use",
-            ToolName: "js",
-          },
-        });
-        jsOutcomes.push(res?.outcome?.optionId);
-      }
-      send({
-        jsonrpc: "2.0",
-        method: "session/update",
-        params: {
-          sessionId: sid,
-          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "PrivilegedOutcomes=" + [...batchOutcomes, ...jsOutcomes].join(",") } },
         },
       });
       send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
@@ -4745,7 +4748,6 @@ rl.on("line", async (line) => {
     brand: "brave",
     extraHostEnv: {
       AGY_BIN: mockAgyPath,
-      AG_ACP_APP_DATA_DIR: "antigravity",
       AG_ACP_DEFAULT_CWD: tmpDir,
       AG_CHROME_SESSIONS_FILE: chromeSessionsFile,
     },
@@ -4762,29 +4764,39 @@ rl.on("line", async (line) => {
   await env.waitForSocket();
   const spEvents = [];
   const spPort = env.connectSidePanelPort();
-  spPort.onMessage((m) => spEvents.push(m));
+  const turn1PermEvents = [];
+  let handleTurn1Perms = true;
+  spPort.onMessage(async (m) => {
+    spEvents.push(m);
+    if (handleTurn1Perms && m.type === "sidepanel:agentEvent" && m.payload?.event === "permission_request" && m.payload?.requestId === "req-authentic-acp-1") {
+      turn1PermEvents.push(m.payload);
+      await env.sendRuntimeMessage({
+        type: "sidepanel:respondPermission",
+        permRequestId: m.payload.permRequestId,
+        optionId: "allow",
+      });
+    }
+  });
 
-  // 1. In default `Auto` mode, `call_mcp_tool` for `computer-use` browser tools auto-approves with ZERO `permission_request` events!
+  // 1. Even in `auto` mode, EVERY `session/request_permission` emitted by `agy acp` MUST reach Side Panel UI (0 silent bridge auto-approvals)!
   const turn1 = await env.sendRuntimeMessage({
     type: "sidepanel:sendPrompt",
     payload: {
-      requestId: "req-smart-auto-1",
+      requestId: "req-authentic-acp-1",
       sessionId: null,
       userText: "Click on the first short",
       interactionMode: "agent",
-      permissionMode: "auto",
+      modeId: "auto",
       includeActiveTab: true,
       activeTabId: 77,
     },
   });
+  handleTurn1Perms = false;
   assert.equal(turn1.ok, true);
-  const permRequestsTurn1 = spEvents.filter(
-    (e) => e.type === "sidepanel:agentEvent" && e.payload?.event === "permission_request",
-  );
   assert.equal(
-    permRequestsTurn1.length,
-    0,
-    "Auto mode must auto-approve computer-use browser MCP tools without nagging the user",
+    turn1PermEvents.length,
+    5,
+    `Expected all 5 ACP session/request_permission prompts to forward directly to Side Panel UI, got ${turn1PermEvents.length}`,
   );
   const turn1Reply = spEvents
     .filter((e) => e.type === "sidepanel:agentEvent" && e.payload?.update?.sessionUpdate === "agent_message_chunk")
@@ -4793,57 +4805,29 @@ rl.on("line", async (line) => {
   assert.match(turn1Reply, /BrowserOutcomes=allow,allow,allow,allow,allow/);
   assert.match(turn1Reply, /ContextHasExtTab=true/);
 
-  // 1b. In `Auto` mode, desktop-mutating `batch_execute` step kinds & desktop-mutating `js` scripts MUST STILL prompt!
-  const promptedTools = [];
-  let answerPrivMode = true;
-  spPort.onMessage(async (m) => {
-    if (!answerPrivMode) return;
-    if (m.type === "sidepanel:agentEvent" && m.payload?.event === "permission_request" && m.payload?.requestId === "req-smart-auto-1b") {
-      promptedTools.push(m.payload.toolCall?.args?.ToolName || m.payload.toolCall?.name);
-      await env.sendRuntimeMessage({
-        type: "sidepanel:respondPermission",
-        permRequestId: m.payload.permRequestId,
-        optionId: "deny",
-      });
-    }
-  });
-  const turn1b = await env.sendRuntimeMessage({
-    type: "sidepanel:sendPrompt",
-    payload: {
-      requestId: "req-smart-auto-1b",
-      sessionId: turn1.sessionId,
-      userText: "Verify privileged batch steps and desktop js prompt",
-      interactionMode: "agent",
-      permissionMode: "auto",
-      includeActiveTab: false,
-    },
-  });
-  answerPrivMode = false;
-  assert.equal(turn1b.ok, true);
-  assert.equal(promptedTools.length, 9, `Expected 4 privileged batch steps + 5 desktop js scripts to emit permission_request, got ${promptedTools.length}`);
-  const turn1bReply = spEvents
-    .filter((e) => e.type === "sidepanel:agentEvent" && e.payload?.requestId === "req-smart-auto-1b" && e.payload?.update?.sessionUpdate === "agent_message_chunk")
-    .map((e) => e.payload.update.content.text)
-    .join("");
-  assert.match(turn1bReply, /PrivilegedOutcomes=deny,deny,deny,deny,deny,deny,deny,deny,deny/);
-
-  // 2. In `Auto` mode, `run_command` MUST still prompt `permission_request`, AND switching to `Full` mid-turn via `sidepanel:setConfig`
-  //    must immediately auto-resolve the waiting permission and emit `permission_resolved`!
-  let resolvedViaLiveFullUpgrade = null;
+  // 2. Mid-turn `sidepanel:setConfig` maps to official ACP `session/set_mode` ("accept-edits") WITHOUT silently auto-approving waiting `run_command`!
+  let setConfigRes = null;
+  let shellPermId = null;
   spPort.onMessage(async (m) => {
     if (
       m.type === "sidepanel:agentEvent" &&
       m.payload?.event === "permission_request" &&
       m.payload?.toolCall?.name === "run_command"
     ) {
-      resolvedViaLiveFullUpgrade = await env.sendRuntimeMessage({
+      shellPermId = m.payload.permRequestId;
+      setConfigRes = await env.sendRuntimeMessage({
         type: "sidepanel:setConfig",
         payload: {
           sessionId: turn1.sessionId,
-          requestId: "req-smart-auto-2",
-          permissionMode: "full",
-          autoApprovePermissions: true,
+          modeId: "accept-edits",
         },
+      });
+      // Give the bridge a moment to prove it does NOT silently resolve the waiting permission on mode switch
+      await new Promise((r) => setTimeout(r, 60));
+      await env.sendRuntimeMessage({
+        type: "sidepanel:respondPermission",
+        permRequestId: shellPermId,
+        optionId: "allow_always",
       });
     }
   });
@@ -4851,40 +4835,37 @@ rl.on("line", async (line) => {
   const turn2 = await env.sendRuntimeMessage({
     type: "sidepanel:sendPrompt",
     payload: {
-      requestId: "req-smart-auto-2",
+      requestId: "req-authentic-acp-2",
       sessionId: turn1.sessionId,
       userText: "Run host shell command",
       interactionMode: "agent",
-      permissionMode: "auto",
+      modeId: "default",
       includeActiveTab: false,
     },
   });
   assert.equal(turn2.ok, true);
-  assert.equal(resolvedViaLiveFullUpgrade?.ok, true);
-  assert.equal(
-    resolvedViaLiveFullUpgrade?.resolvedPermissions?.length,
-    1,
-    "Mid-turn Full switch must immediately resolve waiting permission prompts",
+  assert.equal(setConfigRes?.ok, true);
+  assert.equal(setConfigRes?.modeId, "accept-edits");
+  assert.equal(setConfigRes?.resolvedPermissions, undefined, "Bridge must never silently auto-resolve pending permissions on setConfig");
+  const modeLog = JSON.parse(fs.readFileSync(modeLogPath, "utf8"));
+  assert.ok(
+    modeLog.setModeCalls.some((c) => c.sessionId === turn1.sessionId && c.modeId === "default"),
+    "Turn 2 must forward official ACP modeId='default'",
   );
   assert.ok(
-    spEvents.some(
-      (e) =>
-        e.type === "sidepanel:agentEvent" &&
-        e.payload?.event === "permission_resolved" &&
-        e.payload?.permRequestId === resolvedViaLiveFullUpgrade.resolvedPermissions[0],
-    ),
-    "Mid-turn Full switch must emit permission_resolved so sidepanel removes the waiting permission card",
+    modeLog.setModeCalls.some((c) => c.sessionId === turn1.sessionId && c.modeId === "accept-edits"),
+    "Mid-turn setConfig must forward official ACP modeId='accept-edits'",
   );
   const turn2Reply = spEvents
     .filter(
       (e) =>
         e.type === "sidepanel:agentEvent" &&
-        e.payload?.requestId === "req-smart-auto-2" &&
+        e.payload?.requestId === "req-authentic-acp-2" &&
         e.payload?.update?.sessionUpdate === "agent_message_chunk",
     )
     .map((e) => e.payload.update.content.text)
     .join("");
-  assert.match(turn2Reply, /ShellOutcome=allow/);
+  assert.match(turn2Reply, /ShellOutcome=allow_always/);
 
   // 3. Cold-start & warm-path `BrowserManager.getTab` + `manage` must resolve `ext-tab-77`, `ext:brave:77`, `ext-brave:ext-tab-77`, and `77`!
   for (const candidateRef of ["ext-tab-77", "ext:brave:77", "ext-brave:ext-tab-77", "77"]) {
@@ -7610,40 +7591,49 @@ test("Side Panel Iconography, Dynamic Popover Anchoring, Thin Scrollbars, Wide S
   assert.equal(targetMdBody.children[0], firstMountNode);
 });
 
-test("Background System Prompt Liquid UI Guidance (Included on Side Panel Turns, Excluded on Inline Selection Asks)", async (t) => {
+test("Thin ACP User-Context Surface Headers & Official Plugin Liquid UI Skill (Zero _meta.antigravity.systemPrompt Injection)", async (t) => {
   const bgCode = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "background.js"), "utf8");
+  const liquidSkillMd = fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "skills", "liquid-ui", "SKILL.md"), "utf8");
+  const agentsRuleMd = fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "rules", "AGENTS.md"), "utf8");
 
-  // 1. Unit check of buildSidePanelSystemPromptAppend
-  const helperStart = bgCode.indexOf("const SIDE_PANEL_LIQUID_UI_PROMPT =");
+  // 1. Official plugin skill & rule verification (all 12 widgets + surface scoping)
+  assert.match(liquidSkillMd, /^---\nname:\s*liquid-ui\ndescription:/, "plugin/skills/liquid-ui/SKILL.md must have valid YAML frontmatter");
+  for (const widgetName of ["visual", "simulator", "selector", "guided_steps", "diagram", "chart", "quiz", "flashcards", "compare", "checklist", "metrics", "tabs"]) {
+    assert.ok(liquidSkillMd.includes(widgetName), `plugin/skills/liquid-ui/SKILL.md must document ${widgetName}`);
+  }
+  assert.match(agentsRuleMd, /\[Surface: Chrome Side Panel\]/, "plugin/rules/AGENTS.md must route [Surface: Chrome Side Panel]");
+  assert.match(agentsRuleMd, /\[Surface: Inline Selection Ask\]/, "plugin/rules/AGENTS.md must route [Surface: Inline Selection Ask]");
+  assert.match(agentsRuleMd, /liquid-ui/, "plugin/rules/AGENTS.md must reference official liquid-ui skill");
+
+  // 2. Unit check of buildUserContextHeader in background.js
+  assert.equal(bgCode.includes("SIDE_PANEL_LIQUID_UI_PROMPT"), false, "background.js must remove legacy SIDE_PANEL_LIQUID_UI_PROMPT");
+  const sanitizeStart = bgCode.indexOf("function sanitizeForContextEnvelope(");
+  const sanitizeEnd = bgCode.indexOf("function stripInjectedBrowserContext(", sanitizeStart);
+  const helperStart = bgCode.indexOf("function buildUserContextHeader(");
   const helperEnd = bgCode.indexOf("async function runSidePanelPrompt(", helperStart);
-  assert.ok(helperStart > 0 && helperEnd > helperStart, "Could not locate Liquid UI system prompt helper in background.js");
+  assert.ok(helperStart > 0 && helperEnd > helperStart, "Could not locate buildUserContextHeader in background.js");
   const bgSandbox = vm.createContext({
     extensionSettings: { customInstructions: "Keep replies concise." },
     String,
     Boolean,
   });
   vm.runInContext(
-    `${bgCode.slice(helperStart, helperEnd)}\nglobalThis.__bgPrompt = { SIDE_PANEL_LIQUID_UI_PROMPT, buildSidePanelSystemPromptAppend };`,
+    `${bgCode.slice(sanitizeStart, sanitizeEnd)}\n${bgCode.slice(helperStart, helperEnd)}\nglobalThis.__bgPrompt = { buildUserContextHeader };`,
     bgSandbox,
   );
-  const { SIDE_PANEL_LIQUID_UI_PROMPT, buildSidePanelSystemPromptAppend } = bgSandbox.__bgPrompt;
-  for (const widgetName of ["simulator", "chart", "quiz", "flashcards", "compare", "checklist", "metrics", "tabs"]) {
-    assert.ok(SIDE_PANEL_LIQUID_UI_PROMPT.includes(widgetName), `SIDE_PANEL_LIQUID_UI_PROMPT must document ${widgetName}`);
-  }
-  const spAppend = buildSidePanelSystemPromptAppend({ customInstructions: "Keep replies concise.", isInlineAsk: false });
-  assert.ok(spAppend.includes("```liquid-ui"), "Side Panel prompt must include Liquid UI guidance");
-  assert.ok(spAppend.includes("Keep replies concise."), "Side Panel prompt must preserve user customInstructions");
+  const { buildUserContextHeader } = bgSandbox.__bgPrompt;
+  const spHeader = buildUserContextHeader({ isInlineAsk: false, interactionMode: "agent", browserName: "Chrome", customInstructions: "Keep replies concise.", sessionBrief: "Use metric units." });
+  assert.match(spHeader, /\[Surface: Chrome Side Panel\]/, "Side Panel header must include [Surface: Chrome Side Panel]");
+  assert.match(spHeader, /<user_preferences>\nKeep replies concise\.\n<\/user_preferences>/);
+  assert.match(spHeader, /<session_brief>[\s\S]*Use metric units\.[\s\S]*<\/session_brief>/);
 
-  const inlineAppend = buildSidePanelSystemPromptAppend({ customInstructions: "Keep replies concise.", isInlineAsk: true });
-  assert.ok(!inlineAppend.includes("```liquid-ui"), "Inline Ask prompt must EXCLUDE Liquid UI guidance");
-  assert.equal(inlineAppend, "Keep replies concise.");
-  assert.equal(
-    buildSidePanelSystemPromptAppend({ customInstructions: "", isInlineAsk: true }),
-    null,
-    "Inline Ask without customInstructions must yield null systemPromptAppend",
-  );
+  const inlineHeader = buildUserContextHeader({ isInlineAsk: true, interactionMode: "chat", browserName: "Chrome", customInstructions: "Keep replies concise.", sessionBrief: "Ignored brief" });
+  assert.match(inlineHeader, /\[Surface: Inline Selection Ask\]/, "Inline Ask header must include [Surface: Inline Selection Ask]");
+  assert.doesNotMatch(inlineHeader, /\[Surface: Chrome Side Panel\]/);
+  assert.doesNotMatch(inlineHeader, /<session_brief>/, "Inline Ask header must exclude Side Panel session_brief");
+  assert.match(inlineHeader, /<user_preferences>\nKeep replies concise\.\n<\/user_preferences>/);
 
-  // 2. End-to-end real background.js + real native host + mock ACP verification of session/new systemAppend
+  // 3. End-to-end real background.js + real native host + mock ACP verification: ZERO _meta on session/new, clean surface headers on session/prompt
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-liquid-prompt-e2e-"));
   const sockDir = path.join(tmpDir, "socks");
   const mockAgyPath = path.join(tmpDir, "mock-agy");
@@ -7657,7 +7647,7 @@ if (process.argv[2] === "models") {
   process.exit(0);
 }
 const logPath = ${JSON.stringify(acpLogPath)};
-const log = { newSessions: [] };
+const log = { newSessions: [], prompts: [] };
 const flush = () => fs.writeFileSync(logPath, JSON.stringify(log, null, 2));
 flush();
 let seq = 1;
@@ -7674,7 +7664,8 @@ rl.on("line", (line) => {
     const sid = "sess-prompt-" + (seq++);
     log.newSessions.push({
       sessionId: sid,
-      systemAppend: params?._meta?.antigravity?.systemPrompt?.append ?? null,
+      keys: Object.keys(params || {}).sort(),
+      hasMeta: Object.prototype.hasOwnProperty.call(params || {}, "_meta"),
     });
     flush();
     send({ jsonrpc: "2.0", id, result: { sessionId: sid } });
@@ -7686,6 +7677,9 @@ rl.on("line", (line) => {
   }
   if (method === "session/prompt") {
     const sid = params.sessionId;
+    const text = (params.prompt || []).find((b) => b.type === "text")?.text || "";
+    log.prompts.push({ sessionId: sid, text });
+    flush();
     send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } } } });
     send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
   }
@@ -7707,7 +7701,6 @@ rl.on("line", (line) => {
     },
     extraHostEnv: {
       AGY_BIN: mockAgyPath,
-      AG_ACP_APP_DATA_DIR: "antigravity",
       AG_ACP_DEFAULT_CWD: tmpDir,
       AG_CHROME_SESSIONS_FILE: path.join(tmpDir, "sessions.json"),
     },
@@ -7721,7 +7714,6 @@ rl.on("line", (line) => {
   });
   await env.waitForSocket();
 
-  // Side Panel turn -> MUST include Liquid UI prompt + customInstructions
   const spRes = await env.sendRuntimeMessage({
     type: "sidepanel:sendPrompt",
     payload: {
@@ -7729,12 +7721,11 @@ rl.on("line", (line) => {
       userText: "Model compound interest",
       includeActiveTab: false,
       interactionMode: "chat",
-      permissionMode: "auto",
+      modeId: "auto",
     },
   });
   assert.equal(spRes.ok, true);
 
-  // Inline Ask turn -> MUST exclude Liquid UI prompt while keeping customInstructions
   const inlinePort = env.connectInlineAskPort(10);
   const inlineDone = new Promise((resolve) => {
     inlinePort.onMessage((m) => {
@@ -7755,12 +7746,17 @@ rl.on("line", (line) => {
 
   const recorded = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
   assert.equal(recorded.newSessions.length, 2);
-  const [spSess, inlineSess] = recorded.newSessions;
-  assert.match(spSess.systemAppend || "", /```liquid-ui/, "Side Panel ACP session must receive Liquid UI guidance");
-  assert.match(spSess.systemAppend || "", /Answer in plain English\./, "Side Panel ACP session must preserve customInstructions");
-  assert.doesNotMatch(inlineSess.systemAppend || "", /```liquid-ui/, "Inline Ask ACP session must NOT receive Liquid UI guidance");
-  assert.doesNotMatch(inlineSess.systemAppend || "", /Interactive Liquid UI:/, "Inline Ask ACP session must NOT receive Liquid UI guidance");
-  assert.match(inlineSess.systemAppend || "", /Answer in plain English\.$/, "Inline Ask ACP session must preserve customInstructions without Liquid UI guidance");
+  for (const sess of recorded.newSessions) {
+    assert.equal(sess.hasMeta, false, "ACP session/new must contain ZERO undocumented _meta fields");
+    assert.deepEqual(sess.keys, ["cwd", "mcpServers"], "ACP session/new must send ONLY documented cwd and mcpServers fields");
+  }
+  const [spPrompt, inlinePrompt] = recorded.prompts;
+  assert.match(spPrompt.text, /\[Surface: Chrome Side Panel\]/, "Side Panel prompt must include [Surface: Chrome Side Panel]");
+  assert.match(spPrompt.text, /<user_preferences>\nAnswer in plain English\.\n<\/user_preferences>/);
+  assert.match(inlinePrompt.text, /\[Surface: Inline Selection Ask\]/, "Inline Ask prompt must include [Surface: Inline Selection Ask]");
+  assert.doesNotMatch(inlinePrompt.text, /\[Surface: Chrome Side Panel\]/, "Inline Ask prompt must NOT carry Side Panel surface header");
+  assert.doesNotMatch(inlinePrompt.text, /```liquid-ui/, "Inline Ask prompt must NOT inject liquid-ui guidance");
+  assert.match(inlinePrompt.text, /<user_preferences>\nAnswer in plain English\.\n<\/user_preferences>/);
 });
 
 test("Live Multi-Tab Shared Thread Sync (background.js): Session-Scoped Port Routing, Concurrent Guard (-32022), Mid-Stream Load/Init, Cross-Tab Approval/Stop & Live Deletion", async (t) => {
@@ -9041,14 +9037,14 @@ rl.on("line", (line) => {
   }
   if (method === "session/new") {
     const sid = "sess-v7-" + (seq++);
-    log.newCalls.push({ sid, systemPrompt: params?._meta?.antigravity?.systemPrompt?.append || "" });
+    log.newCalls.push({ sid, hasMeta: Object.prototype.hasOwnProperty.call(params || {}, "_meta") });
     flush();
     send({
       jsonrpc: "2.0",
       id,
       result: {
         sessionId: sid,
-        modes: { currentModeId: "agent" },
+        modes: { currentModeId: "auto" },
         models: { currentModelId: "model-alpha" },
         configOptions: [{ id: "thought_level", currentValue: "medium" }],
       },
@@ -9056,7 +9052,7 @@ rl.on("line", (line) => {
     return;
   }
   if (method === "session/load") {
-    log.loadCalls.push({ sid: params.sessionId, hasLiquidPrompt: String(params?._meta?.antigravity?.systemPrompt?.append || "").includes("liquid-ui") });
+    log.loadCalls.push({ sid: params.sessionId, hasMeta: Object.prototype.hasOwnProperty.call(params || {}, "_meta") });
     flush();
     send({ jsonrpc: "2.0", id, result: { sessionId: params.sessionId } });
     return;
@@ -9249,7 +9245,8 @@ rl.on("line", (line) => {
   const prompt1Text = acpLog.prompts.find((p) => p.sessionId === sidA && p.text.includes("First question"))?.text || "";
   const prompt2Text = acpLog.prompts.find((p) => p.sessionId === sidA && p.text.includes("Follow-up without"))?.text || "";
   assert.match(prompt1Text, /<session_brief>[\s\S]*Always answer in 2 concise bullet points\.[\s\S]*<\/session_brief>/);
-  assert.match(prompt1Text, /\[Liquid UI:[\s\S]*guided_steps[\s\S]*diagram/);
+  assert.match(prompt1Text, /\[Surface: Chrome Side Panel\]/);
+  assert.match(prompt1Text, /\[Interaction Mode: Agent \/ Browser Control/);
   assert.match(prompt1Text, /Visible page text for Docs Page at https:\/\/docs\.example\.test\/guide/);
   assert.match(prompt2Text, /<session_brief>[\s\S]*Focus on performance tradeoffs & keep examples short\.[\s\S]*<\/session_brief>/);
   assert.match(prompt2Text, /\[Unchanged Active Tab: Docs Page \(https:\/\/docs\.example\.test\/guide\), ext-tab-101\]/);
@@ -9328,8 +9325,18 @@ rl.on("line", (line) => {
   assert.equal(sendPromoted.ok, true);
   const acpLogPostPromote = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
   assert.ok(
-    acpLogPostPromote.loadCalls.some((c) => c.sid === inl1.sessionId && c.hasLiquidPrompt === true),
-    "Promoted session's next Side Panel turn must reload session with Side Panel Liquid UI system prompt attached",
+    acpLogPostPromote.newCalls.every((c) => c.hasMeta === false) &&
+      acpLogPostPromote.loadCalls.every((c) => c.hasMeta === false),
+    "All session/new and session/load calls must omit undocumented _meta",
+  );
+  const promotedPrompt = acpLogPostPromote.prompts.find(
+    (p) => p.sessionId === inl1.sessionId && p.text.includes("Now continue in sidebar with interactive view"),
+  );
+  assert.ok(promotedPrompt, "Promoted Side Panel turn must be sent on the same session");
+  assert.match(
+    promotedPrompt.text,
+    /\[Surface: Chrome Side Panel\]/,
+    "Promoted session's next Side Panel turn must carry [Surface: Chrome Side Panel] without needing _meta reload",
   );
 
   // Force new inline thread starts a fresh session
@@ -9829,17 +9836,12 @@ test("v7 Liquid UI 2.0 & Side Panel Lifecycle: !isStreaming-Only JSON Repair, gu
   assert.match(selPopupJs, /Run in Side Panel/, "selection-popup.js must expose Run in Side Panel escalation");
 });
 
-test("v8 Orderly Green Workspace Tab-Group Lifecycle, Direct sidepanel:annotateTab RPC (Site Access Block) & AUTO_SAFE_COMPUTER_USE_TOOLS", async (t) => {
-  // 1. Native Host AUTO_SAFE_COMPUTER_USE_TOOLS & AUTO_SAFE_BATCH_STEP_KINDS allowlist + 18-tool system prompt
+test("v8 Orderly Green Workspace Tab-Group Lifecycle, Direct sidepanel:annotateTab RPC (Site Access Block) & Thin-ACP Plugin Routing", async (t) => {
+  // 1. Native Host has ZERO silent bridge-side auto-approval or hardcoded system prompt; plugin/rules/AGENTS.md routes all 18 tools including browser_annotate
   const hostSrc = fs.readFileSync(path.join(PROJECT_ROOT, "bin", "antigravity-native-host.mjs"), "utf8");
-  const autoSafeToolsMatch = /const\s+AUTO_SAFE_COMPUTER_USE_TOOLS\s*=\s*new\s+Set\(\[([\s\S]*?)\]\)/.exec(hostSrc);
-  assert.ok(autoSafeToolsMatch, "Expected AUTO_SAFE_COMPUTER_USE_TOOLS set in antigravity-native-host.mjs");
-  assert.match(autoSafeToolsMatch[1], /"browser_annotate"/, "browser_annotate must be in AUTO_SAFE_COMPUTER_USE_TOOLS");
-
-  const autoSafeBatchMatch = /const\s+AUTO_SAFE_BATCH_STEP_KINDS\s*=\s*new\s+Set\(\[([\s\S]*?)\]\)/.exec(hostSrc);
-  assert.ok(autoSafeBatchMatch, "Expected AUTO_SAFE_BATCH_STEP_KINDS set in antigravity-native-host.mjs");
-  assert.match(autoSafeBatchMatch[1], /"browser_annotate"/, "browser_annotate must be in AUTO_SAFE_BATCH_STEP_KINDS");
-  assert.match(hostSrc, /18 tools:[\s\S]*browser_annotate/, "DEFAULT_CHROME_SYSTEM_PROMPT must document 18 tools including browser_annotate");
+  const agentsRuleSrc = fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "rules", "AGENTS.md"), "utf8");
+  assert.equal(/AUTO_SAFE_COMPUTER_USE_TOOLS|AUTO_SAFE_BATCH_STEP_KINDS|shouldAutoApprovePermission|DEFAULT_CHROME_SYSTEM_PROMPT/.test(hostSrc), false, "antigravity-native-host.mjs must have ZERO bridge-side auto-approval or hardcoded system prompt");
+  assert.match(agentsRuleSrc, /All 18 `computer-use` Tools[\s\S]*browser_annotate/, "plugin/rules/AGENTS.md must document all 18 tools including browser_annotate");
 
   // 2. Boot Real Extension + Real Native Host with custom user group, pinned tab, regular tabs & blocked bank tab
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-v8-workspace-"));
@@ -11061,11 +11063,348 @@ test("v10 OpenAI-Caliber Intelligent UI: Explode Visual, Breakdown, Stepper Scal
   assert.match(sentPrompts[0], /Summer \(June–August\)/);
   assert.match(sentPrompts[0], /Coastal hikes/);
 
-  // 8. CSS dimming specificity & prompt schema documentation parity
+  // 8. CSS dimming specificity & official Liquid UI v10 skill schema parity
+  const liquidSkillMd = fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "skills", "liquid-ui", "SKILL.md"), "utf8");
   assert.match(luiCss, /\.lui-visual-el\.is-dimmed\.is-group-dimmed/, "Specificity rule must preserve strong selective subsystem dimming");
   for (const kw of ["scrub", "explode", "breakdown", "solveFor", "selector"]) {
-    assert.match(bgJs, new RegExp(kw), `SIDE_PANEL_LIQUID_UI_PROMPT in extension/background.js must document '${kw}'`);
+    assert.match(liquidSkillMd, new RegExp(kw), `plugin/skills/liquid-ui/SKILL.md must document '${kw}'`);
   }
+});
+
+test("v11 Thin-ACP Compliance: Vanilla `agy acp` Default CLI, Zero _meta Injection, Authentic ACP Modes/Permissions, Human-Triggered Scheduled Reminders & Zero PII", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-v11-thin-acp-"));
+  const sockDir = path.join(tmpDir, "socks");
+  const chromeSessionsFile = path.join(tmpDir, "chrome-sessions.json");
+  const mockAgyPath = path.join(tmpDir, "mock-agy-v11");
+  const acpLogPath = path.join(tmpDir, "acp-v11-log.json");
+
+  const mockAgyScript = `#!/usr/bin/env node
+import fs from "node:fs";
+import readline from "node:readline";
+
+const args = process.argv.slice(2);
+if (args[0] === "models") {
+  console.log("gemini-4-hydrogen-high (Gemini 4 Hydrogen (High))");
+  process.exit(0);
+}
+if (args[0] !== "acp") process.exit(1);
+
+const logPath = ${JSON.stringify(acpLogPath)};
+const log = { argv: args, newCalls: [], loadCalls: [], resumeCalls: [], setModeCalls: [], prompts: [] };
+const flush = () => fs.writeFileSync(logPath, JSON.stringify(log, null, 2));
+flush();
+
+let seq = 1;
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, promptCapabilities: { image: true } },
+        agentInfo: { name: "Mock Vanilla ACP", version: "1.0.0" },
+      },
+    });
+    return;
+  }
+  if (method === "session/new") {
+    const sid = "v11-sess-" + (seq++);
+    log.newCalls.push({ sid, keys: Object.keys(params || {}).sort() });
+    flush();
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        sessionId: sid,
+        modes: {
+          currentModeId: "auto",
+          availableModes: [
+            { id: "auto", name: "Auto" },
+            { id: "default", name: "Ask" },
+            { id: "accept-edits", name: "Accept Edits" },
+            { id: "plan", name: "Plan" },
+          ],
+        },
+      },
+    });
+    return;
+  }
+  if (method === "session/load") {
+    log.loadCalls.push({ sid: params?.sessionId, keys: Object.keys(params || {}).sort() });
+    flush();
+    send({ jsonrpc: "2.0", id, result: { sessionId: params?.sessionId } });
+    return;
+  }
+  if (method === "session/resume") {
+    log.resumeCalls.push({ sid: params?.sessionId, keys: Object.keys(params || {}).sort() });
+    flush();
+    send({ jsonrpc: "2.0", id, result: { sessionId: params?.sessionId } });
+    return;
+  }
+  if (method === "session/set_mode") {
+    log.setModeCalls.push({ sid: params?.sessionId, modeId: params?.modeId });
+    flush();
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+  if (method === "session/close" || method === "session/set_model" || method === "session/set_config_option") {
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+  if (method === "session/prompt") {
+    const text = (params?.prompt || []).find((b) => b.type === "text")?.text || "";
+    log.prompts.push({ sid: params?.sessionId, text });
+    flush();
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: params?.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Completed." } } },
+    });
+    send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+  }
+});
+`;
+  fs.writeFileSync(mockAgyPath, mockAgyScript, { mode: 0o755 });
+  fs.chmodSync(mockAgyPath, 0o755);
+
+  // Seed a pre-existing unloaded Chrome Side Panel session to verify `session/resume` sends ONLY documented keys (zero `_meta`)
+  fs.writeFileSync(
+    chromeSessionsFile,
+    JSON.stringify({ version: 1, sessionIds: ["v11-persisted-resume-1"] }, null, 2),
+    "utf8",
+  );
+
+  // Explicitly clear AG_ACP_APP_DATA_DIR to verify vanilla default `agy acp` invocation!
+  const env = launchNativeHostWithRealExtension({
+    sockDir,
+    brand: "chrome",
+    initialLocalStorage: {
+      agChromeSessionIndex: [{ sessionId: "v11-persisted-resume-1", title: "Resume Check", updatedAt: Date.now() - 1000 }],
+      "agChromeSession:v11-persisted-resume-1": {
+        sessionId: "v11-persisted-resume-1",
+        title: "Resume Check",
+        updatedAt: Date.now() - 1000,
+        interactionMode: "agent",
+        permissionMode: "auto",
+        messages: [{ role: "user", text: "Earlier" }],
+      },
+    },
+    extraHostEnv: {
+      AGY_BIN: mockAgyPath,
+      AG_ACP_APP_DATA_DIR: "",
+      AG_ACP_DEFAULT_CWD: tmpDir,
+      AG_CHROME_SESSIONS_FILE: chromeSessionsFile,
+    },
+    initialTabs: [
+      { id: 10, windowId: 1, active: true, title: "Docs", url: "https://docs.example.test/v11" },
+    ],
+  });
+  t.after(async () => {
+    await env.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  await env.waitForSocket();
+  const spEvents = [];
+  const spPort = env.connectSidePanelPort(10);
+  spPort.onMessage((m) => spEvents.push(m));
+
+  // 1. Default `agy acp` spawns with strictly plain ["acp"] (no undocumented --app-data-dir flag)
+  const initRes = await env.sendRuntimeMessage({ type: "sidepanel:init", tabId: 10 });
+  assert.equal(initRes.ok, true);
+  assert.equal(Array.isArray(initRes.dueTasks) && initRes.dueTasks.length === 0, true);
+  const bootLog = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
+  assert.deepEqual(bootLog.argv, ["acp"], "Default ACP launch must invoke plain documented `agy acp`");
+
+  // 2. Verify strictly documented fields on session/new, session/load, session/resume, and official ACP modes (default, accept-edits, plan, auto)
+  const turn1 = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      tabId: 10,
+      userText: "Check v11 thin ACP",
+      modeId: "plan",
+      includeActiveTab: false,
+    },
+  });
+  assert.equal(turn1.ok, true);
+
+  for (const mode of ["default", "accept-edits", "auto"]) {
+    const cfgRes = await env.sendRuntimeMessage({
+      type: "sidepanel:setConfig",
+      payload: { sessionId: turn1.sessionId, modeId: mode },
+    });
+    assert.equal(cfgRes.ok, true);
+    assert.equal(cfgRes.modeId, mode);
+  }
+  // Legacy "full" must safely normalize to official ACP "auto"
+  const legacyFullCfg = await env.sendRuntimeMessage({
+    type: "sidepanel:saveSettings",
+    settings: { defaultApprovalMode: "full" },
+  });
+  assert.equal(legacyFullCfg.settings.defaultApprovalMode, "auto", "Legacy 'full' approval mode must safely normalize to official ACP 'auto'");
+
+  const loadRes = await env.sendRuntimeMessage({ type: "sidepanel:loadSession", sessionId: turn1.sessionId, tabId: 10 });
+  assert.equal(loadRes.ok, true);
+
+  // Resume unloaded pre-seeded Chrome session -> triggers `session/resume` with ONLY documented fields!
+  const resumeTurn = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      tabId: 10,
+      sessionId: "v11-persisted-resume-1",
+      userText: "Resume check turn",
+      modeId: "auto",
+      includeActiveTab: false,
+    },
+  });
+  assert.equal(resumeTurn.ok, true);
+
+  const acpLogMid = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
+  assert.deepEqual(acpLogMid.newCalls[0].keys, ["cwd", "mcpServers"], "session/new must send ONLY documented cwd & mcpServers");
+  assert.deepEqual(acpLogMid.loadCalls[0].keys, ["cwd", "mcpServers", "sessionId"], "session/load must send ONLY documented sessionId, cwd & mcpServers");
+  assert.deepEqual(acpLogMid.resumeCalls[0].keys, ["cwd", "sessionId"], "session/resume must send ONLY documented sessionId & cwd (zero _meta)");
+  assert.deepEqual(
+    acpLogMid.setModeCalls.filter((c) => c.sid === turn1.sessionId).map((c) => c.modeId),
+    ["plan", "default", "accept-edits", "auto"],
+    "All 4 official ACP modes (plan, default, accept-edits, auto) must map cleanly to session/set_mode",
+  );
+  const promptsBeforeAlarm = acpLogMid.prompts.length;
+
+  // 3. Human-Triggered Scheduled Reminders: chrome.alarms NEVER auto-runs session/prompt!
+  const savedReminder = await env.sendRuntimeMessage({
+    type: "sidepanel:saveSchedule",
+    payload: {
+      name: "Daily PR Triage",
+      prompt: "Summarize open PRs needing review.",
+      intervalMinutes: 60,
+      interactionMode: "agent",
+      enabled: true,
+    },
+  });
+  assert.equal(savedReminder.ok, true);
+  const taskId = savedReminder.task.id;
+
+  // Fire chrome.alarms timer!
+  env.alarmsOnAlarm.emit({ name: `ag-sched:${taskId}` });
+  await new Promise((r) => setTimeout(r, 120));
+
+  const logAfterAlarm = JSON.parse(fs.readFileSync(acpLogPath, "utf8"));
+  assert.equal(
+    logAfterAlarm.prompts.length,
+    promptsBeforeAlarm,
+    "chrome.alarms firing MUST NOT auto-call runSidePanelPrompt / session/prompt unattended!",
+  );
+  const notifKey = `ag-sched-due:${taskId}`;
+  assert.ok(env.createdNotifications.has(notifKey), "Due alarm must fire a Chrome notification");
+  const dueBroadcast = spEvents.find((e) => e.type === "sidepanel:dueTasksChanged" && e.dueTasks?.some((d) => d.id === taskId));
+  assert.ok(dueBroadcast, "Due alarm must broadcast sidepanel:dueTasksChanged to open Side Panels");
+
+  const storedAfterDue = env.getLocalStorage().agScheduledTasks || [];
+  const dueRec = storedAfterDue.find((x) => x.id === taskId);
+  assert.equal(dueRec?.due, true, "Task must be persisted as due: true");
+  assert.equal(dueRec?.lastStatus, "due");
+
+  // Notification click opens Side Panel cleanly
+  const openCountBeforeClick = env.sidePanelOpenCalls.length;
+  env.notificationsOnClicked.emit(notifKey);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(env.sidePanelOpenCalls.length > openCountBeforeClick, "Clicking due notification must open/focus the Side Panel");
+
+  // Snooze (15m) clears due state & creates one-shot snooze alarm
+  const snoozeRes = await env.sendRuntimeMessage({ type: "sidepanel:snoozeSchedule", id: taskId, minutes: 15 });
+  assert.equal(snoozeRes.ok, true);
+  assert.equal(snoozeRes.dueTasks.length, 0);
+  assert.ok(env.createdAlarms.has(`ag-sched-snooze:${taskId}`), "Snooze must create ag-sched-snooze:<id> alarm");
+
+  // Snooze alarm re-marks due without unattended prompt
+  env.alarmsOnAlarm.emit({ name: `ag-sched-snooze:${taskId}` });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(JSON.parse(fs.readFileSync(acpLogPath, "utf8")).prompts.length, promptsBeforeAlarm, "Snooze alarm must NOT run unattended prompt");
+
+  // Dismiss clears due state
+  const dismissRes = await env.sendRuntimeMessage({ type: "sidepanel:dismissSchedule", id: taskId });
+  assert.equal(dismissRes.ok, true);
+  assert.equal(dismissRes.dueTasks.length, 0);
+  assert.equal(dismissRes.task.lastStatus, "dismissed");
+
+  // Re-trigger due and click human-initiated Run now -> clears due AND triggers normal session/prompt!
+  env.alarmsOnAlarm.emit({ name: `ag-sched:${taskId}` });
+  await new Promise((r) => setTimeout(r, 80));
+  const runNowRes = await env.sendRuntimeMessage({ type: "sidepanel:runScheduleNow", id: taskId, tabId: 10 });
+  assert.equal(runNowRes.ok, true);
+  assert.equal(runNowRes.task.due, false);
+  assert.equal(runNowRes.task.lastStatus, "completed");
+  assert.equal(
+    JSON.parse(fs.readFileSync(acpLogPath, "utf8")).prompts.length,
+    promptsBeforeAlarm + 1,
+    "Explicit human Run now click must trigger normal session/prompt",
+  );
+
+  // 4. Static Side Panel UI, Borderless CSS, Strict CSP & Zero-PII verification across all hardened files
+  const spHtml = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.html"), "utf8");
+  const spCss = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.css"), "utf8");
+  const spJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "sidepanel.js"), "utf8");
+  const bgJs = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "background.js"), "utf8");
+  const hostJs = fs.readFileSync(path.join(PROJECT_ROOT, "bin", "antigravity-native-host.mjs"), "utf8");
+  const agentsMd = fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "rules", "AGENTS.md"), "utf8");
+  const liquidMd = fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "skills", "liquid-ui", "SKILL.md"), "utf8");
+  const manifestRaw = fs.readFileSync(path.join(PROJECT_ROOT, "extension", "manifest.json"), "utf8");
+
+  for (const modeAttr of ['data-perm="auto"', 'data-perm="default"', 'data-perm="accept-edits"', 'data-perm="plan"']) {
+    assert.ok(spHtml.includes(modeAttr), `sidepanel.html must expose official ACP mode ${modeAttr}`);
+  }
+  assert.ok(!spHtml.includes('data-perm="full"'), "sidepanel.html must remove legacy bridge-override data-perm='full'");
+  assert.match(spHtml, /id="settings-acp-permissions-tip"[\s\S]*mcp\(computer-use\)[\s\S]*settings\.json/, "Settings must include concise tip for official permissions.allow in settings.json");
+  assert.match(spHtml, /id="due-reminder-banner"[\s\S]*id="due-run-now-btn"[\s\S]*id="due-snooze-btn"[\s\S]*id="due-dismiss-btn"/, "sidepanel.html must include quiet Due now reminder banner with Run now, Snooze 15m, and Dismiss");
+  assert.match(spHtml, /id="settings-schedules-hint"[\s\S]*\/schedule/, "Settings scheduled reminders section must point to native /schedule for unattended automations");
+  assert.equal(spJs.includes("Always allow (Full)"), false, "sidepanel.js must remove synthetic Always allow (Full) bridge escalation");
+  assert.equal(spJs.includes("autoApprovePermissions"), false, "sidepanel.js must remove autoApprovePermissions RPC flag");
+
+  // Pure DOM (zero .innerHTML) inside all new/refactored sidepanel.js functions
+  for (const fnName of ["renderSettingsSchedulesList", "renderDueReminderBanner", "renderPermissionRequestCard"]) {
+    const start = spJs.indexOf(`function ${fnName}(`);
+    assert.ok(start > 0, `Expected ${fnName} in sidepanel.js`);
+    const nextFn = spJs.indexOf("\nfunction ", start + 10);
+    const body = spJs.slice(start, nextFn > start ? nextFn : start + 4000);
+    assert.equal(/\.(?:innerHTML|outerHTML)\s*=|insertAdjacentHTML/.test(body), false, `${fnName} must use pure DOM APIs with ZERO .innerHTML`);
+  }
+
+  // Verify v11 spatial coaching (`dismiss_on` + ephemeral controls) documented in plugin rules & browser-control skill
+  const browserControlMd = fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "skills", "browser-control", "SKILL.md"), "utf8");
+  assert.match(agentsMd, /dismiss_on/, "plugin/rules/AGENTS.md must document browser_annotate dismiss_on");
+  assert.match(browserControlMd, /dismiss_on/, "plugin/skills/browser-control/SKILL.md must document browser_annotate dismiss_on");
+
+  // Zero PII (current OS username & hardcoded personal home paths) across all hardened files
+  const genericUsers = new Set(["root", "user", "runner", "ci", "admin", "ubuntu", "node", "vscode", "guest", "test", "alice", "bob"]);
+  const localUser = String(os.userInfo?.()?.username || "").trim();
+  const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const localUserRe = localUser && localUser.length >= 4 && !genericUsers.has(localUser.toLowerCase())
+    ? new RegExp(escapeRegExp(localUser), "i")
+    : null;
+  const personalHomePathRe = /(?:\/Users\/|\/home\/|C:\\Users\\)(?!user\b|alice\b|bob\b|example\b|runner\b|ci\b|<)[a-z0-9._-]+\//i;
+  for (const [label, content] of [
+    ["bin/antigravity-native-host.mjs", hostJs],
+    ["plugin/rules/AGENTS.md", agentsMd],
+    ["plugin/skills/liquid-ui/SKILL.md", liquidMd],
+    ["plugin/skills/browser-control/SKILL.md", browserControlMd],
+    ["extension/background.js", bgJs],
+    ["extension/sidepanel.js", spJs],
+    ["extension/sidepanel.html", spHtml],
+    ["extension/sidepanel.css", spCss],
+    ["extension/manifest.json", manifestRaw],
+  ]) {
+    if (localUserRe) {
+      assert.equal(localUserRe.test(content), false, `${label} must contain ZERO local username PII`);
+    }
+    assert.equal(personalHomePathRe.test(content), false, `${label} must contain ZERO hardcoded personal home paths`);
+  }
+
+  spPort.disconnect();
 });
 
 

@@ -152,6 +152,32 @@
         </div>
       </section>
 
+      <!-- Quiet Due-Now Scheduled Reminder Banner (Human-Triggered Only) -->
+      <section class="due-reminder-banner hidden" id="due-reminder-banner" role="region" aria-label="Due reminder">
+        <div class="due-reminder-info">
+          <span class="due-reminder-dot" aria-hidden="true"></span>
+          <div class="due-reminder-copy">
+            <span class="due-reminder-title" id="due-reminder-title">Due now</span>
+            <span class="due-reminder-sub" id="due-reminder-sub"></span>
+          </div>
+        </div>
+        <div class="due-reminder-actions">
+          <button type="button" class="primary-pill-btn compact" id="due-run-now-btn">Run now</button>
+          <button type="button" class="tonal-btn compact" id="due-snooze-btn">Snooze 15m</button>
+          <button
+            type="button"
+            class="icon-btn compact"
+            id="due-dismiss-btn"
+            title="Dismiss reminder"
+            aria-label="Dismiss reminder"
+          >
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.85">
+              <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </section>
+
       <!-- Full-Panel Threads Drawer (Clean, Focused, Zero Clutter) -->
       <aside class="sheet-view hidden" id="history-drawer" aria-label="Threads">
         <div class="sheet-header">
@@ -260,7 +286,7 @@
             </section>
 
             <section class="settings-group">
-              <div class="settings-inline-row">
+              <div class="settings-inline-row is-wrap-safe">
                 <span class="settings-label-row">
                   <svg class="settings-row-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M12 3.5l7 2.8v5c0 4.5-3 8-7 9.4-4-1.4-7-4.9-7-9.4v-5Z" />
@@ -268,14 +294,18 @@
                   </svg>
                   <span class="settings-label">Tool approval</span>
                 </span>
-                <div class="segmented-control compact settings-seg-inline" id="settings-approval-segmented" role="radiogroup" aria-label="Default approval">
+                <div class="segmented-control compact settings-seg-inline" id="settings-approval-segmented" role="radiogroup" aria-label="Default ACP approval mode">
                   <button type="button" class="seg-btn active" data-perm="auto">Auto</button>
-                  <button type="button" class="seg-btn" data-perm="ask">Ask</button>
-                  <button type="button" class="seg-btn" data-perm="full">Full</button>
+                  <button type="button" class="seg-btn" data-perm="default">Ask</button>
+                  <button type="button" class="seg-btn" data-perm="accept-edits">Accept Edits</button>
+                  <button type="button" class="seg-btn" data-perm="plan">Plan</button>
                 </div>
               </div>
               <p class="settings-hint" id="settings-approval-hint">
-                Auto approves safe page reads and prompts before modifying state.
+                Maps to ACP auto mode — Antigravity approves safe actions and prompts before privileged tools.
+              </p>
+              <p class="settings-hint settings-acp-tip" id="settings-acp-permissions-tip">
+                Tip: Add <code>mcp(computer-use)</code> to <code>permissions.allow</code> in <code>~/.gemini/antigravity-cli/settings.json</code> for zero-prompt browser tools natively in <code>agy</code>.
               </p>
             </section>
 
@@ -359,6 +389,16 @@
               ></textarea>
               <p class="settings-hint" id="settings-session-brief-hint">
                 Pinned at the top of every turn in this thread so context survives long chats.
+              </p>
+            </section>
+          </div>
+
+          <div class="settings-section" id="settings-schedules-section">
+            <div class="settings-section-title">Scheduled reminders</div>
+            <section class="settings-group">
+              <div class="settings-schedules-list hidden" id="settings-schedules-list"></div>
+              <p class="settings-hint" id="settings-schedules-hint">
+                Browser reminders notify you when due for 1-click approval. For unattended background automations, use Antigravity's native <code>/schedule</code> command.
               </p>
             </section>
           </div>
@@ -521,10 +561,11 @@
                   </svg>
                   <span>Access</span>
                 </span>
-                <div class="segmented-control compact" id="permission-segmented" role="radiogroup" aria-label="Default approval mode">
-                  <button type="button" class="seg-btn active" data-perm="auto" title="Auto-approve safe browser reads">Auto</button>
-                  <button type="button" class="seg-btn" data-perm="ask" title="Prompt before running tools">Ask</button>
-                  <button type="button" class="seg-btn" data-perm="full" title="Auto-approve all tools">Full</button>
+                <div class="segmented-control compact" id="permission-segmented" role="radiogroup" aria-label="ACP permission mode">
+                  <button type="button" class="seg-btn active" data-perm="auto" title="ACP auto mode">Auto</button>
+                  <button type="button" class="seg-btn" data-perm="default" title="ACP default mode — prompt before running tools">Ask</button>
+                  <button type="button" class="seg-btn" data-perm="accept-edits" title="ACP accept-edits mode — auto-approve workspace edits" aria-label="Accept Edits">Edits</button>
+                  <button type="button" class="seg-btn" data-perm="plan" title="ACP plan mode — plan before executing">Plan</button>
                 </div>
               </div>
             </div>
