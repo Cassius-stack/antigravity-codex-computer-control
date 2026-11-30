@@ -11359,7 +11359,7 @@ rl.on("line", (line) => {
     assert.ok(spHtml.includes(modeAttr), `sidepanel.html must expose official ACP mode ${modeAttr}`);
   }
   assert.ok(!spHtml.includes('data-perm="full"'), "sidepanel.html must remove legacy bridge-override data-perm='full'");
-  assert.match(spHtml, /id="settings-acp-permissions-tip"[\s\S]*mcp\(computer-use\)[\s\S]*settings\.json/, "Settings must include concise tip for official permissions.allow in settings.json");
+  assert.match(spHtml, /id="settings-acp-permissions-tip"[\s\S]*mcp\(computer-use\/\*\)[\s\S]*settings\.json/, "Settings must include concise tip for official permissions.allow wildcard syntax in settings.json");
   assert.match(spHtml, /id="due-reminder-banner"[\s\S]*id="due-run-now-btn"[\s\S]*id="due-snooze-btn"[\s\S]*id="due-dismiss-btn"/, "sidepanel.html must include quiet Due now reminder banner with Run now, Snooze 15m, and Dismiss");
   assert.match(spHtml, /id="settings-schedules-hint"[\s\S]*\/schedule/, "Settings scheduled reminders section must point to native /schedule for unattended automations");
   assert.equal(spJs.includes("Always allow (Full)"), false, "sidepanel.js must remove synthetic Always allow (Full) bridge escalation");
