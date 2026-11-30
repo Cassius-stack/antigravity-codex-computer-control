@@ -3367,9 +3367,10 @@ rl.on("line", async (line) => {
     "allow_always",
     "Explicit Side Panel permission approval must resolve ACP session/request_permission",
   );
-  assert.ok(
-    receivedPermRequests.length >= 3,
-    "Every ACP session/request_permission must be forwarded directly to the Side Panel UI (zero silent bridge auto-approval)",
+  assert.equal(
+    receivedPermRequests.length,
+    0,
+    "Safe browser_tab_action calls in Auto mode must run smoothly without spamming Side Panel permission prompts",
   );
   assert.match(richPrompt.text, /\[Surface: Chrome Side Panel\]/, "Side Panel prompt must include standard [Surface: Chrome Side Panel] header");
   assert.match(
@@ -4778,7 +4779,8 @@ rl.on("line", async (line) => {
     }
   });
 
-  // 1. Even in `auto` mode, EVERY `session/request_permission` emitted by `agy acp` MUST reach Side Panel UI (0 silent bridge auto-approvals)!
+  // 1. In `auto` mode, safe read-only & browser `computer-use` tools approve smoothly with ZERO prompt spam
+  //    (while shell commands, file writes, macOS desktop mutators, and `default` ("Ask") mode still prompt explicitly)!
   const turn1 = await env.sendRuntimeMessage({
     type: "sidepanel:sendPrompt",
     payload: {
@@ -4795,8 +4797,8 @@ rl.on("line", async (line) => {
   assert.equal(turn1.ok, true);
   assert.equal(
     turn1PermEvents.length,
-    5,
-    `Expected all 5 ACP session/request_permission prompts to forward directly to Side Panel UI, got ${turn1PermEvents.length}`,
+    0,
+    `Expected all 5 safe browser computer-use calls in Auto mode to run without prompt spam, got ${turn1PermEvents.length}`,
   );
   const turn1Reply = spEvents
     .filter((e) => e.type === "sidepanel:agentEvent" && e.payload?.update?.sessionUpdate === "agent_message_chunk")
@@ -4804,6 +4806,39 @@ rl.on("line", async (line) => {
     .join("");
   assert.match(turn1Reply, /BrowserOutcomes=allow,allow,allow,allow,allow/);
   assert.match(turn1Reply, /ContextHasExtTab=true/);
+
+  // 1b. Switching to `default` ("Ask") mode MUST prompt even on those exact same 5 safe browser tools!
+  const askModePermEvents = [];
+  let handleAskPerms = true;
+  spPort.onMessage(async (m) => {
+    if (handleAskPerms && m.type === "sidepanel:agentEvent" && m.payload?.event === "permission_request" && m.payload?.requestId === "req-authentic-acp-ask") {
+      askModePermEvents.push(m.payload);
+      await env.sendRuntimeMessage({
+        type: "sidepanel:respondPermission",
+        permRequestId: m.payload.permRequestId,
+        optionId: "allow",
+      });
+    }
+  });
+  const turnAsk = await env.sendRuntimeMessage({
+    type: "sidepanel:sendPrompt",
+    payload: {
+      requestId: "req-authentic-acp-ask",
+      sessionId: turn1.sessionId,
+      userText: "Click on the first short",
+      interactionMode: "agent",
+      modeId: "default",
+      includeActiveTab: true,
+      activeTabId: 77,
+    },
+  });
+  handleAskPerms = false;
+  assert.equal(turnAsk.ok, true);
+  assert.equal(
+    askModePermEvents.length,
+    5,
+    `Expected all 5 browser tool calls to prompt in Ask ('default') mode, got ${askModePermEvents.length}`,
+  );
 
   // 2. Mid-turn `sidepanel:setConfig` maps to official ACP `session/set_mode` ("accept-edits") WITHOUT silently auto-approving waiting `run_command`!
   let setConfigRes = null;
@@ -9840,7 +9875,8 @@ test("v8 Orderly Green Workspace Tab-Group Lifecycle, Direct sidepanel:annotateT
   // 1. Native Host has ZERO silent bridge-side auto-approval or hardcoded system prompt; plugin/rules/AGENTS.md routes all 18 tools including browser_annotate
   const hostSrc = fs.readFileSync(path.join(PROJECT_ROOT, "bin", "antigravity-native-host.mjs"), "utf8");
   const agentsRuleSrc = fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "rules", "AGENTS.md"), "utf8");
-  assert.equal(/AUTO_SAFE_COMPUTER_USE_TOOLS|AUTO_SAFE_BATCH_STEP_KINDS|shouldAutoApprovePermission|DEFAULT_CHROME_SYSTEM_PROMPT/.test(hostSrc), false, "antigravity-native-host.mjs must have ZERO bridge-side auto-approval or hardcoded system prompt");
+  assert.equal(/DEFAULT_CHROME_SYSTEM_PROMPT|buildSystemPromptMeta|autoApprovePermissions/.test(hostSrc), false, "antigravity-native-host.mjs must have ZERO hardcoded system prompt, _meta injection, or Full silent bypass");
+  assert.match(hostSrc, /AUTO_SAFE_COMPUTER_USE_TOOLS[\s\S]*browser_annotate/, "Auto mode safe browser allowlist must include browser_annotate");
   assert.match(agentsRuleSrc, /All 18 `computer-use` Tools[\s\S]*browser_annotate/, "plugin/rules/AGENTS.md must document all 18 tools including browser_annotate");
 
   // 2. Boot Real Extension + Real Native Host with custom user group, pinned tab, regular tabs & blocked bank tab
@@ -11359,7 +11395,8 @@ rl.on("line", (line) => {
     assert.ok(spHtml.includes(modeAttr), `sidepanel.html must expose official ACP mode ${modeAttr}`);
   }
   assert.ok(!spHtml.includes('data-perm="full"'), "sidepanel.html must remove legacy bridge-override data-perm='full'");
-  assert.match(spHtml, /id="settings-acp-permissions-tip"[\s\S]*mcp\(computer-use\/\*\)[\s\S]*settings\.json/, "Settings must include concise tip for official permissions.allow wildcard syntax in settings.json");
+  assert.match(spHtml, /id="settings-acp-permissions-tip"[\s\S]*Global Permissions/, "Settings must include concise tip pointing to Antigravity Global Permissions");
+  assert.ok(spJs.includes("Allow for session"), "sidepanel.js permission card must offer Allow for session when ACP omits allow_always");
   assert.match(spHtml, /id="due-reminder-banner"[\s\S]*id="due-run-now-btn"[\s\S]*id="due-snooze-btn"[\s\S]*id="due-dismiss-btn"/, "sidepanel.html must include quiet Due now reminder banner with Run now, Snooze 15m, and Dismiss");
   assert.match(spHtml, /id="settings-schedules-hint"[\s\S]*\/schedule/, "Settings scheduled reminders section must point to native /schedule for unattended automations");
   assert.equal(spJs.includes("Always allow (Full)"), false, "sidepanel.js must remove synthetic Always allow (Full) bridge escalation");

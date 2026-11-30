@@ -3099,6 +3099,7 @@ function renderPermissionRequestCard(refs, payload) {
     opts.find((o) => /allow/i.test(o.kind || o.optionId || "")) ||
     opts[0];
 
+  const hasAlwaysOption = opts.some((o) => /always/i.test(o.kind || o.optionId || o.name || ""));
   for (const opt of opts) {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -3114,6 +3115,22 @@ function renderPermissionRequestCard(refs, payload) {
       });
     });
     actionsRow.appendChild(btn);
+    if (isPrimary && !hasAlwaysOption) {
+      const sessionBtn = document.createElement("button");
+      sessionBtn.type = "button";
+      sessionBtn.className = "tonal-btn compact";
+      sessionBtn.textContent = "Allow for session";
+      sessionBtn.addEventListener("click", async () => {
+        card.remove();
+        await sendRuntimeMessage({
+          type: "sidepanel:respondPermission",
+          permRequestId,
+          optionId: opt.optionId,
+          rememberForSession: true,
+        });
+      });
+      actionsRow.appendChild(sessionBtn);
+    }
   }
 
   refs.permissionsStack.appendChild(card);

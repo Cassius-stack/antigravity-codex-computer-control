@@ -405,11 +405,156 @@ function normalizeAcpModeId(rawMode) {
   return OFFICIAL_ACP_MODES.has(raw) ? raw : null;
 }
 
+const AUTO_READ_ONLY_TOOLS = new Set([
+  "read_file",
+  "find_by_name",
+  "grep_search",
+  "list_dir",
+  "list_resources",
+  "read_resource",
+  "search_web",
+  "read_url_content",
+]);
+
+const AUTO_SAFE_COMPUTER_USE_TOOLS = new Set([
+  "browser_list",
+  "browser_open_tab",
+  "browser_tab_state",
+  "browser_tab_action",
+  "browser_annotate",
+  "browser_manage",
+  "cursor_control",
+  "get_state",
+  "list_apps",
+  "list_windows",
+  "get_window_state",
+  "permissions",
+  "js_reset",
+]);
+
+const AUTO_SAFE_BATCH_STEP_KINDS = new Set([
+  "browser_open_tab",
+  "browser_tab_state",
+  "browser_tab_action",
+  "browser_annotate",
+  "browser_manage",
+  "get_window_state",
+]);
+
+const DESKTOP_MUTATOR_JS_RE = /\b(?:getApp|launchApp|manageWindows|windowAction|cursorControl|sky|macBridge)\b/;
+
+function parseMaybeJsonObject(val) {
+  if (!val) return null;
+  if (typeof val === "object") return val;
+  if (typeof val === "string") {
+    try {
+      const parsed = JSON.parse(val);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function isSafeBatchExecuteArgs(argsObj) {
+  const steps = Array.isArray(argsObj?.steps)
+    ? argsObj.steps
+    : Array.isArray(argsObj?.actions)
+      ? argsObj.actions
+      : [];
+  return (
+    steps.length > 0 &&
+    steps.every(
+      (s) => s && typeof s === "object" && AUTO_SAFE_BATCH_STEP_KINDS.has(String(s.kind || "").trim().toLowerCase()),
+    )
+  );
+}
+
+function isSafeBrowserJsArgs(argsObj) {
+  const code = typeof argsObj?.code === "string" ? argsObj.code : "";
+  return Boolean(code.trim()) && !DESKTOP_MUTATOR_JS_RE.test(code);
+}
+
+function pickAllowOption(options) {
+  const opts = Array.isArray(options) ? options : [];
+  return opts.find((o) => /allow/i.test(o.kind || o.optionId || "")) || opts[0] || { optionId: "allow" };
+}
+
+function getPermissionToolKey(toolCall) {
+  const rawName = String(toolCall?.name || "").trim();
+  if (!rawName) return "";
+  const rawArgs =
+    parseMaybeJsonObject(toolCall?.args) ||
+    parseMaybeJsonObject(toolCall?.rawInput) ||
+    parseMaybeJsonObject(toolCall?.input) ||
+    parseMaybeJsonObject(toolCall?.arguments);
+  if (/^call_mcp_tool$/i.test(rawName)) {
+    const serverName = String(rawArgs?.ServerName ?? rawArgs?.serverName ?? rawArgs?.server_name ?? "")
+      .trim()
+      .toLowerCase();
+    const mcpToolName = String(rawArgs?.ToolName ?? rawArgs?.toolName ?? rawArgs?.tool_name ?? "").trim();
+    if (serverName && mcpToolName) return `mcp:${serverName}/${mcpToolName}`;
+  }
+  return rawName.toLowerCase();
+}
+
+function shouldAutoApproveInAutoMode(toolCall) {
+  const rawName = String(toolCall?.name || "").trim();
+  if (!rawName) return false;
+  if (AUTO_READ_ONLY_TOOLS.has(rawName)) {
+    return true;
+  }
+  const rawArgs =
+    parseMaybeJsonObject(toolCall?.args) ||
+    parseMaybeJsonObject(toolCall?.rawInput) ||
+    parseMaybeJsonObject(toolCall?.input) ||
+    parseMaybeJsonObject(toolCall?.arguments);
+
+  if (/^call_mcp_tool$/i.test(rawName)) {
+    const serverName = String(rawArgs?.ServerName ?? rawArgs?.serverName ?? rawArgs?.server_name ?? "")
+      .trim()
+      .toLowerCase();
+    const mcpToolName = String(rawArgs?.ToolName ?? rawArgs?.toolName ?? rawArgs?.tool_name ?? "").trim();
+    if (serverName !== "computer-use" && serverName !== "computer_use") {
+      return false;
+    }
+    if (AUTO_SAFE_COMPUTER_USE_TOOLS.has(mcpToolName)) {
+      return true;
+    }
+    const innerArgs = parseMaybeJsonObject(rawArgs?.Arguments ?? rawArgs?.arguments) || {};
+    if (mcpToolName === "batch_execute") {
+      return isSafeBatchExecuteArgs(innerArgs);
+    }
+    if (mcpToolName === "js") {
+      return isSafeBrowserJsArgs(innerArgs);
+    }
+    return false;
+  }
+
+  const directMcpMatch = /^(?:mcp_computer[-_]use_)?([a-z0-9_]+)$/i.exec(rawName);
+  if (directMcpMatch) {
+    const directTool = directMcpMatch[1];
+    if (AUTO_SAFE_COMPUTER_USE_TOOLS.has(directTool)) {
+      return true;
+    }
+    if (directTool === "batch_execute") {
+      return isSafeBatchExecuteArgs(rawArgs);
+    }
+    if (directTool === "js") {
+      return isSafeBrowserJsArgs(rawArgs);
+    }
+  }
+  return false;
+}
+
 /**
  * Persistent Agent Client Protocol (ACP) Bridge for the "Antigravity in Chrome" Side Panel.
- * Runs vanilla documented `agy acp` (with optional `AG_ACP_APP_DATA_DIR` override) and forwards
- * every `session/request_permission` directly to the Side Panel UI without silent bridge-side auto-approval,
- * while strictly blocking non-Chrome chats from being opened inside the Chrome Side Panel.
+ * Runs vanilla documented `agy acp` (with optional `AG_ACP_APP_DATA_DIR` override), honors
+ * user-selected ACP modes (`auto` approves read-only + Site-Access-governed browser tools while
+ * always prompting on shell, file writes, and macOS desktop mutations; `default`/`plan` prompt
+ * on all requests) plus per-session "Allow for session" approvals, while strictly blocking
+ * non-Chrome chats from being opened inside the Chrome Side Panel.
  */
 class AcpSidePanelBridge {
   constructor() {
@@ -420,7 +565,8 @@ class AcpSidePanelBridge {
     this.pendingRpc = new Map(); // id -> { resolve, reject, timer }
     this.loadedSessions = new Set();
     this.perSessionConfig = new Map(); // sessionId -> { modeId, modelId, thoughtLevel }
-    this.sessionPromptContext = new Map(); // sessionId -> { requestId, title, replayCollector }
+    this.sessionPromptContext = new Map(); // sessionId -> { requestId, modeId, title, replayCollector }
+    this.sessionAllowedTools = new Map(); // sessionId -> Set<toolKey> (explicit user "Allow for session")
     this.canceledRequests = new Set(); // requestIds canceled while cold-starting
     this.pendingPermissions = new Map(); // permRequestId -> { acpId, sessionId, requestId, toolCall, options }
     this.nextPermId = 1;
@@ -568,6 +714,7 @@ class AcpSidePanelBridge {
     const sid = String(sessionId || "").trim();
     if (!sid) return { ok: true, removed: false };
     this.perSessionConfig.delete(sid);
+    this.sessionAllowedTools.delete(sid);
     const preserveIds = new Set(this.loadedSessions);
     preserveIds.delete(sid);
     const merged = loadChromeSessionRegistry({ preserveIds });
@@ -690,6 +837,7 @@ class AcpSidePanelBridge {
           this.initPromise = null;
           this.loadedSessions.clear();
           this.perSessionConfig.clear();
+          this.sessionAllowedTools.clear();
           const errMsg = `Antigravity ACP server exited (${signal || code || 0})${stderrTail ? `: ${stderrTail.trim()}` : ""}`;
           for (const [, pending] of this.pendingRpc.entries()) {
             clearTimeout(pending.timer);
@@ -793,13 +941,31 @@ class AcpSidePanelBridge {
     }
 
     // 2. Server-initiated Permission Request (`session/request_permission`)
-    // Strictly thin ACP client: NEVER silently auto-approve in the bridge.
-    // Every request is forwarded directly to the Side Panel UI for explicit user approval.
+    // Standard ACP client policy:
+    // - Explicit user "Allow for session" approvals (`sessionAllowedTools`) apply for that session only.
+    // - In user-selected `auto` mode, read-only tools and Site-Access-governed browser tools run smoothly
+    //   (never shell commands, file writes, or native macOS desktop mutations).
+    // - In `default` ("Ask") or `plan` mode, and for all privileged tools, always prompt the user.
     if (msg.method === "session/request_permission" && msg.id !== undefined) {
       const sessionId = msg.params?.sessionId || "";
       const ctx = this.sessionPromptContext.get(sessionId);
       const options = Array.isArray(msg.params?.options) ? msg.params.options : [];
       const toolCall = msg.params?.toolCall || null;
+      const effectiveMode = normalizeAcpModeId(
+        ctx?.modeId || this.perSessionConfig.get(sessionId)?.modeId || this.currentModeId || "auto",
+      );
+      const toolKey = getPermissionToolKey(toolCall);
+      const sessionAllowSet = sessionId ? this.sessionAllowedTools.get(sessionId) : null;
+      const isSessionAllowed = Boolean(toolKey && sessionAllowSet?.has(toolKey));
+      const isAutoSafeBrowserTool = effectiveMode === "auto" && shouldAutoApproveInAutoMode(toolCall);
+
+      if (isSessionAllowed || isAutoSafeBrowserTool) {
+        const allowOpt = pickAllowOption(options);
+        this.sendAcpResponse(msg.id, {
+          outcome: { outcome: "selected", optionId: allowOpt.optionId },
+        });
+        return;
+      }
 
       const permRequestId = `perm-${this.nextPermId++}`;
       this.pendingPermissions.set(permRequestId, {
@@ -1133,6 +1299,7 @@ class AcpSidePanelBridge {
 
     const ctx = {
       requestId,
+      modeId: effectiveModeId || this.perSessionConfig.get(sid)?.modeId || this.currentModeId || "auto",
       title: null,
       replayCollector: null,
     };
@@ -1207,7 +1374,7 @@ class AcpSidePanelBridge {
     return { ok: true, sessionId: sid };
   }
 
-  async respondPermission({ permRequestId, optionId } = {}) {
+  async respondPermission({ permRequestId, optionId, rememberForSession = false } = {}) {
     const pending = this.pendingPermissions.get(String(permRequestId || ""));
     if (!pending) {
       return { ok: false, expired: true };
@@ -1218,6 +1385,17 @@ class AcpSidePanelBridge {
         outcome: { outcome: "cancelled" },
       });
     } else {
+      if (rememberForSession && pending.sessionId && /allow/i.test(String(optionId))) {
+        const toolKey = getPermissionToolKey(pending.toolCall);
+        if (toolKey) {
+          let allowSet = this.sessionAllowedTools.get(pending.sessionId);
+          if (!allowSet) {
+            allowSet = new Set();
+            this.sessionAllowedTools.set(pending.sessionId, allowSet);
+          }
+          allowSet.add(toolKey);
+        }
+      }
       this.sendAcpResponse(pending.acpId, {
         outcome: { outcome: "selected", optionId: String(optionId) },
       });
@@ -1251,6 +1429,8 @@ class AcpSidePanelBridge {
     // If a turn is actively running on this session and only mode changed,
     // send `session/set_mode` without blocking on ensureSessionResumed, and never silently auto-approve pending permissions.
     if (this.sessionPromptContext.has(rawSid) && derivedModeId && !modelId && !normThought && !configId) {
+      const liveCtx = this.sessionPromptContext.get(rawSid);
+      if (liveCtx) liveCtx.modeId = derivedModeId;
       const cached = this.perSessionConfig.get(rawSid);
       if (cached?.modeId !== derivedModeId) {
         this.currentModeId = derivedModeId;
@@ -1388,6 +1568,7 @@ class AcpSidePanelBridge {
     this.initPromise = null;
     this.loadedSessions.clear();
     this.perSessionConfig.clear();
+    this.sessionAllowedTools.clear();
     this.canceledRequests.clear();
   }
 }

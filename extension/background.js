@@ -12219,6 +12219,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       {
         permRequestId: msg.permRequestId,
         optionId: msg.optionId,
+        rememberForSession: Boolean(msg.rememberForSession),
       },
       8_000,
     )
