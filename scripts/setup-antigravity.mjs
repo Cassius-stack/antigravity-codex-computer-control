@@ -16,7 +16,7 @@ const NATIVE_HOST_SHIM = path.join(PROJECT_ROOT, "bin", "antigravity-native-host
 
 const NATIVE_HOST_NAME = "com.antigravity.browser_bridge";
 const EXTENSION_ID = "cnipmpbdggdeocaigfifflifphanoiic";
-const EXPECTED_MIN_TOOLS = 17;
+const EXPECTED_MIN_TOOLS = 18;
 
 const HOME_DIR = process.env.AG_SETUP_HOME_DIR
   ? path.resolve(process.env.AG_SETUP_HOME_DIR)
