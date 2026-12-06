@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import { formatHelperError, repairHelperBinary } from "./macos-helper-health.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -75,8 +76,9 @@ export class MacBridge {
   }
 
   ensureBinary() {
+    const readOnly = process.env.AG_MAC_HELPER_READONLY === "1";
     let needsBuild = !fs.existsSync(HELPER_BIN);
-    if (!needsBuild && fs.existsSync(HELPER_SRC)) {
+    if (!needsBuild && !readOnly && fs.existsSync(HELPER_SRC)) {
       try {
         const srcMtime = fs.statSync(HELPER_SRC).mtimeMs;
         const binMtime = fs.statSync(HELPER_BIN).mtimeMs;
@@ -108,10 +110,11 @@ export class MacBridge {
       } catch {}
     }
 
-    try {
-      fs.chmodSync(HELPER_BIN, 0o755);
-      spawnSync("xattr", ["-d", "com.apple.quarantine", HELPER_BIN], { timeout: 3000 });
-    } catch {}
+    if (!readOnly && process.platform === "darwin" && fs.existsSync(HELPER_BIN)) {
+      try {
+        repairHelperBinary(HELPER_BIN);
+      } catch {}
+    }
   }
 
   ensureProcess() {
@@ -127,9 +130,17 @@ export class MacBridge {
       });
     } catch (err) {
       release?.();
-      throw err;
+      throw formatHelperError(err, { helperPath: HELPER_BIN });
     }
     this.proc = child;
+
+    let stderrTail = "";
+    child.stderr?.on("data", (chunk) => {
+      stderrTail += chunk.toString("utf8");
+      if (stderrTail.length > 2048) {
+        stderrTail = stderrTail.slice(-2048);
+      }
+    });
 
     const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     rl.on("line", (line) => {
@@ -154,15 +165,19 @@ export class MacBridge {
       }
     });
 
-    const onExit = (errOrCode) => {
+    let exited = false;
+    const onExit = (errOrCode, signal = null) => {
+      if (exited) return;
+      exited = true;
       release?.();
       if (this.proc === child) {
         this.proc = null;
       }
-      const err =
-        errOrCode instanceof Error
-          ? errOrCode
-          : new Error(`MacCUAHelper exited unexpectedly (code=${errOrCode})`);
+      const err = formatHelperError(errOrCode, {
+        helperPath: HELPER_BIN,
+        signal,
+        stderr: stderrTail,
+      });
       for (const [, p] of this.pending) {
         clearTimeout(p.timer);
         p.reject(err);
@@ -170,8 +185,8 @@ export class MacBridge {
       this.pending.clear();
     };
 
-    child.on("error", onExit);
-    child.on("exit", onExit);
+    child.on("error", (err) => onExit(err, null));
+    child.on("exit", (code, signal) => onExit(code, signal));
     return child;
   }
 
