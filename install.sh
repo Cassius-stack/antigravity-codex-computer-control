@@ -75,7 +75,7 @@ echo "✅ Using Node.js: $NODE_BIN ($("$NODE_BIN" -v))"
 if command -v swiftc >/dev/null 2>&1 && swiftc --version >/dev/null 2>&1; then
   echo "🔨 Building native macOS helper (MacCUAHelper.swift)..."
   "$NODE_BIN" "$ROOT_DIR/scripts/build-native.mjs"
-elif [[ -x "$ROOT_DIR/bin/mac-cua-helper" ]]; then
+elif [[ -f "$ROOT_DIR/bin/mac-cua-helper" ]]; then
   echo "✅ Using prebuilt universal binary: bin/mac-cua-helper"
   chmod +x "$ROOT_DIR/bin/mac-cua-helper"
 else

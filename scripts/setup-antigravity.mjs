@@ -5,10 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import {
+  detectRosettaTranslation,
+  formatHelperHealthLines,
+  inspectHelperBinary,
+  repairHelperBinary,
+} from "../src/macos-helper-health.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 const SERVER_ENTRY = path.join(PROJECT_ROOT, "src", "server.mjs");
+const HELPER_BIN = path.join(PROJECT_ROOT, "bin", "mac-cua-helper");
 const PLUGIN_SRC_DIR = path.join(PROJECT_ROOT, "plugin");
 const EXTENSION_DIR = path.join(PROJECT_ROOT, "extension");
 const NATIVE_HOST_SCRIPT = path.join(PROJECT_ROOT, "bin", "antigravity-native-host.mjs");
@@ -34,6 +41,7 @@ const args = new Set(process.argv.slice(2));
 const isUninstall = args.has("--uninstall");
 const isDryRun = args.has("--dry-run");
 const isCheckOnly = args.has("--check");
+const shouldFix = args.has("--fix");
 const useCopyPlugin = args.has("--copy");
 const promptPermissions = !args.has("--no-prompt-permissions") && !isDryRun && !isCheckOnly;
 
@@ -298,7 +306,7 @@ function syncAntigravityPluginBundle(destDir, { dryRun = false, copy = false } =
   return "copy";
 }
 
-async function verifyServerAndPermissions({ requestPrompt = false } = {}) {
+async function verifyServerAndPermissions({ requestPrompt = false, readOnlyHelper = false } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [SERVER_ENTRY], {
       cwd: PROJECT_ROOT,
@@ -306,6 +314,7 @@ async function verifyServerAndPermissions({ requestPrompt = false } = {}) {
       env: {
         ...process.env,
         PATH: buildEnvPath(process.execPath),
+        ...(readOnlyHelper ? { AG_MAC_HELPER_READONLY: "1" } : {}),
       },
     });
 
@@ -382,6 +391,9 @@ async function verifyServerAndPermissions({ requestPrompt = false } = {}) {
         });
         let permData = {};
         const txt = permRes?.content?.[0]?.text;
+        if (permRes?.isError) {
+          throw new Error(txt || "Native macOS helper check failed");
+        }
         if (txt) {
           try {
             permData = JSON.parse(txt);
@@ -464,6 +476,31 @@ async function main() {
     return;
   }
 
+  const rosetta = detectRosettaTranslation();
+  const autoRepairHelper = (!isCheckOnly || shouldFix) && !isDryRun;
+  let helperReport;
+  let helperRepairActions = [];
+  let helperRepairErrors = [];
+
+  if (autoRepairHelper) {
+    const repairRes = repairHelperBinary(HELPER_BIN, { rosetta });
+    helperReport = repairRes.after;
+    helperRepairActions = repairRes.actions;
+    helperRepairErrors = repairRes.errors;
+  } else {
+    helperReport = inspectHelperBinary(HELPER_BIN, { rosetta });
+  }
+
+  for (const line of formatHelperHealthLines(helperReport, {
+    actions: helperRepairActions,
+    errors: helperRepairErrors,
+    readOnly: !autoRepairHelper,
+    dryRun: isDryRun,
+  })) {
+    console.log(line);
+  }
+  console.log("");
+
   const entryBlock = {
     args: [SERVER_ENTRY],
     command: nodePath,
@@ -503,7 +540,10 @@ async function main() {
   }
 
   console.log("🔍 Verifying MCP stdio server & native macOS bridge...");
-  const check = await verifyServerAndPermissions({ requestPrompt: promptPermissions });
+  const check = await verifyServerAndPermissions({
+    requestPrompt: promptPermissions,
+    readOnlyHelper: !autoRepairHelper,
+  });
   if (check.toolCount < EXPECTED_MIN_TOOLS) {
     throw new Error(
       `Expected at least ${EXPECTED_MIN_TOOLS} MCP tools, but server reported ${check.toolCount}: ${check.toolNames.join(", ")}`,
