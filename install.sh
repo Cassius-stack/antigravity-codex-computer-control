@@ -13,8 +13,12 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-# Strip macOS Gatekeeper quarantine attributes if downloaded as a ZIP / AirDrop
-xattr -dr com.apple.quarantine "$ROOT_DIR" 2>/dev/null || true
+# Strip macOS Gatekeeper quarantine attributes from bundled native binaries if downloaded as a ZIP / AirDrop
+for target in "$ROOT_DIR/bin/mac-cua-helper" "$ROOT_DIR/test/fixtures/TestCocoaApp.app"; do
+  if [[ -e "$target" ]]; then
+    xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
+  fi
+done
 
 # Find a Node.js >= 22 binary across PATH, Homebrew, nvm, fnm, volta, asdf, mise
 find_node22() {
