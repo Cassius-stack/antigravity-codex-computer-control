@@ -4,6 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import {
+  detectMacOSHostApp,
+  formatHelperTimeoutError,
+  formatPermissionGuidance,
+} from "./macos-host-app.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -61,17 +66,39 @@ function acquireSpawnBinary() {
 
 export class MacBridge {
   /**
-   * @param {{ diffTracker: import("./diff.mjs").AXDiffTracker }} opts
+   * @param {{ diffTracker: import("./diff.mjs").AXDiffTracker, hostAppDetector?: Function, spawnHelper?: Function }} opts
    */
-  constructor({ diffTracker }) {
+  constructor({ diffTracker, hostAppDetector = detectMacOSHostApp, spawnHelper = null }) {
     this.diffTracker = diffTracker;
+    this.hostAppDetector = hostAppDetector;
+    this.spawnHelper = spawnHelper;
+    this._hostApp = null;
     /** @type {import("node:child_process").ChildProcessWithoutNullStreams | null} */
     this.proc = null;
+    /** @type {WeakSet<object>} */
+    this.terminatedProcs = new WeakSet();
     this.nextId = 1;
-    /** @type {Map<number, { resolve: Function, reject: Function, timer: NodeJS.Timeout }>} */
+    /** @type {Map<number, { resolve: Function, reject: Function, timer: NodeJS.Timeout, child: object }>} */
     this.pending = new Map();
     /** @type {Promise<void>} */
     this.pasteMutex = Promise.resolve();
+  }
+
+  getHostApp() {
+    if (!this._hostApp) {
+      try {
+        this._hostApp = this.hostAppDetector();
+      } catch {
+        this._hostApp = {
+          detected: false,
+          name: null,
+          displayName: "your host application (or Terminal)",
+          bundlePath: null,
+          bundleId: null,
+        };
+      }
+    }
+    return this._hostApp;
   }
 
   ensureBinary() {
@@ -115,19 +142,35 @@ export class MacBridge {
   }
 
   ensureProcess() {
-    if (this.proc && !this.proc.killed && this.proc.exitCode === null) {
+    if (
+      this.proc &&
+      !this.proc.killed &&
+      this.proc.exitCode === null &&
+      this.proc.stdin &&
+      !this.proc.stdin.destroyed &&
+      this.proc.stdin.writable &&
+      !this.proc.stdin.writableEnded
+    ) {
       return this.proc;
     }
-    this.ensureBinary();
-    const { execPath, release } = acquireSpawnBinary();
     let child;
-    try {
-      child = spawn(execPath, [], {
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-    } catch (err) {
-      release?.();
-      throw err;
+    let release = null;
+    if (typeof this.spawnHelper === "function") {
+      const custom = this.spawnHelper();
+      child = custom.child;
+      release = custom.release ?? null;
+    } else {
+      this.ensureBinary();
+      const acquired = acquireSpawnBinary();
+      release = acquired.release;
+      try {
+        child = spawn(acquired.execPath, [], {
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+      } catch (err) {
+        release?.();
+        throw err;
+      }
     }
     this.proc = child;
 
@@ -156,23 +199,74 @@ export class MacBridge {
 
     const onExit = (errOrCode) => {
       release?.();
+      try {
+        rl.close();
+      } catch {}
       if (this.proc === child) {
         this.proc = null;
+      }
+      if (this.terminatedProcs.has(child)) {
+        return;
       }
       const err =
         errOrCode instanceof Error
           ? errOrCode
           : new Error(`MacCUAHelper exited unexpectedly (code=${errOrCode})`);
-      for (const [, p] of this.pending) {
+      for (const [reqId, p] of this.pending) {
+        if (p.child !== child) continue;
+        this.pending.delete(reqId);
         clearTimeout(p.timer);
         p.reject(err);
       }
-      this.pending.clear();
     };
+
+    child.stdin?.on("error", (err) => {
+      if (this.terminatedProcs.has(child)) {
+        return;
+      }
+      if (this.proc === child) {
+        this.proc = null;
+      }
+      for (const [reqId, p] of this.pending) {
+        if (p.child !== child) continue;
+        this.pending.delete(reqId);
+        clearTimeout(p.timer);
+        p.reject(err);
+      }
+    });
 
     child.on("error", onExit);
     child.on("exit", onExit);
     return child;
+  }
+
+  /**
+   * SIGKILL a wedged helper process, cleanly reject all pending requests tied to it,
+   * and detach it so the next request auto-restarts a fresh helper without triggering
+   * secondary errors when the killed child later emits exit/error.
+   *
+   * @param {import("node:child_process").ChildProcessWithoutNullStreams} child
+   * @param {Error} err
+   */
+  abortHungProcess(child, err) {
+    this.terminatedProcs.add(child);
+    if (this.proc === child) {
+      this.proc = null;
+    }
+    const toReject = [];
+    for (const [reqId, entry] of this.pending) {
+      if (entry.child === child) {
+        this.pending.delete(reqId);
+        clearTimeout(entry.timer);
+        toReject.push(entry.reject);
+      }
+    }
+    try {
+      child.kill("SIGKILL");
+    } catch {}
+    for (const reject of toReject) {
+      reject(err);
+    }
   }
 
   /**
@@ -185,26 +279,81 @@ export class MacBridge {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`MacCUAHelper '${method}' timed out after ${timeoutMs}ms`));
+        if (!this.pending.has(id)) return;
+        const timeoutErr = formatHelperTimeoutError({
+          method,
+          timeoutMs,
+          hostApp: this.getHostApp(),
+        });
+        this.abortHungProcess(child, timeoutErr);
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, child });
+      const payload = JSON.stringify({ id, method, params }) + "\n";
       try {
-        child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
+        if (!child.stdin || child.stdin.destroyed || !child.stdin.writable || child.stdin.writableEnded) {
+          if (this.proc === child) {
+            this.proc = null;
+          }
+          throw Object.assign(new Error("MacCUAHelper stdin is closed"), { code: "EPIPE" });
+        }
+        child.stdin.write(payload, (writeErr) => {
+          if (!writeErr) return;
+          if (this.proc === child) {
+            this.proc = null;
+          }
+          const entry = this.pending.get(id);
+          if (!entry) return;
+          this.pending.delete(id);
+          clearTimeout(entry.timer);
+          entry.reject(writeErr);
+        });
       } catch (err) {
-        this.pending.delete(id);
-        clearTimeout(timer);
-        reject(err);
+        if (this.pending.delete(id)) {
+          clearTimeout(timer);
+          reject(err);
+        }
       }
     });
   }
 
+  enrichPermissionsResult(res) {
+    if (!res || typeof res !== "object") return res;
+    const hostApp = this.getHostApp();
+    const enriched = {
+      ...res,
+      hostApp: {
+        detected: Boolean(hostApp?.detected),
+        name: hostApp?.name ?? null,
+        displayName: hostApp?.displayName ?? "your host application (or Terminal)",
+        bundlePath: hostApp?.bundlePath ?? null,
+        bundleId: hostApp?.bundleId ?? null,
+      },
+    };
+    if (!res.axTrusted || !res.screenCaptureAccess) {
+      const guidance = formatPermissionGuidance({
+        hostApp,
+        axTrusted: Boolean(res.axTrusted),
+        screenCaptureAccess: Boolean(res.screenCaptureAccess),
+      });
+      enriched.guidance = {
+        hostName: guidance.hostName,
+        summary: guidance.summary,
+        openAccessibilitySettings: guidance.settingsCommands.accessibility,
+        openScreenCaptureSettings: guidance.settingsCommands.screenCapture,
+        tccResetCommand: guidance.tccResetCommand,
+      };
+    }
+    return enriched;
+  }
+
   async checkPermissions() {
-    return this.request("check_permissions", {});
+    const res = await this.request("check_permissions", {});
+    return this.enrichPermissionsResult(res);
   }
 
   async requestPermissions(opts = {}) {
-    return this.request("request_permissions", opts);
+    const res = await this.request("request_permissions", opts);
+    return this.enrichPermissionsResult(res);
   }
 
   async getDisplays() {
@@ -375,7 +524,12 @@ export class MacBridge {
     );
     this.diffTracker.markScreenshotOnly(`mac:win:${raw.windowId}`);
     if (!raw.screenshot) {
-      throw new Error(`Failed to capture screenshot for window ${raw.windowId}`);
+      const guidance = formatPermissionGuidance({
+        hostApp: this.getHostApp(),
+        axTrusted: true,
+        screenCaptureAccess: false,
+      });
+      throw new Error(`Failed to capture screenshot for window ${raw.windowId}. ${guidance.summary}`);
     }
     return {
       windowId: raw.windowId,
