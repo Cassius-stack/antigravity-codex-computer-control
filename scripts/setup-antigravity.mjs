@@ -5,6 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import {
+  detectMacOSHostApp,
+  formatPermissionGuidance,
+  OPEN_SETTINGS_COMMANDS,
+} from "../src/macos-host-app.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -515,15 +520,50 @@ async function main() {
 
   const axOk = Boolean(check.permissions?.axTrusted);
   const screenOk = Boolean(check.permissions?.screenCaptureAccess);
+  const hostApp = detectMacOSHostApp();
+  const guidance = formatPermissionGuidance({
+    hostApp,
+    axTrusted: axOk,
+    screenCaptureAccess: screenOk,
+  });
+  const isAntigravityHost = hostApp.detected && hostApp.name?.toLowerCase() === "antigravity";
 
   console.log("");
-  console.log("🔐 macOS Permissions Status (for Antigravity):");
+  if (isAntigravityHost) {
+    console.log(
+      `🔐 macOS Permissions Status (detected GUI host: ${hostApp.name}${hostApp.bundleId ? ` [${hostApp.bundleId}]` : ""}):`,
+    );
+  } else if (hostApp.detected) {
+    console.log(
+      `🔐 macOS Permissions Status (detected GUI host: ${hostApp.name}${hostApp.bundleId ? ` [${hostApp.bundleId}]` : ""} — ⚠️  not Antigravity):`,
+    );
+    console.log(
+      `   ℹ️  macOS evaluates TCC permissions against the launching GUI host (${hostApp.name}).`,
+    );
+    console.log(
+      `      Results below reflect '${hostApp.name}', not 'Antigravity' — verify 'Antigravity' separately in System Settings.`,
+    );
+  } else {
+    console.log("🔐 macOS Permissions Status (no GUI host .app detected — running from CLI/SSH):");
+  }
+
   console.log(
-    `   • Accessibility:    ${axOk ? "✅ Granted" : "⚠️  Needs toggle in System Settings → Privacy & Security → Accessibility"}`,
+    `   • Accessibility:    ${axOk ? `✅ Granted (for '${guidance.hostName}')` : `⚠️  Missing for '${guidance.hostName}' (System Settings → Privacy & Security → Accessibility)`}`,
   );
+  if (!axOk) {
+    console.log(`     Quick open:       ${guidance.settingsCommands.accessibility}`);
+  }
   console.log(
-    `   • Screen Recording: ${screenOk ? "✅ Granted" : "⚠️  Needs toggle in System Settings → Privacy & Security → Screen & System Audio Recording"}`,
+    `   • Screen Recording: ${screenOk ? `✅ Granted (for '${guidance.hostName}')` : `⚠️  Missing for '${guidance.hostName}' (System Settings → Privacy & Security → Screen & System Audio Recording)`}`,
   );
+  if (!screenOk) {
+    console.log(`     Quick open:       ${guidance.settingsCommands.screenCapture}`);
+    console.log(
+      `   • Blank captures?   If '${guidance.hostName}' is already enabled after an app update (stale TCC cache), reset and re-grant:`,
+    );
+    console.log(`                       ${guidance.tccResetCommand}`);
+    console.log(`                       Then re-enable '${guidance.hostName}' and quit (Cmd+Q) + reopen it.`);
+  }
 
   console.log("");
   console.log("🌐 15-Second Browser Extension Setup (Brave / Chrome / Edge / Arc):");
@@ -534,8 +574,8 @@ async function main() {
   console.log("");
   console.log("🚀 Final Step in Antigravity:");
   console.log("   1. In System Settings → Privacy & Security, ensure 'Antigravity' is enabled under BOTH:");
-  console.log("      - Accessibility");
-  console.log("      - Screen & System Audio Recording");
+  console.log(`      - Accessibility:    ${OPEN_SETTINGS_COMMANDS.accessibility}`);
+  console.log(`      - Screen Recording: ${OPEN_SETTINGS_COMMANDS.screenCapture}`);
   console.log("   2. Restart Antigravity (or click Reload MCP Servers) so every chat loads 'computer-use'!");
 }
 
