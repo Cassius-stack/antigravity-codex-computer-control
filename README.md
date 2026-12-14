@@ -1,6 +1,6 @@
 # Antigravity Codex Computer Control (`computer-use` MCP + Browser Extension + Plugin)
 
-A **100% self-contained, zero-npm-dependency** macOS Desktop + Browser Computer-Use MCP server (**18 tools**), **"Antigravity in Chrome"** MV3 Side Panel Extension, and **First-Class Antigravity Plugin** built for **Google Antigravity** on MacBooks (Apple Silicon `M1`/`M2`/`M3`/`M4` & Intel).
+A **100% self-contained, zero-npm-dependency** macOS Desktop + Browser Computer-Use MCP server (**18 tools**), **"Antigravity in Chrome"** MV3 Side Panel Extension, and **First-Class Antigravity Plugin** built for **Google Antigravity** on MacBooks (Apple Silicon `M1`/`M2`/`M3`/`M4`/`M5` & Intel).
 
 It gives every Antigravity chat full control over **macOS apps, multi-window layouts, and live browser tabs (Brave, Chrome, Edge, Arc, Vivaldi, Opera, Safari)**—with **1:1 OpenAI Codex Computer Use (`@oai/cua`, `@oai/sky`, `cua_repl`) parity**, **12-widget OpenAI-caliber Liquid UI v10** inside the docked Side Panel, **Editorial Ink Ephemeral Spatial Pop-ups (`browser_annotate`)** for non-blocking on-page visual coaching, **orderly green `"Antigravity"` workspace Tab Groups**, **Highlight Selection Inline Ask**, **Two-Tier file uploads & downloads**, **DevTools console/network/cookie inspection**, and a sleek **`0.72x` pill-free fluid virtual cursor** that never hijacks your physical mouse pointer.
 

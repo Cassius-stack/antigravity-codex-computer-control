@@ -211,10 +211,21 @@ function installNativeMessagingBridge(nodePath, { dryRun = false } = {}) {
   const targets = getNativeMessagingHostTargets();
   if (dryRun) {
     console.log(`[Dry Run] Would generate native host shim at ${NATIVE_HOST_SHIM}`);
-    console.log(
-      `[Dry Run] Would write ${NATIVE_HOST_NAME}.json for: ${targets.map((t) => t.browser).join(", ")}`,
-    );
-    return targets;
+    const dryTargets = targets.filter((t) => {
+      try {
+        return fs.statSync(path.dirname(t.dir)).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+    if (dryTargets.length > 0) {
+      console.log(
+        `[Dry Run] Would write ${NATIVE_HOST_NAME}.json for: ${dryTargets.map((t) => t.browser).join(", ")}`,
+      );
+    } else {
+      console.log(`[Dry Run] No installed Chromium browser profiles detected for ${NATIVE_HOST_NAME}.json`);
+    }
+    return dryTargets;
   }
 
   fs.mkdirSync(path.dirname(NATIVE_HOST_SHIM), { recursive: true });
@@ -224,11 +235,43 @@ function installNativeMessagingBridge(nodePath, { dryRun = false } = {}) {
     fs.chmodSync(NATIVE_HOST_SCRIPT, 0o755);
   } catch {}
 
+  const installedTargets = [];
   for (const t of targets) {
+    const parentDir = path.dirname(t.dir);
+    let parentExists = false;
+    try {
+      parentExists = fs.statSync(parentDir).isDirectory();
+    } catch (err) {
+      if (err?.code === "ENOENT" || err?.code === "ENOTDIR") {
+        continue;
+      }
+      if (err?.code === "EPERM" || err?.code === "EACCES") {
+        console.warn(
+          `⚠️  Skipping Native Messaging host for ${t.browser} (${err.code}: cannot access ${parentDir}).`,
+        );
+        continue;
+      }
+      throw err;
+    }
+    if (!parentExists) {
+      continue;
+    }
+
     const manifestPath = path.join(t.dir, `${NATIVE_HOST_NAME}.json`);
-    writeJsonAtomic(manifestPath, hostManifest);
+    try {
+      writeJsonAtomic(manifestPath, hostManifest);
+      installedTargets.push(t);
+    } catch (err) {
+      if (err?.code === "EPERM" || err?.code === "EACCES") {
+        console.warn(
+          `⚠️  Could not install Native Messaging host for ${t.browser} (${err.message}); continuing setup.`,
+        );
+        continue;
+      }
+      throw err;
+    }
   }
-  return targets;
+  return installedTargets;
 }
 
 function uninstallNativeMessagingBridge({ dryRun = false } = {}) {
@@ -476,8 +519,12 @@ async function main() {
   if (!isCheckOnly) {
     const hostTargets = installNativeMessagingBridge(nodePath, { dryRun: isDryRun });
     if (!isDryRun) {
-      console.log(`✅ Installed Native Messaging host (${NATIVE_HOST_NAME}) for ${hostTargets.length} browsers:`);
-      console.log(`   ${hostTargets.map((t) => t.browser).join(", ")}`);
+      if (hostTargets.length > 0) {
+        console.log(`✅ Installed Native Messaging host (${NATIVE_HOST_NAME}) for ${hostTargets.length} browser(s):`);
+        console.log(`   ${hostTargets.map((t) => t.browser).join(", ")}`);
+      } else {
+        console.log(`⚠️  No writable installed Chromium browser profiles found for Native Messaging host (${NATIVE_HOST_NAME}); skipped.`);
+      }
     }
 
     const pluginMode = syncAntigravityPluginBundle(pluginDestDir, {
